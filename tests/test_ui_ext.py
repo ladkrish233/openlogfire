@@ -1,0 +1,199 @@
+"""Phase 3 UI routes (prompts, evals, alerts, webhooks) in traceviewer/ui_ext.py: role checks, CSRF,
+form validation and the not-found branches. Written like test_views.py -- pytest only, local helpers, a
+Server-backed client fixture, no network and no sleeping."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from tenancy_helpers import Server, csrf_of  # noqa: E402
+
+from traceviewer import tenancy  # noqa: E402
+from traceviewer.jobs import BadJob  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def fast_scrypt(monkeypatch):
+    monkeypatch.setattr(tenancy, "SCRYPT_N", 2**10)
+
+
+@pytest.fixture
+def srv(tmp_path):
+    s = Server(tmp_path)
+    s.user("owner@a.test", "acme")          # creates the org; owners are admin-level for their projects
+    s.user("admin@a.test", "acme", "admin")
+    s.user("mem@a.test", "acme", "member")
+    s.user("view@a.test", "acme", "viewer")
+    s.pid = s.project("acme", "app")
+    s.a, s.m, s.v = (s.login(e) for e in ("admin@a.test", "mem@a.test", "view@a.test"))
+    yield s
+
+
+def form(srv, c, path, **data):
+    """POST a form the way a browser does: grab a fresh CSRF token from /account first.
+
+    Calls ``c.post`` directly (not ``Server.post``) so a webhook's own ``url`` field is not
+    swallowed by ``Server.post``'s ``url`` parameter."""
+    tok = csrf_of(c.get("/account").text)
+    return c.post(path, data={"csrf": tok, **data})
+
+
+# -- prompts ----------------------------------------------------------------------------------------------
+
+def test_chat_template_is_parsed_as_json_and_rejected_when_not(srv):
+    """kind=chat must be a JSON list of {role,content}; anything else is a 422 (ui_ext lines 51-54)."""
+    base = f"/o/acme/p/app"
+    ok = srv.m.get(base + "/prompts")
+    good = form(srv, srv.m, base + "/prompts", name="chatp", kind="chat", template='[{"role": "user", "content": "hi"}]')
+    assert good.status_code == 303 and good.headers["location"] == base + "/prompts/chatp"
+    bad = form(srv, srv.m, base + "/prompts", name="badchat", kind="chat", template="{not json")
+    assert bad.status_code == 422 and "JSON list" in bad.text
+
+
+def test_prompt_page_reports_a_missing_version(srv):
+    """Two versions exist but only one was made: ?a=1&b=2 has no second version -> 404 (line 79)."""
+    from traceviewer import prompts
+    base = f"/o/acme/p/app"
+    form(srv, srv.m, base + "/prompts", name="vp", kind="text", template="only one")
+    assert srv.m.get(base + "/prompts/vp?a=1&b=2").status_code == 404
+
+
+def test_new_version_on_a_missing_prompt_is_404(srv):
+    """The prompt must exist before a new version is accepted (line 92)."""
+    base = f"/o/acme/p/app"
+    assert form(srv, srv.m, base + "/prompts/ghost", kind="text", template="x").status_code == 404
+
+
+def test_move_label_requires_an_integer_version_and_a_real_prompt(srv):
+    """Bad version -> 422 (104-105); moving a label on a prompt that does not exist -> 404 (107)."""
+    base = f"/o/acme/p/app"
+    assert form(srv, srv.m, base + "/prompts/vp/labels", label="x", version="abc").status_code == 422
+    assert form(srv, srv.m, base + "/prompts/ghost/labels", label="x", version="1").status_code == 404
+
+
+def test_delete_label_existing_and_missing(srv):
+    """Deleting a real label succeeds (113-117); deleting one that is absent -> 404 (116)."""
+    from traceviewer import prompts
+    base = f"/o/acme/p/app"
+    prompts.create_version(srv.store, srv.pid, "dl", "text", "a", labels=["red"])
+    assert form(srv, srv.m, base + "/prompts/dl/labels/red/delete").status_code == 303
+    assert form(srv, srv.m, base + "/prompts/dl/labels/blue/delete").status_code == 404
+
+
+def test_delete_prompt_admin_only_and_missing_is_404(srv):
+    """An admin removes a prompt (122-126); a member is forbidden and a missing prompt -> 404."""
+    from traceviewer import prompts
+    base = f"/o/acme/p/app"
+    prompts.create_version(srv.store, srv.pid, "dp", "text", "delete me")
+    assert form(srv, srv.a, base + "/prompts/dp/delete").status_code == 303
+    assert form(srv, srv.a, base + "/prompts/ghost/delete").status_code == 404
+    assert form(srv, srv.m, base + "/prompts/dp/delete").status_code == 403  # member may not delete
+
+
+def test_delete_label_viewer_forbidden(srv):
+    """A viewer cannot delete a label even on an existing one (line 112)."""
+    from traceviewer import prompts
+    base = f"/o/acme/p/app"
+    prompts.create_version(srv.store, srv.pid, "lv", "text", "a", labels=["red"])
+    assert form(srv, srv.v, base + "/prompts/lv/labels/red/delete").status_code == 403
+
+
+# -- evals ------------------------------------------------------------------------------------------------
+
+def test_evals_page_survives_a_judge_config_error(srv, monkeypatch):
+    """When judge_config raises (a key file that cannot be read) the page still renders (134-135)."""
+    monkeypatch.setenv("OPENLOGFIRE_JUDGE_URL", "https://judge.example/chat/completions")
+    monkeypatch.setenv("OPENLOGFIRE_JUDGE_KEY_FILE", "/no/such/key/file")
+    assert srv.a.get(f"/o/acme/p/app/evals").status_code == 200
+
+
+def test_create_eval_validates_sample_rate_and_builds_filter(srv):
+    """Bad sample rate -> 422 (148-149); error_only is folded into the filter (151-152); a valid create -> 303 (145-155)."""
+    base = f"/o/acme/p/app"
+    bad = form(srv, srv.a, base + "/evals", name="e", judge_prompt="{{output}}", score_type="numeric", sample_rate="abc")
+    assert bad.status_code == 422 and "sample rate" in bad.text
+    ok = form(srv, srv.a, base + "/evals", name="good", judge_prompt="{{input}}", score_type="numeric", error_only="1")
+    assert ok.status_code == 303
+
+
+def test_toggle_delete_missing_eval_is_404(srv):
+    """Toggling or deleting an eval that does not exist -> 404 (163, 172)."""
+    base = f"/o/acme/p/app"
+    assert form(srv, srv.a, base + "/evals/999999/toggle", enabled="1").status_code == 404
+    assert form(srv, srv.a, base + "/evals/999999/delete").status_code == 404
+
+
+def test_run_eval_missing_dataset_bad_and_good(srv, monkeypatch):
+    """Run over a missing eval -> 404 (181-182); a non-integer dataset_id -> 422 (185-186); success submits a job (187-191)."""
+    from traceviewer import evals
+    base = f"/o/acme/p/app"
+    ev = evals.create(srv.store, srv.pid, {"name": "runnable", "judge_prompt": "{{output}}", "score_type": "numeric"})
+
+    assert form(srv, srv.a, base + "/evals/999999/run", dataset_id="1").status_code == 404
+    assert form(srv, srv.a, base + f"/evals/{ev['id']}/run", dataset_id="nope").status_code == 422
+
+    seen = {}
+
+    class _Jobs:
+        def list(self, pid, limit=50):
+            return []
+
+        def submit(self, kind, pid, params):
+            seen["call"] = (kind, pid, params)
+            return {"id": 7, "status": "queued"}
+
+    monkeypatch.setattr("traceviewer.ui_ext.get_jobs_for", lambda app: _Jobs())
+    r = form(srv, srv.a, base + f"/evals/{ev['id']}/run", dataset_id="1")
+    assert r.status_code == 303 and seen["call"][0] == "run_eval"
+
+
+def test_run_eval_reports_too_many_jobs(srv, monkeypatch):
+    """A job backend that is full reports 429 (189-190)."""
+    from traceviewer import evals
+    ev = evals.create(srv.store, srv.pid, {"name": "full", "judge_prompt": "{{output}}", "score_type": "numeric"})
+    base = f"/o/acme/p/app"
+
+    class _Full:
+        def list(self, pid, limit=50):
+            return []
+
+        def submit(self, kind, pid, params):
+            raise BadJob("too many jobs running")
+
+    monkeypatch.setattr("traceviewer.ui_ext.get_jobs_for", lambda app: _Full())
+    assert form(srv, srv.a, base + f"/evals/{ev['id']}/run", dataset_id="1").status_code == 429
+
+
+# -- alerts and webhooks ----------------------------------------------------------------------------------
+
+def test_alert_threshold_must_be_a_number(srv):
+    """A non-numeric threshold fails in _num before the rule is stored (211-212)."""
+    base = f"/o/acme/p/app"
+    r = form(srv, srv.a, base + "/alerts", name="x", metric="error_rate", threshold="abc")
+    assert r.status_code == 422 and "must be a number" in r.text
+
+
+def test_delete_rule_existing_and_missing(srv):
+    """A created rule is deleted (231-235); a missing id -> 404 (233-234)."""
+    from traceviewer import alerts
+    base = f"/o/acme/p/app"
+    form(srv, srv.a, base + "/alerts", name="spike", metric="error_rate", op=">", threshold="0.5", window_h="1", cooldown_h="1")
+    rid = alerts.list_rules(srv.store, srv.pid)[0]["id"]
+    assert form(srv, srv.a, base + f"/alerts/{rid}/delete").status_code == 303
+    assert form(srv, srv.a, base + "/alerts/999999/delete").status_code == 404
+
+
+def test_create_webhook_sets_a_cookie_and_delete_missing_is_404(srv):
+    """Creating a webhook hands back a signed secret in a cookie (244-245); deleting a missing one -> 404 (253-254)."""
+    base = f"/o/acme/p/app"
+    r = form(srv, srv.a, base + "/webhooks", name="w", url="http://127.0.0.1:8000/hook")
+    assert r.status_code == 303 and "olf_hook" in r.headers.get("set-cookie", "")
+    assert form(srv, srv.a, base + "/webhooks/999999/delete").status_code == 404
+
+
+def test_test_webhook_missing_is_404(srv):
+    """Testing a webhook that does not exist -> 404 (263)."""
+    base = f"/o/acme/p/app"
+    assert form(srv, srv.a, base + "/webhooks/999999/test").status_code == 404

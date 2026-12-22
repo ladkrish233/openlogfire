@@ -259,6 +259,16 @@ CREATE TABLE IF NOT EXISTS probes (
     created_at INTEGER NOT NULL,
     UNIQUE (project_id, name)
 );
+CREATE TABLE IF NOT EXISTS log_records (
+    project_id INTEGER NOT NULL,
+    ts_ns INTEGER NOT NULL,
+    level TEXT NOT NULL,
+    source TEXT NOT NULL,
+    service TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    attrs TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS log_records_by_time ON log_records (project_id, ts_ns);
 CREATE TABLE IF NOT EXISTS metric_points (
     project_id INTEGER NOT NULL,
     name TEXT NOT NULL,
@@ -1108,7 +1118,7 @@ class Store:
             c.execute("DELETE FROM dashboards WHERE project_id = ?", (project_id,))
             for t in ("prompt_versions", "prompt_labels"):
                 c.execute(f"DELETE FROM {t} WHERE prompt_id IN (SELECT id FROM prompts WHERE project_id = ?)", (project_id,))
-            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares"):
+            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records"):
                 c.execute(f"DELETE FROM {t} WHERE project_id = ?", (project_id,))
 
     def cleanup(self, retention_days: int | None = None, max_bytes: int | None = None, now_ms: int | None = None,

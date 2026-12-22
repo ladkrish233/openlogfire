@@ -99,3 +99,12 @@ def test_stats_all_skips_containers_that_fail(monkeypatch):
         return {"memory_stats": {"usage": 10, "limit": 100}}
     monkeypatch.setattr(dw, "_get", fake)
     assert dw.stats_all(["good" + "0" * 10, "bad" + "0" * 10]) == {"good" + "0" * 8: {"cpu": 0.0, "mem": 10, "mem_limit": 100, "mem_pct": 10.0}}
+
+
+def test_log_frames_are_split_for_tty_and_multiplexed_streams():
+    from traceviewer.dockerwatch import _frames
+    one = b"\x01\x00\x00\x00" + (12).to_bytes(4, "big") + b"hello\nworld\n"
+    two = b"\x02\x00\x00\x00" + (6).to_bytes(4, "big") + b"oops!\n"
+    assert _frames(one + two, False) == ["hello", "world", "oops!"]
+    assert _frames(b"plain line\nsecond\n", True) == ["plain line", "second"]
+    assert _frames(b"\x01\x00\x00", False) == []  # a truncated header is ignored, not an error

@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup
 
-from . import dashboards, metrics, sqlquery
+from . import dashboards, dockerwatch, logs as logs_mod, metrics, sqlquery
 from .integrations_catalog import BY_KEY, CATALOG, TAGS, collector_config, dashboard_panels
 from .gateway import GatewayError
 from .gateway_routes import get_gateway
@@ -358,3 +358,27 @@ def metrics_page(request: Request, theme: str = "", window: str = "24h", q: str 
             cache[r["name"]] = _spark(metrics.series(store, scope.project_id, r["name"], since))
         r["spark"] = cache[r["name"]]
     return templates.TemplateResponse(request, "metrics.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS})
+
+
+LOG_WINDOWS = {"5m": 300, "15m": 900, "1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400}
+LOG_LABELS = {"5m": "Last 5 minutes", "15m": "Last 15 minutes", "1h": "Last hour", "6h": "Last 6 hours", "24h": "Last 24 hours", "7d": "Last 7 days"}
+
+
+@router.get("/logs", response_class=HTMLResponse)
+def logs_page(request: Request, theme: str = "", window: str = "5m", source: str = "all", level: str = "", q: str = "", frag: int = 0,
+              store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    window = window if window in LOG_WINDOWS else "5m"
+    source = source if source in ("all", *logs_mod.SOURCES) else "all"
+    level = level if level in logs_mod.LEVELS else ""
+    q = q.strip()[:200]
+    since = int((time.time() - LOG_WINDOWS[window]) * 1e9)
+    extra, docker_note = [], ""
+    if role_at_least(scope.role, "admin") and source in ("all", "docker"):
+        try:
+            extra = dockerwatch.container_logs(LOG_WINDOWS[window])
+        except dockerwatch.DockerError:
+            docker_note = "Docker is not reachable from here, so container output is not shown."
+    rows = logs_mod.query(store, scope.project_id, source, level, q, since, 500, extra)
+    ctx = {"theme": _theme(theme), "rows": rows, "window": window, "windows": LOG_LABELS, "source": source, "level": level, "q": q, "docker_note": docker_note,
+           "sources": [("all", "All"), ("kubernetes", "Kubernetes"), ("docker", "Docker"), ("hosts", "Hosts")], "levels": logs_mod.LEVELS}
+    return templates.TemplateResponse(request, "logs_rows.html" if frag else "logs.html", ctx)

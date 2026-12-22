@@ -282,3 +282,30 @@ def test_metrics_table_in_sql_and_install_creates_a_dashboard(srv):
     assert form(srv, srv.m, f"{base}/integrations/postgresql/install").headers["location"] == go.headers["location"]  # installing twice reuses it
     assert "PostgreSQL health" in srv.m.get(base + "/dashboards").text
     assert form(srv, srv.m, f"{base}/integrations/nope/install").status_code == 404
+
+
+def test_logs_are_stored_classified_filtered_and_escaped(srv, monkeypatch):
+    import time
+    monkeypatch.setenv("OPENLOGFIRE_DOCKER_SOCKET", "/nonexistent.sock")  # no Docker here: the page must still work
+    tok = srv.acc.create_token(srv.pid, "write")[1]
+    now = str(int(time.time() * 1e9))
+
+    def send(resource, sev, text):
+        body = {"resourceLogs": [{"resource": {"attributes": [{"key": k, "value": {"stringValue": v}} for k, v in resource.items()]},
+                                   "scopeLogs": [{"logRecords": [{"timeUnixNano": now, "severityNumber": sev, "body": {"stringValue": text}}]}]}]}
+        return srv.client().post("/v1/logs", json=body, headers={"authorization": f"Bearer {tok}"})
+
+    assert send({"k8s.pod.name": "api-1", "service.name": "api"}, 17, "pod crashed <b>hard</b>").status_code == 200
+    assert send({"container.name": "db"}, 9, "database ready").status_code == 200
+    assert send({"host.name": "box1"}, 13, "disk almost full").status_code == 200
+    base = "/o/acme/p/app/logs"
+    page = srv.a.get(base).text
+    assert "pod crashed" in page and "database ready" in page and "disk almost full" in page and "<b>hard</b>" not in page and "&lt;b&gt;hard&lt;/b&gt;" in page
+    assert "pod crashed" in srv.a.get(base, params={"source": "kubernetes"}).text and "database ready" not in srv.a.get(base, params={"source": "kubernetes"}).text
+    assert "database ready" in srv.a.get(base, params={"source": "docker"}).text
+    only_warn = srv.a.get(base, params={"level": "warn"}).text
+    assert "disk almost full" in only_warn and "pod crashed" not in only_warn
+    assert "database ready" in srv.a.get(base, params={"q": "ready"}).text and "pod crashed" not in srv.a.get(base, params={"q": "ready"}).text
+    assert "<tr" in srv.a.get(base, params={"frag": 1}).text and "<html" not in srv.a.get(base, params={"frag": 1}).text
+    assert "No logs found" in srv.a.get(base, params={"q": "zzz"}).text
+    assert srv.v.get(base).status_code == 200  # viewers read stored logs; Docker output is admin-only

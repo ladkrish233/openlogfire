@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import socket
+import time
 
 SOCKET = "OPENLOGFIRE_DOCKER_SOCKET"
 SEVERITY = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -143,3 +144,55 @@ def stats_all(ids: list[str]) -> dict[str, dict]:
             return None
     with ThreadPoolExecutor(max_workers=8) as ex:
         return dict(r for r in ex.map(one, ids) if r)
+
+
+def _get_raw(path: str, limit: int = 2_000_000) -> bytes:
+    sock = os.environ.get(SOCKET, "/var/run/docker.sock")
+    if not os.path.exists(sock):
+        raise DockerError("the Docker socket was not found; mount it or set " + SOCKET)
+    c = _Unix(sock)
+    try:
+        c.request("GET", path)
+        r = c.getresponse()
+        data = r.read(limit)
+        if r.status != 200:
+            raise DockerError(f"Docker answered HTTP {r.status}")
+        return data
+    except OSError as e:
+        raise DockerError("could not read from Docker") from e
+    finally:
+        c.close()
+
+
+def _frames(data: bytes, tty: bool) -> list[str]:
+    """Lines of a /logs response: raw text for a TTY, else 8-byte-header frames (stream, size)."""
+    if tty:
+        return data.decode("utf-8", "replace").splitlines()
+    out, i = [], 0
+    while i + 8 <= len(data):
+        size = int.from_bytes(data[i + 4:i + 8], "big")
+        out.extend(data[i + 8:i + 8 + size].decode("utf-8", "replace").splitlines())
+        i += 8 + size
+    return out
+
+
+def container_logs(since_s: int, tail: int = 200) -> list[dict]:
+    """Recent output of every running container: [{ts_ns, level, source, service, body}], newest not guaranteed (the caller sorts)."""
+    from datetime import datetime, timezone
+    from .logs import level_of_text
+    out = []
+    for c in _get("/containers/json"):
+        name = (c.get("Names") or ["?"])[0].lstrip("/")
+        try:
+            info = _get(f"/containers/{c['Id']}/json")
+            raw = _get_raw(f"/containers/{c['Id']}/logs?stdout=1&stderr=1&timestamps=1&tail={int(tail)}&since={int(time.time()) - int(since_s)}")
+        except DockerError:
+            continue
+        for line in _frames(raw, bool((info.get("Config") or {}).get("Tty"))):
+            stamp, _, text = line.partition(" ")
+            try:
+                ts = datetime.fromisoformat(stamp[:26].rstrip("Z") + "+00:00").astimezone(timezone.utc).timestamp()
+            except ValueError:
+                ts, text = time.time(), line
+            out.append({"ts_ns": int(ts * 1e9), "level": level_of_text(text), "source": "docker", "service": name, "body": text})
+    return out

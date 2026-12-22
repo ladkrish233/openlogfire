@@ -20,13 +20,14 @@
     if (label) { var lb = document.createElement("div"); lb.className = "cvlabel"; lb.textContent = label; col.appendChild(lb); }
     var b = document.createElement("div"); b.className = "cvbub"; b.textContent = text; col.appendChild(b);
     if (meta) { var m = document.createElement("div"); m.className = "cvmeta"; var t = document.createElement("span"); t.textContent = "\u23F1 " + meta.text; m.appendChild(t); if (meta.trace) { var a = document.createElement("a"); a.href = base + "/traces/" + meta.trace + tq; a.textContent = "View trace"; m.appendChild(a); } col.appendChild(m); }
-    var hint = $("hint"); if (hint) hint.remove(); (into || thread).appendChild(d); d.scrollIntoView({ block: "nearest" });
+    var hint = $("hint"); if (hint) hint.remove(); var exw = $("exwrap"); if (exw) exw.remove(); (into || thread).appendChild(d); d.scrollIntoView({ block: "nearest" });
   }
   Array.prototype.forEach.call(document.querySelectorAll("[data-tab]"), function (a) {
     a.addEventListener("click", function (e) {
       e.preventDefault();
+      var was = a.hasAttribute("aria-current");  // a second click on the open pill closes it
       Array.prototype.forEach.call(document.querySelectorAll("[data-tab]"), function (x) { x.removeAttribute("aria-current"); $("t-" + x.dataset.tab).hidden = true; });
-      a.setAttribute("aria-current", "page"); $("t-" + a.dataset.tab).hidden = false;
+      if (!was) { a.setAttribute("aria-current", "page"); $("t-" + a.dataset.tab).hidden = false; }
     });
   });
   Array.prototype.forEach.call(document.querySelectorAll("[data-ex]"), function (b) {

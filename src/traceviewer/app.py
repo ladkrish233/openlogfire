@@ -25,7 +25,7 @@ from .config import Config, load_config
 from .ingest import DecodeError, Ingestor, TooLarge, decode_request, inflate
 from .store import Store
 from .tenancy import Conflict
-from . import metrics, security
+from . import logs as logs_mod, metrics, security
 from .scheduler import Scheduler
 from . import audit, crypto, gateway_models
 from .experiment_routes import router as experiment_router
@@ -53,8 +53,8 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
             body = inflate(body, config.max_request_bytes)
         return ingest.submit(decode_request(body, is_json), project_id)
 
-    async def _accept_and_drop(request: Request, keep_metrics: bool = False) -> Response:
-        """Logs are not stored; metrics are when keep_metrics. Answer 200 so the Logfire/OTel SDKs, which send all three signals, do not log export errors."""
+    async def _accept_and_drop(request: Request, keep: str = "") -> Response:
+        """Metrics and logs are stored when ``keep`` names them (kept 7 days); anything else is dropped. Answer 200 so the Logfire/OTel SDKs, which send all three signals, do not log export errors."""
         try:
             project_id = await run_in_threadpool(auth.ingest_project, request.headers)
         except Conflict as e:
@@ -69,24 +69,26 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
             body += chunk
             if len(body) > config.max_request_bytes:
                 return Response("request too large", status_code=413)
-        if keep_metrics and body:
+        if keep and body:
             is_json = request.headers.get("content-type", "").startswith("application/json")
             try:
                 data = inflate(bytes(body), config.max_request_bytes) if request.headers.get("content-encoding", "").strip().lower() == "gzip" else bytes(body)
-                rows = metrics.points(metrics.decode(data, is_json))
-                await run_in_threadpool(metrics.store_points, ingest.db_path, project_id, rows)
-            except Exception:  # a bad metrics payload must never break an app's export loop
-                logger.warning("could not store metrics", exc_info=True)
+                if keep == "metrics":
+                    await run_in_threadpool(metrics.store_points, ingest.db_path, project_id, metrics.points(metrics.decode(data, is_json)))
+                else:
+                    await run_in_threadpool(logs_mod.store_records, ingest.db_path, project_id, logs_mod.records(logs_mod.decode(data, is_json)))
+            except Exception:  # a bad payload must never break an app's export loop
+                logger.warning("could not store %s", keep, exc_info=True)
         if request.headers.get("content-type", "").startswith("application/json"):
             return Response("{}", media_type="application/json")
         return Response(b"", media_type="application/x-protobuf")
 
     async def _metrics(request: Request) -> Response:
-        return await _accept_and_drop(request, True)
+        return await _accept_and_drop(request, "metrics")
 
     router.add_api_route("/v1/metrics", _metrics, methods=["POST"])
     async def _logs(request: Request) -> Response:
-        return await _accept_and_drop(request)
+        return await _accept_and_drop(request, "logs")
 
     router.add_api_route("/v1/logs", _logs, methods=["POST"])
 

@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block title %}Logs - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage logspage">
+<form method="get" action="{{ base }}/logs{{ tq }}" id="logform">{% if scope.token %}<input type="hidden" name="token" value="{{ scope.token }}">{% endif %}<input type="hidden" name="source" value="{{ source }}" id="log-source">
+<div class="ahead"><div><h1>Logs</h1><p class="adesc" style="margin:2px 0 0">Stream logs from across the project: Kubernetes, Docker, and hosts. For trace-correlated debugging, use the Live view.</p></div><span class="grow"></span>
+<select name="window" data-autosubmit aria-label="Time range">{% for k, l in windows.items() %}<option value="{{ k }}"{% if window == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+<button type="button" class="livepill" id="log-live" aria-pressed="false" title="Refresh every few seconds"><i class="livedot"></i><span>Live</span></button></div>
+<div class="tcard logcard">
+<div class="logtools"><div class="seg" id="log-src" role="group" aria-label="Source">{% for k, l in sources %}<button type="button" data-src="{{ k }}" aria-pressed="{{ 'true' if source == k else 'false' }}">{{ l }}</button>{% endfor %}</div></div>
+<div class="logtools"><select name="level" data-autosubmit aria-label="Level"><option value="">All levels</option>{% for l in levels %}<option{% if level == l %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+<label class="asearch"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input type="search" name="q" value="{{ q }}" data-slash placeholder="Search messages" aria-label="Search messages"><kbd class="slashkey">/</kbd></label></div>
+<div class="logscroll"><table class="grid logtable"><thead><tr><th>Time</th><th>Level</th><th>Source</th><th>Message</th></tr></thead><tbody id="logbody">{% include "logs_rows.html" %}</tbody></table></div></div></form>
+</section><script src="/static/logs.js?v={{ asset_v }}"></script>{% endblock %}

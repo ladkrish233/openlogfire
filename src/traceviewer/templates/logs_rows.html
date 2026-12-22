@@ -1,0 +1,3 @@
+{% if docker_note %}<tr><td colspan="4" class="muted">{{ docker_note }}</td></tr>{% endif %}
+{% for r in rows %}<tr class="logrow lv-{{ r.level }}"><td class="mono nowrap">{{ r.ts_ns|clock }}</td><td><span class="lvl {{ r.level }}">{{ r.level }}</span></td><td class="muted nowrap">{{ r.service or r.source }}</td><td class="mono logmsg">{{ r.body }}</td></tr>
+{% else %}<tr><td colspan="4" class="logempty">No logs found in the selected range.</td></tr>{% endfor %}

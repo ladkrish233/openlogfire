@@ -23,10 +23,10 @@ Save the prompt on the Prompts page and give a version the `production` label. T
 
 ```json
 {"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}],
- "openlogfire_prompt": {"name": "friend", "label": "production", "variables": {"user": "Krishna"}}}
+ "openlogfire_prompt": {"name": "assistant", "label": "production", "variables": {"user": "Krishna"}}}
 ```
 
-The saved prompt goes in front of `messages`, and the span records `openlogfire.prompt = friend@v3`.
+The saved prompt goes in front of `messages`, and the span records `openlogfire.prompt = assistant@v3`.
 
 ## Watch the stack
 

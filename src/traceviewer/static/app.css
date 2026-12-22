@@ -346,7 +346,7 @@ button:active,.btnlink:active,.iconbtn:active,.seg button:active,.tabs button:ac
 #panel .ph h1{font-size:17px;font-weight:500}
 #panel .thumbs{padding:0 14px;margin:0 0 8px}#panel .thumbs .muted{font-size:12px;display:flex;align-items:center;gap:8px}
 #panel .pills-row .pill{background:var(--surface);border:1px solid var(--bd);border-radius:6px}
-#panel .pills-row .pill.linfo{background:rgba(59,130,246,.12);border-color:rgba(59,130,246,.4);color:#2563eb}
+#panel .pills-row .pill.linfo{background:rgba(59,130,246,.12);border-color:rgba(59,130,246,.4);color:var(--accent)}
 #panel .pills-row .pill.lerr{background:rgba(220,38,38,.1);border-color:rgba(220,38,38,.4);color:#dc2626}
 #panel .tabs{background:none;border-top:0;border-bottom:1px solid var(--bd);padding:0 14px;gap:18px}
 #panel .tabs button{height:30px;padding:0;font-size:12px;border-bottom:2px solid transparent}
@@ -421,7 +421,7 @@ select#range:hover{background-color:var(--hover,#f4f4f5)}
 /* Agents page: Logfire layout (title + Docs + time select/refresh, description, search/group/sort/view toolbar, empty state) */
 .agentspage{max-width:1100px;margin:0 auto;padding:20px 28px}
 .agentspage .ahead{display:flex;align-items:center;gap:8px}.agentspage .ahead h1{margin:0;font-size:20px}
-.agentspage .adesc{margin:4px 0 14px;color:var(--muted);font-size:13px;line-height:1.5}.agentspage .adesc a{color:#2563eb}
+.agentspage .adesc{margin:4px 0 14px;color:var(--muted);font-size:13px;line-height:1.5}.agentspage .adesc a{color:var(--accent)}
 .agentspage .docsbtn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--bd,#e2e2e2);border-radius:6px;background:var(--surface,#fff);color:var(--text);font-size:13px}
 .agentspage .docsbtn:hover{background:var(--hover,#f4f4f5)}
 .agentspage .joined{display:inline-flex}.agentspage .joined select{border-radius:6px 0 0 6px;border-right:0;height:32px}
@@ -452,7 +452,7 @@ select#range:hover{background-color:var(--hover,#f4f4f5)}
 .tcard .llmtable{width:100%;border:0}.tcard .llmtable th{font-weight:600;font-size:12px}.tcard .llmtable td{vertical-align:middle;padding-top:8px;padding-bottom:8px}
 .tcard .llmtable tbody tr+tr td{border-top:1px solid var(--bd,#e2e2e2)}
 .dotted{border-bottom:1px dotted var(--muted);cursor:help}
-.tcard .llmtable a{color:#2563eb}
+.tcard .llmtable a{color:var(--accent)}
 
 /* SQL Workbench notebook (Logfire layout: tabs, stacked cells, + SQL / + Markdown, side panel tabs) */
 .nbpage{padding:16px 24px}
@@ -528,7 +528,7 @@ select#range:hover{background-color:var(--hover,#f4f4f5)}
 
 /* Playground: a gateway notice instead of replacing the whole page (Logfire shows its full UI with a banner) */
 .gwbanner{display:flex;gap:10px;align-items:flex-start;margin:0 0 14px;padding:12px 14px;border:1px solid var(--bd,#e2e2e2);border-radius:8px;background:var(--hover,#f5f5f6);font-size:13px}
-.gwbanner .ic{width:16px;height:16px;margin-top:2px;flex:none}.gwbanner p{margin:2px 0 0;color:var(--muted)}.gwbanner a{color:#2563eb}
+.gwbanner .ic{width:16px;height:16px;margin-top:2px;flex:none}.gwbanner p{margin:2px 0 0;color:var(--muted)}.gwbanner a{color:var(--accent)}
 .pgbar{align-items:center}
 .pgact,.pgmenu>summary{height:30px;padding:0 10px;border:0;background:transparent;color:var(--muted);font-size:13px;cursor:pointer;display:inline-flex;align-items:center;border-radius:6px;list-style:none}
 .pgact:hover,.pgmenu>summary:hover{background:var(--hover,#f0f0f0);color:var(--text)}
@@ -566,3 +566,15 @@ tr.aged{display:none}
 .metrics{padding:12px}
 
 .hot{color:#dc2626;font-weight:600}
+
+/* severity and status pills (also used by the agent and infrastructure pages) */
+.pill.err,.pill.sev-critical{color:var(--danger);border-color:var(--danger);background:rgba(229,72,77,.12)}
+.pill.sev-critical{font-weight:600}
+.pill.sev-high{color:#f59e0b;border-color:#f59e0b;background:rgba(245,158,11,.12)}
+.pill.sev-medium{color:#eab308;border-color:rgba(234,179,8,.6)}
+
+/* theme-aware tints and the agent breadcrumb */
+:root{--accent-bg:#eef2ff}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--accent-bg:rgba(91,155,255,.16)}}
+:root[data-theme=dark]{--accent-bg:rgba(91,155,255,.16)}
+.ahead.tabbed{align-items:center}.ahead .crumb{line-height:1}

@@ -30,7 +30,7 @@ A Logfire-style UI (sidebar, Ctrl+K search, collapsible menu) plus the pieces te
 | **Reliability** | Metric alerts and **SQL alerts**, notification channels (webhook, Slack, Teams, email) |
 | **Organizations** | Organizations, projects, write/read tokens, roles, OIDC single sign-on, audit log. See [docs/security.md](docs/security.md) |
 
-Deploy with one container and a volume: [docs/deploy.md](docs/deploy.md). It is a lightweight alternative to Langfuse or Logfire, not a copy of them:
+Switching an app from Logfire: [docs/switch-from-logfire.md](docs/switch-from-logfire.md). Deploy with one container and a volume: [docs/deploy.md](docs/deploy.md). It is a lightweight alternative to Langfuse or Logfire, not a copy of them:
 it has no metrics, logs or infrastructure monitoring, and its gateway speaks OpenAI-compatible APIs only.
 
 > **Status:** v0.3 (unreleased on PyPI: 0.2.1 is the latest published). One package, no Docker needed: `pip install openlogfire` includes the

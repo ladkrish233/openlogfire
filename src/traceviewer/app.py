@@ -47,6 +47,26 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
             body = inflate(body, config.max_request_bytes)
         return ingest.submit(decode_request(body, is_json), project_id)
 
+    async def _accept_and_drop(request: Request) -> Response:
+        """Metrics and logs are not stored. Answer 200 so the Logfire/OTel SDKs, which send all three signals, do not log export errors."""
+        try:
+            project_id = await run_in_threadpool(auth.ingest_project, request.headers)
+        except Conflict as e:
+            return Response(str(e), status_code=400)
+        if project_id is None:
+            return Response("missing, invalid or revoked write token", status_code=401, headers={"WWW-Authenticate": 'Bearer realm="openlogfire"'})
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > config.max_request_bytes:
+            return Response("request too large", status_code=413)
+        async for _ in request.stream():  # drain, bounded by the server's own request limits
+            pass
+        if request.headers.get("content-type", "").startswith("application/json"):
+            return Response("{}", media_type="application/json")
+        return Response(b"", media_type="application/x-protobuf")
+
+    router.add_api_route("/v1/metrics", _accept_and_drop, methods=["POST"])
+    router.add_api_route("/v1/logs", _accept_and_drop, methods=["POST"])
+
     @router.post("/v1/traces")
     async def traces(request: Request) -> Response:
         # Authorize before reading the body: an anonymous caller must not make us buffer 64 MB.

@@ -82,3 +82,20 @@ def test_reads_over_a_real_unix_socket_and_only_sends_get(monkeypatch, tmp_path)
     monkeypatch.setenv(dw.SOCKET, path)
     assert dw.inspect_all()[0]["Name"] == "/x" and all(x.startswith("GET ") for x in seen)
     srv.close()
+
+
+def test_usage_matches_docker_stats_math():
+    st = {"cpu_stats": {"cpu_usage": {"total_usage": 300}, "system_cpu_usage": 2000, "online_cpus": 2},
+          "precpu_stats": {"cpu_usage": {"total_usage": 100}, "system_cpu_usage": 1000},
+          "memory_stats": {"usage": 600, "limit": 1000, "stats": {"inactive_file": 100}}}
+    assert dw.usage(st) == {"cpu": 40.0, "mem": 500, "mem_limit": 1000, "mem_pct": 50.0}
+    assert dw.usage({}) == {"cpu": 0.0, "mem": 0, "mem_limit": 0, "mem_pct": 0.0}
+
+
+def test_stats_all_skips_containers_that_fail(monkeypatch):
+    def fake(path):
+        if "bad" in path:
+            raise dw.DockerError("x")
+        return {"memory_stats": {"usage": 10, "limit": 100}}
+    monkeypatch.setattr(dw, "_get", fake)
+    assert dw.stats_all(["good" + "0" * 10, "bad" + "0" * 10]) == {"good" + "0" * 8: {"cpu": 0.0, "mem": 10, "mem_limit": 100, "mem_pct": 10.0}}

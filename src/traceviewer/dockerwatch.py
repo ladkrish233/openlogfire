@@ -114,3 +114,32 @@ def findings(containers: list[dict]) -> list[dict]:
         if st.get("OOMKilled"):
             add(c, "high", "oom-killed", "was killed for running out of memory")
     return sorted(out, key=lambda f: (SEVERITY[f["severity"]], f["container"], f["rule"]))
+
+
+def _cpu_pct(st: dict) -> float:
+    cpu, pre = st.get("cpu_stats") or {}, st.get("precpu_stats") or {}
+    d = (cpu.get("cpu_usage") or {}).get("total_usage", 0) - (pre.get("cpu_usage") or {}).get("total_usage", 0)
+    sd = cpu.get("system_cpu_usage", 0) - pre.get("system_cpu_usage", 0)
+    n = cpu.get("online_cpus") or len((cpu.get("cpu_usage") or {}).get("percpu_usage") or []) or 1
+    return round(100.0 * d / sd * n, 1) if d > 0 and sd > 0 else 0.0
+
+
+def usage(st: dict) -> dict:
+    """CPU percent and memory (cache excluded, like ``docker stats``) from one stats sample."""
+    m = st.get("memory_stats") or {}
+    cache = (m.get("stats") or {}).get("inactive_file", (m.get("stats") or {}).get("cache", 0))
+    used, limit = max(m.get("usage", 0) - cache, 0), m.get("limit", 0)
+    return {"cpu": _cpu_pct(st), "mem": used, "mem_limit": limit, "mem_pct": round(100.0 * used / limit, 1) if limit else 0.0}
+
+
+def stats_all(ids: list[str]) -> dict[str, dict]:
+    """{container id (12 chars): usage}. Samples run in parallel; a container that fails to answer is left out."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(i):
+        try:
+            return i[:12], usage(_get(f"/containers/{i}/stats?stream=false"))
+        except DockerError:
+            return None
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return dict(r for r in ex.map(one, ids) if r)

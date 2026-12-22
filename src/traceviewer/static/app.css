@@ -564,3 +564,5 @@ tr.aged{display:none}
 .statrow .stat{padding:10px 12px;display:flex;flex-direction:column;gap:4px}.statrow .stat b{font-size:20px}
 .crumb{color:var(--muted,#6b7280);text-decoration:none}.crumb::after{content:"/";margin-left:8px}
 .metrics{padding:12px}
+
+.hot{color:#dc2626;font-weight:600}

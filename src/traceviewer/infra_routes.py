@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from . import dockerwatch, infra
 from .api import get_store
-from .auth import Scope, need, read_form, ui_scope
+from .auth import Scope, need, read_form, resolve_scope, ui_scope
 from .store import Store
 from .tenancy import role_at_least
 from .ui import _theme, templates
@@ -35,6 +35,17 @@ def infrastructure(request: Request, tab: str = "containers", theme: str = "", s
     return templates.TemplateResponse(request, "infrastructure.html", {
         "theme": _theme(theme), "tab": tab, "can_admin": admin, "boxes": boxes, "found": found, "docker_error": docker_error,
         "probes": infra.list_probes(store, scope.project_id), "alert_project": infra.alert_project(store) is not None})
+
+
+@router.get("/api/infra/stats")
+def container_stats(scope: Scope = Depends(resolve_scope)) -> dict:
+    """Live CPU/memory of running containers (admins only; sampling takes about a second per batch of 8)."""
+    need(scope, "admin")
+    try:
+        ids = [c["Id"] for c in dockerwatch._get("/containers/json")]
+        return dockerwatch.stats_all(ids)
+    except dockerwatch.DockerError as e:
+        raise HTTPException(503, str(e)) from None
 
 
 @router.post("/infrastructure/probes")

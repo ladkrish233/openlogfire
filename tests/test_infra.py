@@ -145,3 +145,11 @@ def test_page_lists_containers_and_findings(world, monkeypatch):
     assert "db" in world.a.get(f"{A}/infrastructure?tab=containers").text
     sec = world.a.get(f"{A}/infrastructure?tab=security").text
     assert "critical" in sec and "privileged" in sec and "OPENLOGFIRE_DOCKER_ALERT_PROJECT" in sec
+
+
+def test_stats_api_is_admin_only_and_reports_docker_errors(world, monkeypatch):
+    monkeypatch.setattr(dockerwatch, "_get", lambda p: [{"Id": "a" * 64}] if p == "/containers/json" else {"memory_stats": {"usage": 5, "limit": 10}})
+    assert world.a.get(f"{A}/api/infra/stats").json() == {"a" * 12: {"cpu": 0.0, "mem": 5, "mem_limit": 10, "mem_pct": 50.0}}
+    assert world.v.get(f"{A}/api/infra/stats").status_code == 403 and world.m.get(f"{A}/api/infra/stats").status_code == 403
+    monkeypatch.setattr(dockerwatch, "_get", lambda p: (_ for _ in ()).throw(dockerwatch.DockerError("no docker")))
+    assert world.a.get(f"{A}/api/infra/stats").status_code == 503

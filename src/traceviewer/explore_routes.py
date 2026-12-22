@@ -9,6 +9,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
+from markupsafe import Markup
 
 from . import dashboards, metrics, sqlquery
 from .integrations_catalog import BY_KEY, CATALOG, TAGS, collector_config
@@ -132,9 +133,6 @@ def agent_page(request: Request, name: str, theme: str = "", window: str = "24h"
         "tab": "metrics" if tab == "metrics" else "runs"})
 
 
-SERVICES_SQL = """SELECT service_name AS service, count(*) AS spans, count(DISTINCT trace_id) AS traces, sum(is_exception) AS errors,
-  round(avg(duration_ms), 1) AS avg_ms, round(max(duration_ms), 1) AS max_ms, max(start_ns) AS last_ns, sum(cost) AS cost
-FROM records GROUP BY service_name"""
 ERRORS_SQL = """SELECT coalesce(json_extract(attributes, '$."exception.type"'), json_extract(attributes, '$."error.type"'), 'Error') AS etype,
   substr(coalesce(json_extract(attributes, '$."exception.message"'), json_extract(attributes, '$."error.message"'), span_name), 1, 200) AS message,
   service_name AS service, count(*) AS n, count(DISTINCT trace_id) AS traces, min(start_ns) AS first_ns, max(start_ns) AS last_ns,
@@ -142,15 +140,77 @@ ERRORS_SQL = """SELECT coalesce(json_extract(attributes, '$."exception.type"'), 
 FROM records WHERE is_exception = 1 GROUP BY etype, message, service_name ORDER BY last_ns DESC"""
 
 
+ROOTS = "FROM records WHERE (parent_span_id IS NULL OR parent_span_id = '')"
+SERVICES_AGG = f"""SELECT service_name AS service, count(*) AS requests, sum(coalesce((SELECT max(c.is_exception) FROM records c WHERE c.trace_id = records.trace_id), 0)) AS errors,
+  round(avg(duration_ms), 1) AS avg_ms, max(start_ns) AS last_ns {ROOTS} GROUP BY service_name"""
+SERVICES_SAMPLE = f"SELECT service_name AS service, duration_ms AS d {ROOTS} ORDER BY start_ns DESC"
+BUCKET_SECS = {"1h": 300, "6h": 900, "24h": 3600}
+
+
+def _pct(vals: list[float], p: float) -> float | None:
+    if not vals:
+        return None
+    v = sorted(vals)
+    return v[min(int(len(v) * p), len(v) - 1)]
+
+
+def _chart(points: list[tuple[int, float]], kind: str, w: int = 960, h: int = 190) -> Markup:
+    """Inline SVG for one series (numbers only, so it is safe to mark as HTML)."""
+    if not points:
+        return Markup("")
+    hi = max(v for _, v in points) or 1.0
+    lo_t, hi_t = points[0][0], points[-1][0]
+    span = (hi_t - lo_t) or 1
+    pl, pb = 36, 18
+    pw, ph = w - pl - 8, h - pb - 8
+    grid = "".join(f'<line x1="{pl}" x2="{w - 8}" y1="{8 + ph * i / 4:.1f}" y2="{8 + ph * i / 4:.1f}" class="gl"/><text x="{pl - 4}" y="{12 + ph * i / 4:.1f}" class="gt" text-anchor="end">{hi * (4 - i) / 4:.3g}</text>' for i in range(5))
+    if kind == "latency":
+        pts = " ".join(f"{pl + pw * (t - lo_t) / span:.1f},{8 + ph - ph * v / hi:.1f}" for t, v in points)
+        body = f'<polyline points="{pts}" fill="none" stroke="var(--accent)" stroke-width="1.6"/>'
+    else:
+        bw = max(min(pw / max(len(points), 1) - 2, 28), 2)
+        col = "var(--danger,#d33)" if kind == "errors" else "var(--accent)"
+        body = "".join(f'<rect x="{pl + (pw - bw) * (t - lo_t) / span:.1f}" y="{8 + ph - ph * v / hi:.1f}" width="{bw:.1f}" height="{ph * v / hi:.1f}" fill="{col}" opacity=".85"/>' for t, v in points)
+    fmt = "%b %d %H:%M" if hi_t - lo_t < 2 * 86400 else "%b %d"
+    ends = f'<text x="{pl}" y="{h - 3}" class="gt">{time.strftime(fmt, time.localtime(lo_t))}</text><text x="{w - 8}" y="{h - 3}" class="gt" text-anchor="end">{time.strftime(fmt, time.localtime(hi_t))}</text>'
+    return Markup(f'<svg viewBox="0 0 {w} {h}" class="actsvg" role="img" aria-label="{kind} over time">{grid}{body}{ends}</svg>')
+
+
 @router.get("/services", response_class=HTMLResponse)
 def services_page(request: Request, theme: str = "", window: str = "24h", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
     needle = q.strip().lower()[:100]
-    rows = [r for r in _rows(store, scope, SERVICES_SQL, window) if not needle or needle in str(r["service"]).lower()]
-    rows.sort(key=lambda r: -(r["spans"] or 0))
-    return templates.TemplateResponse(request, "services.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS, "secs": _secs})
+    rows = _rows(store, scope, SERVICES_AGG, window)
+    lat: dict[str, list[float]] = {}
+    for r in _rows(store, scope, SERVICES_SAMPLE + " LIMIT 1000", window):
+        lat.setdefault(r["service"], []).append(r["d"] or 0)
+    bsec = BUCKET_SECS.get(window, 86400)
+    buckets = _rows(store, scope, f"SELECT service_name AS service, cast(start_ns / {bsec * 10**9} AS INTEGER) AS b, count(*) AS n, "
+                    f"sum(coalesce((SELECT max(c.is_exception) FROM records c WHERE c.trace_id = records.trace_id), 0)) AS errs, avg(duration_ms) AS ms {ROOTS} GROUP BY service_name, b ORDER BY b", window)
+    per: dict[str, list[dict]] = {}
+    total: dict[int, list[float]] = {}
+    for x in buckets:
+        per.setdefault(x["service"], []).append(x)
+        t = total.setdefault(x["b"], [0, 0, 0.0])
+        t[0] += x["n"]; t[1] += x["errs"] or 0; t[2] += (x["ms"] or 0) * x["n"]
+    for r in rows:
+        v = lat.get(r["service"], [])
+        r["p95"], r["p99"] = _pct(v, 0.95), _pct(v, 0.99)
+        r["thr"] = _spark([x["n"] for x in per.get(r["service"], [])])
+        r["errs_spark"] = _spark([(x["errs"] or 0) / x["n"] for x in per.get(r["service"], [])])
+        r["rate"] = 100 * (r["errors"] or 0) / r["requests"] if r["requests"] else 0
+    rows = [r for r in rows if not needle or needle in str(r["service"]).lower()]
+    rows.sort(key=lambda r: -(r["requests"] or 0))
+    every = [x for v in lat.values() for x in v]
+    req, errs = sum(r["requests"] for r in rows), sum(r["errors"] or 0 for r in rows)
+    stats = {"services": len(rows), "requests": req, "error_rate": 100 * errs / req if req else 0, "errors": errs, "p95": _pct(every, 0.95)}
+    series = sorted((b * bsec, t) for b, t in total.items())
+    charts = {"requests": _chart([(t, v[0]) for t, v in series], "requests"), "errors": _chart([(t, v[1]) for t, v in series], "errors"),
+              "latency": _chart([(t, v[2] / v[0]) for t, v in series if v[0]], "latency")}
+    return templates.TemplateResponse(request, "services.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS, "secs": _secs, "stats": stats, "charts": charts})
 
 
+@router.get("/issues", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/errors", response_class=HTMLResponse)
 def errors_page(request: Request, theme: str = "", window: str = "24h", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)

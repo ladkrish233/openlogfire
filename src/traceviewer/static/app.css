@@ -561,6 +561,7 @@ tr.aged{display:none}
 
 /* agent detail */
 .statrow{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:12px 0}
+.statrow.four{grid-template-columns:repeat(4,1fr)}
 .statrow .stat{padding:10px 12px;display:flex;flex-direction:column;gap:4px}.statrow .stat b{font-size:20px}
 .crumb{color:var(--muted,#6b7280);text-decoration:none}.crumb::after{content:"/";margin-left:8px}
 .metrics{padding:12px}
@@ -598,7 +599,7 @@ tr.aged{display:none}
   .agentspage{padding:16px}.agentspage code,.agentspage p{overflow-wrap:anywhere}
   .agentspage select,.pgbar select{max-width:100%}
   .pgbar .pgmenu .menu{right:auto;left:0;max-width:calc(100vw - 32px)}
-  .statrow{grid-template-columns:repeat(2,1fr)}
+  .statrow,.statrow.four{grid-template-columns:repeat(2,1fr)}
   .cmdk-btn span,.cmdk-btn .lbl{white-space:nowrap}
 }
 
@@ -628,3 +629,8 @@ body.side-collapsed .envsel{display:none}
 .btnlink.primary{display:inline-block;background:var(--accent);color:#fff;border-radius:6px;padding:5px 12px;font-size:12px;text-decoration:none}
 .inth{font-size:15px;margin:22px 0 6px}.cfgblk{position:relative}.cfgblk pre{background:var(--hover,#f4f4f5);border:1px solid var(--bd,#e2e2e2);border-radius:8px;padding:12px;overflow:auto;font:12px/1.5 var(--mono)}
 .cfgblk button{position:absolute;right:8px;top:8px}
+
+/* Services overview */
+.actcard{margin:0 0 14px;padding:12px 14px}.acthead{display:flex;align-items:center;gap:8px}.acthead .sech{margin:0;font-size:14px}
+.actsvg{width:100%;height:auto}.actsvg .gl{stroke:var(--line2,#e4e4e7);stroke-dasharray:3 3}.actsvg .gt{font:10px var(--mono);fill:var(--muted)}
+.stat small{display:block;font-size:11px;margin-top:2px}

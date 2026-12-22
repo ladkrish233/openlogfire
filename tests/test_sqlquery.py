@@ -301,5 +301,7 @@ def test_services_and_error_tracking_pages(tmp_path):
     assert 'id="f-env"' in live and "<option>staging</option>" in live and "Any env" in live and 'data-envs="staging"' in live
     svc, err = c.get(f"{base}/services?window=all").text, c.get(f"{base}/errors?window=all").text
     assert "<b>api</b>" in svc and "No services yet" not in svc
+    assert "Activity over time" in svc and 'class="actsvg"' in svc and "Latency p95" in svc and "100%" in svc  # 1 request, it failed
+    assert "ValueError" in c.get(f"{base}/issues?window=all").text  # Logfire's URL for the same page
     assert "ValueError" in err and "&lt;b&gt;bad&lt;/b&gt;" in err and "<b>bad</b>" not in err
     s.app.state.ingest.stop()

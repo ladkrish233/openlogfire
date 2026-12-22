@@ -1,5 +1,5 @@
 <div id="tree" class="tree"{% if poll %} data-poll{% endif %}{% if auto %} data-auto="{{ auto }}"{% endif %}{% if expand %} data-expand{% endif %}>
-{% for g in groups %}<section class="grp" data-ts="{{ ((g.start_ns or 0) // 1000000) }}" data-svcs="{{ g.services }}" data-errors="{{ g.errors }}">
+{% for g in groups %}<section class="grp" data-ts="{{ ((g.start_ns or 0) // 1000000) }}" data-svcs="{{ g.services }}" data-envs="{{ g.envs }}" data-errors="{{ g.errors }}">
 {% for r in g.rows %}{% set s = r.span %}{% set k = s.semantic_kind or "other" %}{% set tin = (s.tokens_in or 0) + r.tok_in %}{% set tout = (s.tokens_out or 0) + r.tok_out %}
 <div class="row{% if r.parent and not expand %} hidden{% endif %}" data-id="{{ s.span_id|hexid }}" {% if r.parent %}data-parent="{{ r.parent|hexid }}"{% endif %}{% if r.noise %} data-noise="true"{% endif %}
      data-ts="{{ ((s.start_ns or 0) // 1000000) }}" data-error="{{ 'true' if s.error else 'false' }}">

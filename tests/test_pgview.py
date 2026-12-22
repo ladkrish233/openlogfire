@@ -125,10 +125,11 @@ def fake_driver(monkeypatch):
 @pytest.fixture
 def client(tmp_path):
     # The router is not wired into app.py yet (that happens afterwards); the tests wire it the
-    # same way, so they exercise the real routes.
+    # same way app.py wires the other routers -- under both the tenant prefix and bare.
     store = Store(tmp_path / "t.db")
     app = create_app(Config(db_path=str(tmp_path / "t.db")), store=store)
-    app.include_router(pgview_routes.router)
+    for prefix in ("/o/{org}/p/{project}", ""):
+        app.include_router(pgview_routes.router, prefix=prefix)
     yield TestClient(app)
     store.close()
 
@@ -227,6 +228,19 @@ def test_driver_errors_become_generic(conn):
     conn.answer = boom
     with pytest.raises(pgview.PgError) as ei:
         pgview.list_tables()
+    assert str(ei.value) == "database error" and DSN not in str(ei.value)
+    assert conn.closed
+
+
+def test_table_data_driver_error_is_generic(conn, fake_driver):
+    def boom(sql, params):
+        if sql == pgview.COLUMNS_SQL:
+            raise RuntimeError("column metadata unreadable for postgresql://viewer:sup3r-s3cret@db.internal")
+        return [(1,)] if sql == pgview.EXISTS_SQL else []
+
+    conn.answer = boom
+    with pytest.raises(pgview.PgError) as ei:
+        pgview.table_data("public", "users", 50)
     assert str(ei.value) == "database error" and DSN not in str(ei.value)
     assert conn.closed
 
@@ -340,23 +354,50 @@ def test_limit_query_param_is_validated(client, conn, fake_driver, monkeypatch):
     assert client.get("/api/databases/tables/public/users").json()["limit"] == 50  # default
 
 
-def test_viewers_need_only_read_scope(tmp_path, conn, fake_driver, monkeypatch):
+def test_only_admins_browse_the_server_wide_database(tmp_path, conn, fake_driver, monkeypatch):
     s = Server(tmp_path)
-    s.app.include_router(pgview_routes.router)  # wired the same way as in app.py, once that happens
     s.user("own@a.test", "acme")  # owner: creates the org
     s.user("vic@a.test", "acme", role="viewer")
     pid = s.project("acme", "alpha")
     _, rtok = s.acc.create_token(pid, "read")
     monkeypatch.setenv(pgview.DSN_ENV, DSN)
-    conn.answer = lambda sql, params: [("public", "users", 1, 1)]
 
-    # a read token gets the same JSON that /api/query's read token gets
-    assert s.client().get(f"/api/databases/tables?token={rtok}").status_code == 200
-    assert s.client().get(f"/api/databases/tables/public/users?token={rtok}").status_code == 200
+    def answer(sql, params):
+        if sql == pgview.EXISTS_SQL:
+            return [(1,)]
+        if sql == pgview.COLUMNS_SQL:
+            return [("id", "integer", "NO")]
+        return [("public", "users", 1, 1)]  # TABLES_SQL rows
 
-    # a viewer-role session browses the page and the API...
+    conn.answer = answer
+
+    # the DSN is server-wide, so a read token (which belongs to one project) must not reach it
+    assert s.client().get(f"/api/databases/tables?token={rtok}").status_code == 403
+    assert s.client().get(f"/api/databases/tables/public/users?token={rtok}").status_code == 403
+
+    # a viewer-role session is refused, the owner browses the page and the API
     c = s.login("vic@a.test")
-    assert c.get("/o/acme/p/alpha/databases").status_code == 200
-    assert c.get("/o/acme/p/alpha/api/databases/tables").status_code == 200
-    # ...but writes stay refused: browsing never needs more than read scope
-    assert c.post("/o/acme/p/alpha/api/dashboards", json={"name": "x"}).status_code == 403
+    assert c.get("/o/acme/p/alpha/databases").status_code == 403
+    assert c.get("/o/acme/p/alpha/api/databases/tables").status_code == 403
+    o = s.login("own@a.test")
+    assert o.get("/o/acme/p/alpha/databases").status_code == 200
+    assert o.get("/o/acme/p/alpha/api/databases/tables").status_code == 200
+
+
+def test_databases_routes_are_admin_only_when_wired_into_the_app(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parent))
+    from tenancy_helpers import Server
+    from traceviewer import tenancy
+    monkeypatch.setattr(tenancy, "SCRYPT_N", 2**10)
+    monkeypatch.delenv("OPENLOGFIRE_PG_DSN", raising=False)
+    s = Server(tmp_path)
+    s.user("a@a.test", "acme"); s.user("v@a.test", "acme", role="viewer"); s.user("m@a.test", "acme", role="member"); s.project("acme", "alpha")
+    a, v, m = s.login("a@a.test"), s.login("v@a.test"), s.login("m@a.test")
+    base = "/o/acme/p/alpha"
+    for path in ("/databases", "/api/databases/tables", "/api/databases/tables/public/users"):
+        assert v.get(base + path).status_code == 403 and m.get(base + path).status_code == 403, path
+    assert a.get(base + "/databases").status_code == 200 and "OPENLOGFIRE_PG_DSN" in a.get(base + "/databases").text
+    assert a.get(base + "/api/databases/tables").status_code == 404  # admin, but no DSN configured
+    s.app.state.ingest.stop()

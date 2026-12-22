@@ -44,7 +44,9 @@ def client(tmp_path):
              cost=0.5, content=CONTENT, semantic_kind="llm"),
         span(1, 3, parent=1, name="tool", error=True, attributes=ATTRS),
         span(1, 4, parent=2, name="nested"),
-        span(2, 5, name="root2", service_name="svc-b", semantic_kind="agent"),
+        span(2, 5, name="root2", service_name="svc-b", semantic_kind="agent", resource=json.dumps({"deployment.environment.name": "staging"})),
+        span(3, 6, name="root3", service_name="svc-c", resource=json.dumps({"deployment.environment": "prod"})),
+        span(4, 7, name="root4", service_name="svc-d", resource="not json"),
     ])
     yield TestClient(create_app(Config(db_path=str(tmp_path / "t.db")), store=store))
     store.close()
@@ -304,3 +306,8 @@ def test_view_lifts_tool_calls_and_results_out_of_the_text():
     assert msgs[1]["content"] == "" and msgs[1]["results"] == [{"result": "18C"}] and "calls" not in msgs[1]
     flat = _view({"output": [{"role": "assistant", "parts": ["plain", 7]}]}, None, {})["messages"][0]  # non-dict parts must not crash
     assert "plain" in flat["content"] and "calls" not in flat
+
+
+def test_live_groups_carry_their_environment(client):
+    html = client.get("/?all=1").text
+    assert 'data-envs="staging"' in html and 'data-envs="prod"' in html and 'data-envs=""' in html

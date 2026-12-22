@@ -3,7 +3,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var frame = $("frame"), views = $("views");
   if (!frame) return;
-  var open = {}, selected = null, query = "", showAll = /[?&]all=1/.test(location.search), errOnly = false, svc = "", range = 0, live = true;
+  var env = "", open = {}, selected = null, query = "", showAll = /[?&]all=1/.test(location.search), errOnly = false, svc = "", range = 0, live = true;
   var q = $("q"), tree = function () { return $("tree"); };
   var expandAll = function () { return !!tree().hasAttribute("data-expand"); };
   var win = null, view = null; // win: [from, to] ms picked by dragging on the chart; view: the chart's own extent
@@ -19,7 +19,7 @@
     var t = tree(), now = Date.now(), cut = range ? now - range * 1000 : 0, hide = {};
     var shown = 0, total = 0;
     t.querySelectorAll(".grp").forEach(function (g) {
-      var inRange = (!cut || +g.dataset.ts >= cut) && (!svc || g.dataset.svcs.split("|").indexOf(svc) >= 0) && (!errOnly || +g.dataset.errors > 0);
+      var inRange = (!cut || +g.dataset.ts >= cut) && (!svc || g.dataset.svcs.split("|").indexOf(svc) >= 0) && (!env || g.dataset.envs.split("|").indexOf(env) >= 0) && (!errOnly || +g.dataset.errors > 0);
       var ok = inRange && (!win || (+g.dataset.ts >= win[0] && +g.dataset.ts <= win[1]));
       g.classList.toggle("out", !inRange);  // the chart still counts groups that only the brush selection hides
       g.classList.toggle("wout", inRange && !ok);
@@ -136,6 +136,11 @@
     var u = new URL(location.href); if (showAll) u.searchParams.set("all", "1"); else u.searchParams.delete("all");
     history.replaceState(null, "", u.href); refresh();
   });
+  var fv = $("f-env");  // Environment selector in the sidebar; remembered in this browser
+  if (fv) {
+    try { var sv0 = localStorage.getItem("olf.env"); if (sv0 && fv.querySelector('option[value="' + sv0.replace(/"/g, "") + '"]')) { fv.value = sv0; env = sv0; layout(); } } catch (e) { /* storage may be blocked */ }
+    fv.addEventListener("change", function () { env = fv.value; try { localStorage.setItem("olf.env", env); } catch (e) { /* ignore */ } layout(); });
+  }
   if (fs) fs.addEventListener("change", function () { svc = fs.value; layout(); });
   if (fe) fe.addEventListener("change", function () { errOnly = fe.checked; layout(); });
   if (fa) { fa.checked = showAll; fa.addEventListener("change", function () { showAll = fa.checked; refresh(); }); }

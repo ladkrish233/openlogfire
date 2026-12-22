@@ -9,7 +9,7 @@ import queue
 import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.concurrency import run_in_threadpool
 from google.protobuf import json_format
@@ -20,7 +20,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 from .admin import router as admin_router
 from .api import router as api_router
 from .api_ext import router as api_ext_router
-from .auth import NONCE_COOKIE, SESSION_COOKIE, Auth, AuthRequired, Redirect
+from .auth import NONCE_COOKIE, SESSION_COOKIE, Auth, AuthRequired, Redirect, Scope, need, resolve_scope
 from .config import Config, load_config
 from .ingest import DecodeError, Ingestor, TooLarge, decode_request, inflate
 from .store import Store
@@ -31,12 +31,17 @@ from . import audit, crypto, gateway_models
 from .experiment_routes import router as experiment_router
 from .explore_routes import router as explore_router
 from .infra_routes import router as infra_router
+from .pgview_routes import router as pg_router
 from .gateway_routes import router as gateway_router
 from .sso import router as sso_router
 from .ui import router as ui_router, static as ui_static
 from .ui_ext import router as ui_ext_router
 
 logger = logging.getLogger(__name__)
+
+
+def _admins_only(scope: Scope = Depends(resolve_scope)) -> None:
+    need(scope, "admin")
 
 
 def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
@@ -170,6 +175,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
         app.include_router(ui_router, prefix=prefix)
         app.include_router(ui_ext_router, prefix=prefix)
         app.include_router(infra_router, prefix=prefix)
+        app.include_router(pg_router, prefix=prefix, dependencies=[Depends(_admins_only)])  # one server-wide DSN: never for plain viewers or read tokens
     app.mount("/static", ui_static, name="static")
 
     @app.exception_handler(AuthRequired)

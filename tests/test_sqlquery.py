@@ -294,8 +294,11 @@ def test_services_and_error_tracking_pages(tmp_path):
     ok = {"resourceSpans": [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "api"}}]}, "scopeSpans": [{"scope": {"name": "t"}, "spans": [
         {"traceId": "0" * 31 + "1", "spanId": "0" * 15 + "1", "name": "GET /x", "kind": 1, "startTimeUnixNano": str(int(time.time() * 1e9)), "endTimeUnixNano": str(int(time.time() * 1e9) + 5_000_000),
          "status": {"code": 2, "message": "boom"}, "attributes": [{"key": "exception.type", "value": {"stringValue": "ValueError"}}, {"key": "exception.message", "value": {"stringValue": "<b>bad</b>"}}]}]}]}]}
+    ok["resourceSpans"][0]["resource"]["attributes"].append({"key": "deployment.environment.name", "value": {"stringValue": "staging"}})
     assert s.client().post("/v1/traces", json=ok, headers={"authorization": f"Bearer {tok}"}).status_code == 200
     s.app.state.ingest.flush()
+    live = c.get(f"{base}/?all=1").text
+    assert 'id="f-env"' in live and "<option>staging</option>" in live and "Any env" in live and 'data-envs="staging"' in live
     svc, err = c.get(f"{base}/services?window=all").text, c.get(f"{base}/errors?window=all").text
     assert "<b>api</b>" in svc and "No services yet" not in svc
     assert "ValueError" in err and "&lt;b&gt;bad&lt;/b&gt;" in err and "<b>bad</b>" not in err

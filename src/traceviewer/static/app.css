@@ -600,3 +600,9 @@ tr.aged{display:none}
 /* Live: empty window */
 .nodata{text-align:center;padding:14px;font-size:12px}.nodata p{margin:0 0 6px}
 .nodata-btns{display:flex;gap:8px;justify-content:center}.nodata-btns button{height:28px;padding:0 10px}
+
+/* Environment selector under the project switcher */
+.envsel{display:flex;align-items:center;gap:8px;margin:6px 0 0;padding:6px 10px;border:1px solid var(--bd,var(--line));border-radius:6px;font-size:12px}
+.envsel .ib{display:inline-flex}.envsel small{display:block;font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.envsel select{border:0;background:transparent;color:var(--text);font-weight:600;padding:0;height:auto;max-width:150px}
+body.side-collapsed .envsel{display:none}

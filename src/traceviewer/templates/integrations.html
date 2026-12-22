@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}Integrations - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage">
+<div class="ahead"><h1>Integrations</h1></div>
+<p class="muted">Send traces here with the standard Logfire or OpenTelemetry SDK. Set <code>OTEL_EXPORTER_OTLP_ENDPOINT={{ endpoint }}</code> and add the line for each library you use.</p>
+<div class="tcard"><table class="grid"><thead><tr><th>Library</th><th>Install</th><th>Add to your code</th></tr></thead><tbody>
+{% for name, code, install in items %}<tr><td><b>{{ name }}</b></td><td><code>{{ install }}</code></td><td><code>{{ code }}</code></td></tr>{% endfor %}</tbody></table></div>
+</section>{% endblock %}

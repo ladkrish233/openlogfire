@@ -207,3 +207,9 @@ def test_evals_page_has_time_select_hidden_toggle_and_marks_paused_rows(srv):
     form(srv, srv.a, base + f"/evals/{ev['id']}/toggle", enabled="0")
     page = srv.a.get(base + "/evals").text
     assert 'data-age="#ev-rows"' in page and 'data-showpaused="#ev-rows"' in page and 'class="pausedrow"' in page and "data-ts=" in page
+
+
+def test_integrations_page_lists_libraries(srv):
+    r = srv.v.get("/o/acme/p/app/integrations")
+    assert r.status_code == 200 and "instrument_psycopg" in r.text and "OTEL_EXPORTER_OTLP_ENDPOINT" in r.text
+    assert "/integrations" in srv.v.get("/o/acme/p/app/services").text

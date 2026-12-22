@@ -209,3 +209,22 @@ def playground_page(request: Request, theme: str = "", scope: Scope = Depends(ui
     except GatewayError:
         models = []
     return templates.TemplateResponse(request, "playground.html", {"theme": _theme(theme), "models": models, "can_send": role_at_least(scope.role, "member")})
+
+
+INTEGRATIONS = [
+    ("Python (Logfire SDK)", "logfire.configure(send_to_logfire=False)  # then set OTEL_EXPORTER_OTLP_ENDPOINT", "pip install logfire"),
+    ("OpenAI", "logfire.instrument_openai()", "pip install 'logfire[openai]'"),
+    ("Anthropic", "logfire.instrument_anthropic()", "pip install 'logfire[anthropic]'"),
+    ("Pydantic AI", "logfire.instrument_pydantic_ai()", "pip install pydantic-ai"),
+    ("FastAPI", "logfire.instrument_fastapi(app)", "pip install 'logfire[fastapi]'"),
+    ("PostgreSQL (psycopg)", "logfire.instrument_psycopg()", "pip install 'logfire[psycopg]'"),
+    ("SQLAlchemy", "logfire.instrument_sqlalchemy(engine=engine)", "pip install 'logfire[sqlalchemy]'"),
+    ("Redis", "logfire.instrument_redis()", "pip install 'logfire[redis]'"),
+    ("HTTPX", "logfire.instrument_httpx()", "pip install 'logfire[httpx]'"),
+    ("Requests", "logfire.instrument_requests()", "pip install 'logfire[requests]'"),
+]
+
+
+@router.get("/integrations", response_class=HTMLResponse)
+def integrations_page(request: Request, theme: str = "", scope: Scope = Depends(ui_scope)):
+    return templates.TemplateResponse(request, "integrations.html", {"theme": _theme(theme), "items": INTEGRATIONS, "endpoint": str(request.base_url).rstrip("/").replace(":8765", ":4318")})

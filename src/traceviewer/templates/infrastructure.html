@@ -1,7 +1,11 @@
 {% extends "base.html" %}{% block title %}Infrastructure - {{ scope.project_name }}{% endblock %}
 {% block body %}<section class="pane agentspage">
-<div class="ahead tabbed"><h1>Infrastructure</h1>
-<nav class="utabs" aria-label="Infrastructure views">{% for k, l in (('containers', 'Containers'), ('security', 'Security'), ('api', 'API health')) %}<a href="{{ base }}/infrastructure?tab={{ k }}{{ tq|replace('?', '&') }}"{% if tab == k %} aria-current="page"{% endif %}>{{ l }}{% if k == 'security' and found %} <span class="pill scope">{{ found|length }}</span>{% endif %}</a>{% endfor %}</nav></div>
+<div class="ahead tabbed"><h1>{{ 'API health' if tab == 'api' else 'Docker' }}</h1>
+<nav class="utabs" aria-label="Infrastructure views">{% for k, l in (('containers', 'Containers'), ('security', 'Security'), ('api', 'API health')) %}<a href="{{ base }}/infrastructure?tab={{ k }}{{ tq|replace('?', '&') }}"{% if tab == k %} aria-current="page"{% endif %}>{{ l }}{% if k == 'security' and found %} <span class="pill scope">{{ found|length }}</span>{% endif %}</a>{% endfor %}</nav>
+<span class="grow"></span>
+<a class="docsbtn" href="{{ base }}/{{ tq }}"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.8"/></svg>Live view</a>
+<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire#readme" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a>
+<a class="iconbtn" href="{{ base }}/infrastructure?tab={{ tab }}{{ tq|replace('?', '&') }}" aria-label="Refresh" title="Refresh"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4M13.5 2.5v3h-3"/></svg></a></div>
 {% if tab != 'api' and not can_admin %}<div class="tcard"><div class="aempty plain"><h2>Admins only</h2><p>Docker details are host-wide, so only project admins can see them.</p></div></div>
 {% elif tab != 'api' and docker_error %}<div class="tcard"><div class="aempty plain"><h2>Docker is not connected</h2><p>{{ docker_error }}.</p><p class="muted small">Run the viewer with the socket mounted read-only, for example <code>-v /var/run/docker.sock:/var/run/docker.sock:ro</code>, or point <code>OPENLOGFIRE_DOCKER_SOCKET</code> at a socket proxy.</p></div></div>
 {% elif tab == 'containers' %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Container</th><th>Image</th><th>State</th><th>Health</th><th class="r">CPU</th><th class="r">Memory</th><th class="r">Restarts</th><th>Started</th></tr></thead><tbody id="boxes" data-api="{{ base }}/api/infra/stats{{ tq }}">

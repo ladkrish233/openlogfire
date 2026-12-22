@@ -592,7 +592,12 @@ tr.aged{display:none}
   .utabs{overflow-x:auto;white-space:nowrap;max-width:100%;scrollbar-width:none}.utabs::-webkit-scrollbar{display:none}
   .tcard table.grid,.card.tbl table.grid{min-width:560px}
   .tcard{scrollbar-color:var(--line2) transparent}
-  .ahead{flex-wrap:wrap}
+  .nbhead{flex-wrap:wrap;gap:6px 10px}.nbtabs{max-width:100%;overflow-x:auto}.nbpage{padding:12px}
+  .ahead,.atool,.pgbar,.pgmenu,.agentspage form{flex-wrap:wrap}
+  .atool .asearch,.atool .asearch.half{flex:1 1 100%;max-width:none}
+  .agentspage{padding:16px}.agentspage code,.agentspage p{overflow-wrap:anywhere}
+  .agentspage select,.pgbar select{max-width:100%}
+  .pgbar .pgmenu .menu{right:auto;left:0;max-width:calc(100vw - 32px)}
   .statrow{grid-template-columns:repeat(2,1fr)}
   .cmdk-btn span,.cmdk-btn .lbl{white-space:nowrap}
 }

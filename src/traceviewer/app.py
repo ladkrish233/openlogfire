@@ -32,6 +32,7 @@ from .experiment_routes import router as experiment_router
 from .explore_routes import router as explore_router
 from .infra_routes import router as infra_router
 from .pgview_routes import router as pg_router
+from .share_routes import public as share_public, router as share_router
 from .gateway_routes import router as gateway_router
 from .sso import router as sso_router
 from .ui import router as ui_router, static as ui_static
@@ -180,6 +181,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
     app.include_router(_ingest_router(config, ingest, auth))  # kept on the UI port for compatibility
     app.include_router(admin_router)
     app.include_router(sso_router)
+    app.include_router(share_public)
     # Same read routes twice: /o/<org>/p/<project>/... (canonical) and bare legacy paths, which
     # redirect into a project (local mode) or resolve it from a read token / ?org=&project=.
     for prefix in ("/o/{org}/p/{project}", ""):
@@ -192,6 +194,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
         app.include_router(ui_router, prefix=prefix)
         app.include_router(ui_ext_router, prefix=prefix)
         app.include_router(infra_router, prefix=prefix)
+        app.include_router(share_router, prefix=prefix)
         app.include_router(pg_router, prefix=prefix, dependencies=[Depends(_admins_only)])  # one server-wide DSN: never for plain viewers or read tokens
     app.mount("/static", ui_static, name="static")
 

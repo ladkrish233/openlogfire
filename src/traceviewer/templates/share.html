@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Shared trace {{ trace_id[:8] }}</title><link rel="stylesheet" href="/static/app.css?v={{ asset_v }}"></head>
+<body><main class="pane" style="max-width:1000px;margin:0 auto;padding:24px 16px">
+<h1 style="font-size:20px">Shared trace <span class="mono">{{ trace_id[:16] }}</span></h1>
+<p class="muted">Read-only copy &middot; {{ rows|length }} span{{ "" if rows|length == 1 else "s" }} &middot; {{ total_ns|dur }}</p>
+<div class="tcard"><table class="grid"><thead><tr><th>Span</th><th class="r">Duration</th><th>Status</th></tr></thead><tbody>
+{% for r in rows %}<tr><td style="padding-left:{{ 8 + r.depth * 18 }}px"><details><summary><b>{{ r.span.name }}</b>{% if r.span.model %} <span class="muted">{{ r.span.model }}</span>{% endif %}</summary><pre class="mono" style="white-space:pre-wrap;overflow:auto;max-height:320px">{{ r.attrs }}</pre></details></td><td class="r">{{ r.dur }}</td><td>{% if r.span.error %}<span class="pill err">error</span>{% else %}ok{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></main></body></html>

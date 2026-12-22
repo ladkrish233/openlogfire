@@ -232,3 +232,22 @@ def test_metrics_are_stored_and_shown(srv):
     page = srv.v.get("/o/acme/p/app/metrics").text
     assert "cpu.load" in page and "req.latency" in page and "<polyline" in page and "shop" in page
     assert "cpu.load" not in srv.v.get("/o/acme/p/app/metrics?q=zzz").text
+
+
+def test_share_is_private_until_a_member_shares_and_stops_when_revoked(srv):
+    from tenancy_helpers import span, tid
+    srv.store.upsert_spans(srv.pid, [span(1), span(2, parent=1)])
+    base, t = "/o/acme/p/app", tid(1)
+    assert "Private" in srv.m.get(f"{base}/traces/{t}").text and "Stop sharing" not in srv.m.get(f"{base}/traces/{t}").text
+    assert "Private" not in srv.v.get(f"{base}/traces/{t}").text  # viewers cannot share
+    assert form(srv, srv.v, f"{base}/traces/{t}/share").status_code == 403
+    assert form(srv, srv.m, f"{base}/traces/{t}/share").status_code == 303
+    page = srv.m.get(f"{base}/traces/{t}").text
+    link = page.split('class="sharelink" readonly value="')[1].split('"')[0] if 'class="sharelink" readonly' in page else page.split('value="')[-1]
+    token = link.split("/share/")[1].split('"')[0]
+    anon = srv.client()
+    got = anon.get(f"/share/{token}")
+    assert got.status_code == 200 and "span-1" in got.text and "span-2" in got.text and got.headers["x-robots-tag"].startswith("noindex")
+    assert anon.get("/share/not-a-token").status_code == 404
+    assert form(srv, srv.m, f"{base}/traces/{t}/unshare").status_code == 303
+    assert anon.get(f"/share/{token}").status_code == 404

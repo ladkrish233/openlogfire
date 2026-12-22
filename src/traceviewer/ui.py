@@ -307,7 +307,13 @@ def trace_detail(request: Request, trace_id: str, theme: str = "", all: int = 0,
         raise HTTPException(404, "trace not found")
     rows, total = _rows(spans, bool(all))
     runs = [r["span"] for r in rows if r["span"].operation_name == "invoke_agent"]
+    tok = None
+    if role_at_least(scope.role, "member"):
+        with store.catalog() as c:
+            r = c.execute("SELECT token FROM trace_shares WHERE project_id = ? AND trace_id = ?", (scope.project_id, trace_id)).fetchone()
+        tok = r[0] if r else None
     return templates.TemplateResponse(request, "trace.html", {
+        **({"share_url": f"{request.base_url}share/{tok}" if tok else ""} if role_at_least(scope.role, "member") else {}),
         "trace_id": trace_id, "ident": identity.trace_meta(spans), "scores": store.list_scores(scope.project_id, _hex(trace_id)),
         "ds_list": datasets.list_all(store, scope.project_id), "auto": runs[0].span_id.hex() if len(runs) == 1 else "", "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total,
         "theme": _theme(theme), "expand": True, "poll": False})

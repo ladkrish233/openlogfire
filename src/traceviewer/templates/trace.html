@@ -2,7 +2,7 @@
 {% block bodyclass %}fixed{% endblock %}
 {% block main %}
 <div class="toolbar"><a href="{{ base }}/{{ tq }}" class="back">&larr; Traces</a><span class="mono id">{{ trace_id[:16] }}</span><span class="meta">{{ n }} span{{ "" if n == 1 else "s" }} &middot; {{ total_ns|dur }}</span>
-  <span class="grow"></span><input type="search" id="q" placeholder="Search your spans..." aria-label="Search spans">
+  <span class="grow"></span>{% if share_url is defined %}<form method="post" action="{{ base }}/traces/{{ trace_id }}/{{ 'unshare' if share_url else 'share' }}{{ tq }}" class="shareform"><input type="hidden" name="csrf" value="{{ csrf }}">{% if share_url %}<input class="sharelink" readonly value="{{ share_url }}" aria-label="Share link" size="26"><button class="pgact" type="submit" title="Anyone with the link can no longer see this trace">Stop sharing</button>{% else %}<span class="muted">Private</span><button class="pgact" type="submit" title="Create a read-only link anyone can open">Share</button>{% endif %}</form>{% endif %}<input type="search" id="q" placeholder="Search your spans..." aria-label="Search spans">
   <details class="filter" id="filter"><summary>Filter</summary><div class="menu">
     <label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label></div></details></div>
 {% if ident.user or ident.session or ident.tags or ident.metadata %}<div class="idline">

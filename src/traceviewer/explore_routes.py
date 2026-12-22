@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 
-from . import dashboards, sqlquery
+from . import dashboards, metrics, sqlquery
 from .gateway import GatewayError
 from .gateway_routes import get_gateway
 from .api import get_store, json_body
@@ -45,6 +45,7 @@ def sql_page(request: Request, theme: str = "", q: str = "", scope: Scope = Depe
 
 
 # -- Agents and LLMs overviews: fixed queries over the same sandbox ---------------------------------------------------
+WINDOW_SECS = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400}
 WINDOW_LABELS = {"1h": "Last hour", "6h": "Last 6 hours", "24h": "Last day", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", "all": "All time"}
 AGENTS_SQL = """SELECT a.agent AS agent, count(*) AS runs, sum(t.error_count > 0) AS failed, sum(t.cost) AS cost, sum(t.tokens_in) AS tokens_in,
   sum(t.tokens_out) AS tokens_out, round(avg(t.duration_ms), 1) AS avg_ms, max(t.start_ns) AS last_ns, a.provider AS provider
@@ -228,3 +229,27 @@ INTEGRATIONS = [
 @router.get("/integrations", response_class=HTMLResponse)
 def integrations_page(request: Request, theme: str = "", scope: Scope = Depends(ui_scope)):
     return templates.TemplateResponse(request, "integrations.html", {"theme": _theme(theme), "items": INTEGRATIONS, "endpoint": str(request.base_url).rstrip("/").replace(":8765", ":4318")})
+
+
+def _spark(vals: list[float], w: int = 140, h: int = 28) -> str:
+    """Points for an inline SVG polyline."""
+    if len(vals) < 2:
+        return ""
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1.0
+    return " ".join(f"{i * w / (len(vals) - 1):.1f},{h - 2 - (v - lo) / span * (h - 4):.1f}" for i, v in enumerate(vals))
+
+
+@router.get("/metrics", response_class=HTMLResponse)
+def metrics_page(request: Request, theme: str = "", window: str = "24h", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    window = _win(window)
+    secs_ = WINDOW_SECS.get(window) or metrics.RETENTION_DAYS * 86400
+    since = int((time.time() - secs_) * 1e9)
+    needle = q.strip().lower()[:100]
+    rows = [r for r in metrics.summary(store, scope.project_id, since) if not needle or needle in r["name"].lower()]
+    cache: dict[str, str] = {}
+    for r in rows:
+        if r["name"] not in cache:
+            cache[r["name"]] = _spark(metrics.series(store, scope.project_id, r["name"], since))
+        r["spark"] = cache[r["name"]]
+    return templates.TemplateResponse(request, "metrics.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS})

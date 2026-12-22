@@ -213,3 +213,22 @@ def test_integrations_page_lists_libraries(srv):
     r = srv.v.get("/o/acme/p/app/integrations")
     assert r.status_code == 200 and "instrument_psycopg" in r.text and "OTEL_EXPORTER_OTLP_ENDPOINT" in r.text
     assert "/integrations" in srv.v.get("/o/acme/p/app/services").text
+
+
+def test_metrics_are_stored_and_shown(srv):
+    from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
+    req = ExportMetricsServiceRequest()
+    rm = req.resource_metrics.add()
+    kv = rm.resource.attributes.add(); kv.key = "service.name"; kv.value.string_value = "shop"
+    m = rm.scope_metrics.add().metrics.add(); m.name = "cpu.load"; m.unit = "1"
+    for i, v in enumerate((0.1, 0.5, 0.9)):
+        p = m.gauge.data_points.add(); p.as_double = v; p.time_unix_nano = int((__import__("time").time() - 60 + i) * 1e9)
+    h = rm.scope_metrics[0].metrics.add(); h.name = "req.latency"
+    hp = h.histogram.data_points.add(); hp.count = 4; hp.sum = 2.0; hp.time_unix_nano = int(__import__("time").time() * 1e9)
+    from traceviewer import metrics
+    rows = metrics.points(metrics.decode(req.SerializeToString(), False))
+    assert len(rows) == 4 and rows[3][4] == 0.5
+    assert metrics.store_points(srv.db, srv.pid, rows) == 4
+    page = srv.v.get("/o/acme/p/app/metrics").text
+    assert "cpu.load" in page and "req.latency" in page and "<polyline" in page and "shop" in page
+    assert "cpu.load" not in srv.v.get("/o/acme/p/app/metrics?q=zzz").text

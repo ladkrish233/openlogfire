@@ -681,4 +681,9 @@ def span_detail(request: Request, trace_id: str, span_id: str, store: Store = De
 @router.get("/traces/{trace_id}/spans/{span_id}/fragment", response_class=HTMLResponse)
 def span_fragment(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store),
                   scope: Scope = Depends(ui_scope)):
-    return templates.TemplateResponse(request, "span_fragment.html", _span_ctx(trace_id, span_id, store, scope))
+    ctx = _span_ctx(trace_id, span_id, store, scope)
+    if role_at_least(scope.role, "member"):
+        with store.catalog() as c:
+            r = c.execute("SELECT token FROM trace_shares WHERE project_id = ? AND trace_id = ?", (scope.project_id, trace_id)).fetchone()
+        ctx["share_url"] = f"{request.base_url}share/{r[0]}" if r else ""
+    return templates.TemplateResponse(request, "span_fragment.html", ctx)

@@ -678,3 +678,5 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .tree .row .svc{background:hsl(var(--h) 40% 16%);border-color:hsl(var(--h) 40% 35%);color:hsl(var(--h) 70% 75%)}}
 :root[data-theme=dark] .tree .row .svc{background:hsl(var(--h) 40% 16%);border-color:hsl(var(--h) 40% 35%);color:hsl(var(--h) 70% 75%)}
 .tree .row .box{background:#1b8fe0;color:#fff}.tree .row .box.err{background:#d92d3a}
+.sharebtn{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:1px solid var(--bd,var(--line2));border-radius:6px;font-size:12px;cursor:pointer;list-style:none}.sharebtn::-webkit-details-marker{display:none}
+.sharemenu{position:relative}.sharemenu .menu{min-width:240px;padding:10px;right:0;left:auto}.sharemenu .sharelink{width:100%;margin:6px 0}

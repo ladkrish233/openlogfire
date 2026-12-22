@@ -251,7 +251,12 @@ def test_share_is_private_until_a_member_shares_and_stops_when_revoked(srv):
     assert "Private" in srv.m.get(f"{base}/traces/{t}").text and "Stop sharing" not in srv.m.get(f"{base}/traces/{t}").text
     assert "Private" not in srv.v.get(f"{base}/traces/{t}").text  # viewers cannot share
     assert form(srv, srv.v, f"{base}/traces/{t}/share").status_code == 403
+    from tenancy_helpers import sid
+    frag = f"{base}/traces/{t}/spans/{sid(1)}/fragment"
+    assert ">Private<" in srv.m.get(frag).text.replace("\n", "") or "Private" in srv.m.get(frag).text
+    assert "Private" not in srv.v.get(frag).text and 'class="sharebtn"' not in srv.v.get(frag).text
     assert form(srv, srv.m, f"{base}/traces/{t}/share").status_code == 303
+    assert "Shared" in srv.m.get(frag).text and "/share/" in srv.m.get(frag).text
     page = srv.m.get(f"{base}/traces/{t}").text
     link = page.split('class="sharelink" readonly value="')[1].split('"')[0] if 'class="sharelink" readonly' in page else page.split('value="')[-1]
     token = link.split("/share/")[1].split('"')[0]

@@ -3,6 +3,10 @@
 <header class="ph"><svg class="k k-{{ k }}{{ ' err' if span.error }}" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>
   {% if tool %}<h1 class="toolh">{{ tool.name }}</h1><span class="pill tool">tool</span>{% else %}{% if is_agent %}<h1><b>Agent run:</b> {{ span.name or "(unnamed)" }}</h1>{% else %}<div class="ttl"><span class="mlabel">message</span><h1>{{ message }}</h1></div>{% endif %}{% endif %}
   {% if not standalone %}<span class="grow"></span>
+  {% if share_url is defined %}<details class="swt sharemenu"><summary class="sharebtn">{{ "Shared" if share_url else "Private" }}</summary><div class="menu right">
+    <form method="post" action="{{ base }}/traces/{{ trace_id }}/{{ 'unshare' if share_url else 'share' }}{{ tq }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="muted small">{{ "Anyone with the link can view this trace." if share_url else "Only people in this project can see this trace." }}</p>
+    {% if share_url %}<input class="sharelink" readonly value="{{ share_url }}" aria-label="Share link" size="30"><button type="submit" class="linkbtn mi">Stop sharing (make private)</button>{% else %}<button type="submit" class="linkbtn mi">Create a link anyone can view</button>{% endif %}</form></div></details>{% endif %}
   <button class="iconbtn" data-copy="{{ span_url }}" aria-label="Copy link to span" title="Copy link"><svg class="ic" viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1"/></svg></button>
   <button class="iconbtn" data-act="close" aria-label="Close" title="Close"><svg class="ic" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>{% endif %}</header>
 {% if span.error %}<div class="banner">exception</div>{% endif %}
@@ -28,7 +32,7 @@
   <span class="pill" title="{{ tid }}"><i>trace_id</i> {{ span.trace_id|short }} <button class="cp" data-copy="{{ tid }}" aria-label="Copy trace id">&#10064;</button></span>
   <span class="pill" title="{{ sid }}"><i>span_id</i> {{ span.span_id|short }} <button class="cp" data-copy="{{ sid }}" aria-label="Copy span id">&#10064;</button></span></div>
 <p class="took">Span took {{ dur_ns|dur }} at {{ span.start_ns|took }}</p>{% endif %}
-{% if stats %}<details class="svc-card"><summary>Service <b>{{ span.service_name or "-" }}</b></summary>
+{% if stats %}<details class="svc-card" open><summary>Service <b>{{ span.service_name or "-" }}</b></summary>
   <div class="stats"><div><dt>Requests</dt><dd>{{ stats.requests }}</dd></div><div><dt>Error rate</dt><dd>{{ '%.1f'|format(stats.error_rate * 100) }}%</dd></div>
     <div><dt>Latency p50</dt><dd>{{ stats.p50_ns|dur }}</dd></div><div><dt>Latency p95</dt><dd>{{ stats.p95_ns|dur }}</dd></div></div>
   <table class="ops"><thead><tr><th>Operations</th><th>Count</th><th>Error %</th><th>p95</th><th></th><th></th></tr></thead><tbody>

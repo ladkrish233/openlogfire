@@ -634,3 +634,8 @@ body.side-collapsed .envsel{display:none}
 .actcard{margin:0 0 14px;padding:12px 14px}.acthead{display:flex;align-items:center;gap:8px}.acthead .sech{margin:0;font-size:14px}
 .actsvg{width:100%;height:auto}.actsvg .gl{stroke:var(--line2,#e4e4e7);stroke-dasharray:3 3}.actsvg .gt{font:10px var(--mono);fill:var(--muted)}
 .stat small{display:block;font-size:11px;margin-top:2px}
+
+/* closer to Logfire: near-black sidebar links, content starts 32px under the top bar */
+.nl{color:var(--text)}.nl .ic{color:var(--text)}
+.agentspage{padding-top:6px}
+.viewlink{margin-right:12px;font-size:12px;color:var(--text)}.intgrid form.inline{display:inline}.intgrid .btnlink.primary{border:0;cursor:pointer}

@@ -9,6 +9,8 @@ rate limit. The data shows up as two views:
   records  one row per span: trace_id, span_id, parent_span_id, start_timestamp, end_timestamp, start_ns, end_ns, duration_ms,
            span_name, service_name, scope_name, kind, operation_name, model, tokens_in, tokens_out, cost, is_exception,
            session_id, attributes (JSON text), resource (JSON text)
+  metrics  one row per exported metric data point: metric_name, unit, service_name, recorded_ns, recorded_timestamp, scalar_value,
+           point_count (histograms: the mean is scalar_value), attributes (JSON text); kept 7 days
   traces   one row per trace: trace_id, root_name, service_name, session_id, user_id, start_ns, end_ns, duration_ms, span_count,
            error_count, tokens_in, tokens_out, cost, is_agent
 """
@@ -85,10 +87,22 @@ def _authorizer(action, a1, a2, db, source):
         return sqlite3.SQLITE_OK
     if action == sqlite3.SQLITE_READ:
         # a table with no database name is a CTE or subquery of the user's own statement; named ones must be the exposed tables
-        return sqlite3.SQLITE_OK if db is None or a1 in ("records", "traces", "spans", "trace_summary") else sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK if db is None or a1 in ("records", "traces", "spans", "trace_summary", "metrics") else sqlite3.SQLITE_DENY
     if action == sqlite3.SQLITE_FUNCTION:
         return sqlite3.SQLITE_DENY if str(a2).lower().startswith(("load_", "writefile", "readfile", "edit", "fts3_tokenizer")) else sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY
+
+
+MAX_METRIC_ROWS = 200_000
+
+
+def _load_metrics(conn, store: Store, project_id: int, lo_ns: int | None) -> None:
+    """The ``metrics`` table: one row per exported data point (copied from the catalog, newest first, capped)."""
+    conn.execute("CREATE TEMP TABLE metrics (metric_name TEXT, unit TEXT, service_name TEXT, recorded_ns INTEGER, recorded_timestamp TEXT, scalar_value REAL, point_count INTEGER, attributes TEXT)")
+    with store.catalog() as c:
+        rows = c.execute("SELECT name, unit, service, ts_ns, value, count, attrs FROM metric_points WHERE project_id = ? AND ts_ns >= ? ORDER BY ts_ns DESC LIMIT ?",
+                         (project_id, lo_ns or 0, MAX_METRIC_ROWS)).fetchall()
+    conn.executemany("INSERT INTO metrics VALUES (?,?,?,?,strftime('%Y-%m-%dT%H:%M:%SZ', ? / 1000000000, 'unixepoch'),?,?,?)", [(r[0], r[1], r[2], r[3], r[3], r[4], r[5], r[6]) for r in rows])
 
 
 def _cell(v):
@@ -136,6 +150,8 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
             trs = "SELECT NULL AS " + ", NULL AS ".join(TRACES_COLUMNS) + " WHERE 0"
         conn.execute(f"CREATE TEMP VIEW records AS {recs}")
         conn.execute(f"CREATE TEMP VIEW traces AS {trs}")
+        if "metrics" in sql.lower():
+            _load_metrics(conn, store, project_id, lo_ns)
         conn.set_authorizer(_authorizer)
         conn.set_progress_handler(lambda: 1 if time.monotonic() - t0 > TIMEOUT_S else 0, 2000)
         cur = conn.execute(("EXPLAIN QUERY PLAN " if explain else "") + sql)
@@ -148,7 +164,7 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
         elif "interrupted" in msg:
             msg = f"the query took longer than {TIMEOUT_S:g} s and was stopped; narrow the time window or add a WHERE"
         elif "not authorized" in msg:
-            msg = "that statement is not allowed: only SELECT over the records and traces tables"
+            msg = "that statement is not allowed: only SELECT over the records, traces and metrics tables"
         raise QueryError(msg[:300]) from None
     finally:
         conn.close()

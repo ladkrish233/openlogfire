@@ -8,15 +8,15 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup
 
 from . import dashboards, metrics, sqlquery
-from .integrations_catalog import BY_KEY, CATALOG, TAGS, collector_config
+from .integrations_catalog import BY_KEY, CATALOG, TAGS, collector_config, dashboard_panels
 from .gateway import GatewayError
 from .gateway_routes import get_gateway
 from .api import get_store, json_body
-from .auth import Scope, resolve_scope, ui_scope
+from .auth import Scope, need, read_form, resolve_scope, ui_scope
 from .tenancy import role_at_least
 from .store import Store
 from .ui import _theme, templates
@@ -294,13 +294,28 @@ def integrations_page(request: Request, theme: str = "", store: Store = Depends(
     return templates.TemplateResponse(request, "integrations.html", {"theme": _theme(theme), "groups": groups, "tags": TAGS})
 
 
+@router.post("/integrations/{key}/install")
+async def integration_install(request: Request, key: str, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "member")
+    await read_form(request)
+    item = BY_KEY.get(key)
+    if item is None:
+        raise HTTPException(404, "unknown integration")
+    name = f"{item['name']} health"
+    try:
+        d = dashboards.create(store, scope.project_id, name, dashboard_panels(item))
+    except dashboards.DashboardError:  # already installed: open the one we made
+        d = next(x for x in dashboards.list_all(store, scope.project_id) if x["name"] == name)
+    return RedirectResponse(f"{scope.base}/dashboards/{d['id']}{scope.tq}", 303)
+
+
 @router.get("/integrations/{key}/setup", response_class=HTMLResponse)
 def integration_setup(request: Request, key: str, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     item = BY_KEY.get(key)
     if item is None:
         raise HTTPException(404, "unknown integration")
     return templates.TemplateResponse(request, "integration_setup.html", {
-        "theme": _theme(theme), "i": item, "live": key in _receiving(store, scope.project_id), "config": collector_config(item, _ingest_url(request)), "endpoint": _ingest_url(request)})
+        "theme": _theme(theme), "i": item, "live": key in _receiving(store, scope.project_id), "can_admin": role_at_least(scope.role, "admin"), "config": collector_config(item, _ingest_url(request)), "endpoint": _ingest_url(request)})
 
 
 def _spark(vals: list[float], w: int = 140, h: int = 28) -> str:

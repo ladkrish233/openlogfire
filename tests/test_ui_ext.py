@@ -218,6 +218,8 @@ def test_integrations_catalog_setup_and_status(srv):
     setup = srv.v.get(f"{base}/integrations/postgresql/setup")
     assert setup.status_code == 200 and "receivers:" in setup.text and "pg_monitor" in setup.text and "otlphttp/openlogfire" in setup.text
     assert srv.v.get(f"{base}/integrations/nope/setup").status_code == 404
+    assert ">Databases<" not in page and "Browse tables and rows" in srv.a.get(f"{base}/integrations/postgresql/setup").text
+    assert "Browse tables and rows" not in setup.text  # the table viewer is admin-only
     metrics.store_points(srv.db, srv.pid, [("postgresql.backends", "1", "db", int(__import__("time").time() * 1e9), 3.0, 1, "{}")])
     assert "pill ok" in srv.v.get(f"{base}/integrations").text
 
@@ -259,3 +261,19 @@ def test_share_is_private_until_a_member_shares_and_stops_when_revoked(srv):
     assert anon.get("/share/not-a-token").status_code == 404
     assert form(srv, srv.m, f"{base}/traces/{t}/unshare").status_code == 303
     assert anon.get(f"/share/{token}").status_code == 404
+
+
+def test_metrics_table_in_sql_and_install_creates_a_dashboard(srv):
+    import time
+    from traceviewer import metrics, sqlquery
+    now = int(time.time() * 1e9)
+    metrics.store_points(srv.db, srv.pid, [("postgresql.backends", "1", "db", now, 3.0, 1, "{}"), ("postgresql.backends", "1", "db", now, 5.0, 1, "{}"), ("redis.clients", "1", "kv", now, 9.0, 1, "{}")])
+    r = sqlquery.run(srv.store, srv.pid, "SELECT metric_name, avg(scalar_value) AS a FROM metrics GROUP BY metric_name ORDER BY 1", "24h")
+    assert r["rows"] == [["postgresql.backends", 4.0], ["redis.clients", 9.0]]
+    base = "/o/acme/p/app"
+    assert form(srv, srv.v, f"{base}/integrations/postgresql/install").status_code == 403
+    go = form(srv, srv.m, f"{base}/integrations/postgresql/install")
+    assert go.status_code == 303 and "/dashboards/" in go.headers["location"]
+    assert form(srv, srv.m, f"{base}/integrations/postgresql/install").headers["location"] == go.headers["location"]  # installing twice reuses it
+    assert "PostgreSQL health" in srv.m.get(base + "/dashboards").text
+    assert form(srv, srv.m, f"{base}/integrations/nope/install").status_code == 404

@@ -1,7 +1,8 @@
 {% extends "base.html" %}{% block title %}Set up {{ i.name }} - {{ scope.project_name }}{% endblock %}
 {% block body %}<section class="pane agentspage intpage">
 <p class="muted" style="margin:0 0 6px"><a href="{{ base }}/integrations{{ tq }}">Integrations</a> / {{ i.name }}</p>
-<div class="ahead"><h1>{{ i.name }}</h1><span class="pill{{ ' ok' if live }}">{{ 'Receiving data' if live else 'Available' }}</span><span class="grow"></span><a class="docsbtn" href="{{ base }}/metrics{{ tq }}">View metrics</a></div>
+<div class="ahead"><h1>{{ i.name }}</h1><span class="pill{{ ' ok' if live }}">{{ 'Receiving data' if live else 'Available' }}</span><span class="grow"></span>{% if can_write %}<form method="post" action="{{ base }}/integrations/{{ i.key }}/install{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btnlink primary" title="Create a dashboard for this integration's metrics">Install dashboard</button></form>{% endif %}<a class="docsbtn" href="{{ base }}/metrics{{ tq }}">View metrics</a></div>
+{% if i.key == "postgresql" and can_admin %}<p class="adesc"><a href="{{ base }}/databases{{ tq }}">Browse tables and rows</a> in a Postgres database (set <code>OPENLOGFIRE_PG_DSN</code>).</p>{% endif %}
 <p class="adesc">{{ i.desc }} Point the collector at your {{ i.name }} instance, then watch the metrics arrive.</p>
 <h2 class="inth">Connect your collector</h2>
 <p class="adesc">Send metrics to <code>{{ endpoint }}</code> (the OTLP port, which takes <code>/v1/metrics</code>). When login is on, add a write token as shown in the config.</p>

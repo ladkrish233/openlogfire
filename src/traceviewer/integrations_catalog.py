@@ -58,3 +58,13 @@ service:
       receivers: [{item['receiver']}]
       exporters: [otlphttp/openlogfire]
 """
+
+
+def dashboard_panels(item: dict) -> list[dict]:
+    """The panels Install creates: every metric of this integration (latest, average, peak) and a chart of their averages."""
+    like = f"metric_name LIKE '{item['prefix']}%'"
+    return [
+        {"title": f"{item['name']} metrics reporting", "kind": "stat", "window": "24h", "sql": f"SELECT count(DISTINCT metric_name) AS metrics FROM metrics WHERE {like}"},
+        {"title": "Average per metric", "kind": "bar", "window": "24h", "sql": f"SELECT metric_name, round(avg(scalar_value), 3) AS average FROM metrics WHERE {like} GROUP BY metric_name ORDER BY average DESC LIMIT 20"},
+        {"title": "All metrics", "kind": "table", "window": "24h", "sql": f"SELECT metric_name, service_name, round(avg(scalar_value), 3) AS average, round(max(scalar_value), 3) AS peak, count(*) AS points FROM metrics WHERE {like} GROUP BY metric_name, service_name ORDER BY metric_name"},
+    ]

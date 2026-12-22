@@ -188,7 +188,7 @@ def test_agents_page_groups_runs_by_agent_and_escapes_names(srv):
     a = srv.login("a@x.io")
     page = a.get("/o/acme/p/app/agents")
     assert page.status_code == 200 and "support-bot" in page.text and "<script>alert(1)</script>" not in page.text and "&lt;script&gt;" in page.text
-    assert "Query runs" in page.text and "$0.002" in page.text  # support-bot: 2 runs x $0.001 (cost is shown with enough digits)
+    assert "Last active" in page.text and "Add an agent" in page.text and "$0.002" in page.text  # support-bot: 2 runs x $0.001 (cost is shown with enough digits)
     grouped = a.get("/o/acme/p/app/agents", params={"group": "provider", "sort": "cost"}).text
     assert 'class="agrp"' in grouped and ">openai<" in grouped
     assert "support-bot" not in a.get("/o/acme/p/app/agents", params={"q": "nomatch"}).text and "No agents detected" in a.get("/o/acme/p/app/agents", params={"q": "nomatch"}).text

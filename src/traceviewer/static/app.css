@@ -334,10 +334,7 @@ body.auth .page{display:flex;flex-direction:column;align-items:center;justify-co
 .topbar{view-transition-name:topbar}.side{view-transition-name:side}
 ::view-transition-old(root),::view-transition-new(root){animation-duration:.12s}
 ::view-transition-group(topbar),::view-transition-group(side){animation:none}
-a,button,.iconbtn,.linkbtn,.btnlink,.row,.tcard>summary,.card,.svc-card,.ditem,.swt summary,.tabs a,.tabs button,.seg button,.navs a,input,select,textarea{transition:background-color .12s ease,border-color .12s ease,color .12s ease,box-shadow .12s ease,transform .08s ease,opacity .12s ease}
-button:active,.btnlink:active,.iconbtn:active,.seg button:active,.tabs button:active{transform:scale(.97)}
 .menu{animation:menuin .12s ease-out}@keyframes menuin{from{opacity:0;transform:translateY(-4px)}}
-.content>.page,.pane{animation:pagein .14s ease-out}@keyframes pagein{from{opacity:0}}
 :focus-visible{outline:2px solid var(--accent,#5b8def);outline-offset:2px;border-radius:4px}
 @media (prefers-reduced-motion:reduce){*,::view-transition-old(root),::view-transition-new(root){animation:none!important;transition:none!important}}
 
@@ -639,3 +636,34 @@ body.side-collapsed .envsel{display:none}
 .nl{color:var(--text)}.nl .ic{color:var(--text)}
 .agentspage{padding-top:6px}
 .viewlink{margin-right:12px;font-size:12px;color:var(--text)}.intgrid form.inline{display:inline}.intgrid .btnlink.primary{border:0;cursor:pointer}
+
+/* Feel, matched to Logfire: every control eases colour/background/border/shadow/scale over .15s on the same curve, hover lifts the background, a press shrinks to .97. */
+:root{--ease:cubic-bezier(.23,1,.32,1)}
+:where(a,button,summary,select,input,textarea,label.asearch,.nl,.tagchip,.docsbtn,.pgact,.btnlink,.viewlink,.iconmini,.iconbtn,.excard,.tcard,.card,tbody tr,.ngroup){
+  transition:color .15s var(--ease),background-color .15s var(--ease),border-color .15s var(--ease),box-shadow .15s var(--ease),scale .15s var(--ease),opacity .15s var(--ease)}
+:where(button:enabled,.btnlink,.docsbtn,.pgact,.tagchip,.viewlink,.iconmini,.iconbtn,.excard,.nl,a.tab,.tabs a,summary.ngroup):active{scale:.97;transform:none}
+.docsbtn:hover,.pgact:hover,.tagchip:hover,.iconmini:hover,.iconbtn:hover{background:var(--hover,#f4f4f5)}
+.tagchip[aria-pressed=true]:hover{background:var(--accent-bg,#e8f0fe)}
+.btnlink.primary:hover,button.primary:hover,.primary:hover{filter:brightness(.93)}
+.viewlink:hover{text-decoration:underline}
+.grid tbody tr:hover,.tcard table tbody tr:hover{background:var(--hover,#f4f4f5)}
+.excard:hover,.card.link:hover{border-color:var(--accent);box-shadow:0 1px 4px rgba(0,0,0,.08)}
+details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
+@media (prefers-reduced-motion:reduce){:where(*){scale:none!important}}
+
+/* Agent cards, like Logfire's */
+.card.agent header{justify-content:flex-start;align-items:flex-start;gap:10px}.avatar{flex:none;width:30px;height:30px;border-radius:8px;display:grid;place-items:center;font:600 12px var(--sans,inherit);background:hsl(var(--h) 80% 90%);color:hsl(var(--h) 55% 30%)}
+.card.agent .who{min-width:0}.card.agent h3{gap:8px}.modelink{font-size:12px;color:var(--accent)}
+.card.agent .kv{grid-template-columns:repeat(4,auto);justify-content:space-between}.kv .usage{display:flex;flex-direction:column;align-items:flex-end}.kv .usage dd{margin:0}
+.card.agent footer{align-items:center}.card.agent footer .muted{font-size:12px}
+.card.addagent{border:1px dashed var(--bd,#d4d4d8);background:var(--hover,#f4f4f5);align-items:center;justify-content:center;text-align:center;color:var(--text);text-decoration:none;min-height:130px}
+.card.addagent .plus{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;border:1.5px solid var(--text);font-size:20px;line-height:1}.card.addagent:hover{border-color:var(--accent)}
+.agmissing{text-align:center;font-size:12px;margin-top:16px}
+
+/* Live rows as dense as Logfire's (16-20px, 12px mono) */
+.tree .row{height:20px;gap:8px;padding:0 8px;font-size:12px}
+.tree .row .svc{height:16px;line-height:14px;width:96px;padding:0 4px;font-size:10px;border-radius:4px}
+.tree .row .pill{height:16px;padding:0 5px;font-size:10px;border-radius:4px;line-height:14px}
+.tree .row .pill.llm,.tree .row .pill.tok{border-radius:8px}.tree .row .pill.llm i{width:6px;height:6px;margin-right:4px}
+.tree .row .bar{top:8px;height:4px}.tree .row .bar::before,.tree .row .bar::after{top:-3px;height:10px}.tree{font-size:12px}
+.tree .row .box{height:14px;min-width:0;padding:0 4px;font:600 10px/12px var(--mono);border-radius:3px}

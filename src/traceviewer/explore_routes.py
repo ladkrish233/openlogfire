@@ -3,6 +3,7 @@ enough, exactly like the trace API; the query itself is confined by ``sqlquery``
 
 from __future__ import annotations
 
+import re
 import time
 from urllib.parse import quote
 
@@ -50,10 +51,13 @@ def sql_page(request: Request, theme: str = "", q: str = "", scope: Scope = Depe
 WINDOW_SECS = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400}
 WINDOW_LABELS = {"1h": "Last hour", "6h": "Last 6 hours", "24h": "Last day", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", "all": "All time"}
 AGENTS_SQL = """SELECT a.agent AS agent, count(*) AS runs, sum(t.error_count > 0) AS failed, sum(t.cost) AS cost, sum(t.tokens_in) AS tokens_in,
-  sum(t.tokens_out) AS tokens_out, round(avg(t.duration_ms), 1) AS avg_ms, max(t.start_ns) AS last_ns, a.provider AS provider
+  sum(t.tokens_out) AS tokens_out, round(avg(t.duration_ms), 1) AS avg_ms, max(t.start_ns) AS last_ns, a.provider AS provider, max(a.model) AS model
 FROM (SELECT trace_id, coalesce(json_extract(attributes, '$."gen_ai.agent.name"'), replace(span_name, 'invoke_agent ', '')) AS agent,
-             (SELECT json_extract(r.attributes, '$."gen_ai.system"') FROM records r WHERE r.trace_id = records.trace_id AND r.kind = 'llm' LIMIT 1) AS provider
+             (SELECT json_extract(r.attributes, '$."gen_ai.system"') FROM records r WHERE r.trace_id = records.trace_id AND r.kind = 'llm' LIMIT 1) AS provider,
+             (SELECT r.model FROM records r WHERE r.trace_id = records.trace_id AND r.kind = 'llm' AND r.model IS NOT NULL LIMIT 1) AS model
       FROM records WHERE kind = 'agent' GROUP BY trace_id) a JOIN traces t ON t.trace_id = a.trace_id GROUP BY a.agent, a.provider"""
+AGENT_USAGE_SQL = """SELECT coalesce(json_extract(attributes, '$."gen_ai.agent.name"'), replace(span_name, 'invoke_agent ', '')) AS agent,
+  cast(start_ns / {bsec}000000000 AS INTEGER) AS b, count(*) AS n FROM records WHERE kind = 'agent' GROUP BY agent, b ORDER BY b"""
 MODELS_SQL = """SELECT model, coalesce(json_extract(attributes, '$."gen_ai.system"'), 'unknown') AS provider, count(*) AS calls, sum(is_exception) AS errors,
   round(avg(duration_ms), 1) AS avg_ms, round(max(duration_ms), 1) AS max_ms, sum(duration_ms) AS dur_ms, sum(tokens_in) AS tokens_in, sum(tokens_out) AS tokens_out, sum(cost) AS cost
 FROM records WHERE model IS NOT NULL AND kind = 'llm' GROUP BY model, provider"""
@@ -85,7 +89,7 @@ def dashboard_view(request: Request, dash_id: int, theme: str = "", store: Store
 
 
 @router.get("/agents", response_class=HTMLResponse)
-def agents_page(request: Request, theme: str = "", window: str = "24h", sort: str = "runs", q: str = "", group: str = "none",
+def agents_page(request: Request, theme: str = "", window: str = "7d", sort: str = "runs", q: str = "", group: str = "none",
                 dir: str = "desc", view: str = "grid", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window, sort = _win(window), sort if sort in _SORTS else "runs"
     rows = _rows(store, scope, AGENTS_SQL, window)
@@ -94,14 +98,21 @@ def agents_page(request: Request, theme: str = "", window: str = "24h", sort: st
     rows.sort(key=lambda r: (str(r["agent"]).lower() if sort == "name" else -(r[_SORTS[sort]] or 0)))
     if dir == "asc":
         rows.reverse()
+    bsec = BUCKET_SECS.get(window, 3600 if window == "24h" else 86400)
+    usage: dict[str, list[int]] = {}
+    for x in _rows(store, scope, AGENT_USAGE_SQL.format(bsec=bsec), window):
+        usage.setdefault(x["agent"], []).append(x["n"])
     for r in rows:
+        r["usage"] = _spark(usage.get(r["agent"], []))
+        r["initials"] = "".join(w[0] for w in re.split(r"[\s_\-.]+", str(r["agent"]).strip())[:2] if w).upper() or "A"
+        r["ago"] = _ago(r["last_ns"])
         r["sql_link"] = "/sql?q=" + quote("SELECT start_timestamp, span_name, duration_ms, trace_id\nFROM records\nWHERE kind = 'agent' AND span_name LIKE '%" + str(r["agent"]).replace("'", "''").replace("%", "") + "%'\nORDER BY start_ns DESC")
     groups: dict[str, list] = {}
     for r in rows:
         groups.setdefault((r["provider"] or "unknown") if group == "provider" else "", []).append(r)
     return templates.TemplateResponse(request, "agents.html", {
         "theme": _theme(theme), "groups": groups, "n": len(rows), "window": window, "sort": sort, "q": q, "group": group, "window_labels": WINDOW_LABELS,
-        "dir": "asc" if dir == "asc" else "desc", "view": "list" if view == "list" else "grid"})
+        "dir": "asc" if dir == "asc" else "desc", "view": "list" if view == "list" else "grid", "secs": _secs})
 
 
 def _agent_runs_sql(name: str) -> str:
@@ -145,6 +156,13 @@ SERVICES_AGG = f"""SELECT service_name AS service, count(*) AS requests, sum(coa
   round(avg(duration_ms), 1) AS avg_ms, max(start_ns) AS last_ns {ROOTS} GROUP BY service_name"""
 SERVICES_SAMPLE = f"SELECT service_name AS service, duration_ms AS d {ROOTS} ORDER BY start_ns DESC"
 BUCKET_SECS = {"1h": 300, "6h": 900, "24h": 3600}
+
+
+def _ago(ns) -> str:
+    if not ns:
+        return "-"
+    s = max(int(time.time() - ns / 1e9), 0)
+    return "just now" if s < 60 else f"{s // 60}m ago" if s < 3600 else f"{s // 3600}h ago" if s < 86400 else f"{s // 86400}d ago"
 
 
 def _pct(vals: list[float], p: float) -> float | None:

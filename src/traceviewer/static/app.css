@@ -680,3 +680,9 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .tree .row .box{background:#1b8fe0;color:#fff}.tree .row .box.err{background:#d92d3a}
 .sharebtn{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:1px solid var(--bd,var(--line2));border-radius:6px;font-size:12px;cursor:pointer;list-style:none}.sharebtn::-webkit-details-marker{display:none}
 .sharemenu{position:relative}.sharemenu .menu{min-width:240px;padding:10px;right:0;left:auto}.sharemenu .sharelink{width:100%;margin:6px 0}
+
+/* panel docked at the bottom (Logfire: "Set panel to the bottom") */
+.frame[data-open][data-dock=bottom]{grid-template-columns:1fr;grid-template-rows:minmax(120px,1fr) minmax(220px,46%)}
+.frame[data-dock=bottom] .handle{display:none!important}.frame[data-dock=bottom] .panel{border-left:0;border-top:1px solid var(--line)}
+.frame[data-dock=bottom] .dockbtn{background:var(--hover,#f4f4f5)}
+.svc-card .stats>div{min-width:0}.tspark{display:block;margin-top:4px;color:var(--accent)}.tspark.bad{color:var(--danger)}

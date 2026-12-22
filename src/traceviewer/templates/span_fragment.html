@@ -8,9 +8,11 @@
     <p class="muted small">{{ "Anyone with the link can view this trace." if share_url else "Only people in this project can see this trace." }}</p>
     {% if share_url %}<input class="sharelink" readonly value="{{ share_url }}" aria-label="Share link" size="30"><button type="submit" class="linkbtn mi">Stop sharing (make private)</button>{% else %}<button type="submit" class="linkbtn mi">Create a link anyone can view</button>{% endif %}</form></div></details>{% endif %}
   <button class="iconbtn" data-copy="{{ span_url }}" aria-label="Copy link to span" title="Copy link"><svg class="ic" viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1"/></svg></button>
+  {% if can_write and ds_list %}<button class="iconbtn" data-act="dataset" aria-label="Add span to dataset" title="Add span to dataset"><svg class="ic" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v4c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8v4c0 1.1 2.2 2 5 2s5-.9 5-2V8"/></svg></button>{% endif %}
+  <button class="iconbtn dockbtn" data-act="dock" aria-label="Set panel to the bottom" title="Set panel to the bottom"><svg class="ic" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 9h12"/></svg></button>
   <button class="iconbtn" data-act="close" aria-label="Close" title="Close"><svg class="ic" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>{% endif %}</header>
 {% if span.error %}<div class="banner">exception</div>{% endif %}
-{% set sid = span.span_id|hexid %}{% set tid = span.trace_id|hexid %}{% set tsp = sid %}{% include "_thumbs.html" %}{% include "_adddataset.html" %}
+{% set sid = span.span_id|hexid %}{% set tid = span.trace_id|hexid %}{% set tsp = sid %}{% include "_thumbs.html" %}<div class="dsbox" hidden>{% include "_adddataset.html" %}</div>
 {% if is_agent %}{% set m = metrics %}<p class="runline"><span class="mono">{{ span.model or (m.models[0].model if m.models else "model unknown") }}</span>
   <span>&#8599;{{ m.input if m.input is not none else "-" }} &#8601;{{ m.output if m.output is not none else "-" }}</span>
   {% if m.cost is not none %}<span>{{ m.cost|usd }}</span>{% endif %}<span>{{ dur_ns|dur }}</span></p>{% endif %}
@@ -33,8 +35,9 @@
   <span class="pill" title="{{ sid }}"><i>span_id</i> {{ span.span_id|short }} <button class="cp" data-copy="{{ sid }}" aria-label="Copy span id">&#10064;</button></span></div>
 <p class="took">Span took {{ dur_ns|dur }} at {{ span.start_ns|took }}</p>{% endif %}
 {% if stats %}<details class="svc-card" open><summary>Service <b>{{ span.service_name or "-" }}</b></summary>
-  <div class="stats"><div><dt>Requests</dt><dd>{{ stats.requests }}</dd></div><div><dt>Error rate</dt><dd>{{ '%.1f'|format(stats.error_rate * 100) }}%</dd></div>
-    <div><dt>Latency p50</dt><dd>{{ stats.p50_ns|dur }}</dd></div><div><dt>Latency p95</dt><dd>{{ stats.p95_ns|dur }}</dd></div></div>
+  {% macro spark(p, cls="") %}{% if p %}<svg class="tspark {{ cls }}" width="100%" height="22" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ p }}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>{% endif %}{% endmacro %}
+  <div class="stats"><div><dt>Requests</dt><dd>{{ stats.requests }}</dd>{{ spark(stats.trend.requests) }}</div><div><dt>Error rate</dt><dd>{{ '%.1f'|format(stats.error_rate * 100) }}%</dd>{{ spark(stats.trend.error_rate, "bad") }}</div>
+    <div><dt>Latency p50</dt><dd>{{ stats.p50_ns|dur }}</dd>{{ spark(stats.trend.p50) }}</div><div><dt>Latency p95</dt><dd>{{ stats.p95_ns|dur }}</dd>{{ spark(stats.trend.p95) }}</div></div>
   <table class="ops"><thead><tr><th>Operations</th><th>Count</th><th>Error %</th><th>p95</th><th></th><th></th></tr></thead><tbody>
   {% for o in stats.ops[:8] %}<tr><td class="mono">{{ o.name }}</td><td>{{ o.count }}</td><td>{{ o.error_pct }}%</td><td>{{ o.p95_ns|dur }}</td>
     <td><a class="oplink" href="{{ base }}/traces/{{ o.example_trace }}/spans/{{ o.example }}{{ tq }}" data-fragment="{{ base }}/traces/{{ o.example_trace }}/spans/{{ o.example }}/fragment{{ tq }}" data-sel="{{ o.example }}">Example</a></td>

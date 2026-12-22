@@ -153,7 +153,34 @@ def service_stats(spans: list) -> dict:
     n = len(spans)
     e = sum(bool(s.error) for s in spans)
     return {"requests": n, "errors": e, "error_rate": e / n if n else 0.0,
-            "p50_ns": _pct(d, 0.5), "p95_ns": _pct(d, 0.95), "ops": ops}
+            "p50_ns": _pct(d, 0.5), "p95_ns": _pct(d, 0.95), "ops": ops, "trend": _trend(spans, dur)}
+
+
+def _poly(vals: list[float], w: int = 100, h: int = 22) -> str:
+    """SVG polyline points for a small trend line; empty when there is nothing to draw."""
+    if len(vals) < 2:
+        return ""
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1.0
+    return " ".join(f"{i * w / (len(vals) - 1):.1f},{h - 2 - (v - lo) / span * (h - 4):.1f}" for i, v in enumerate(vals))
+
+
+def _trend(spans: list, dur, buckets: int = 24) -> dict:
+    """Per-time-bucket requests, error rate, p50 and p95 as polylines (for the Service card)."""
+    starts = [s.start_ns for s in spans if s.start_ns is not None]
+    if len(starts) < 2:
+        return {}
+    lo, hi = min(starts), max(starts)
+    width = max((hi - lo) // buckets + 1, 1)
+    groups: dict[int, list] = {}
+    for s in spans:
+        if s.start_ns is not None:
+            groups.setdefault((s.start_ns - lo) // width, []).append(s)
+    keys = sorted(groups)
+    return {"requests": _poly([len(groups[k]) for k in keys]),
+            "error_rate": _poly([sum(bool(s.error) for s in groups[k]) / len(groups[k]) for k in keys]),
+            "p50": _poly([_pct(sorted(map(dur, groups[k])), 0.5) or 0 for k in keys]),
+            "p95": _poly([_pct(sorted(map(dur, groups[k])), 0.95) or 0 for k in keys])}
 
 
 def _n(v: Any) -> int | None:

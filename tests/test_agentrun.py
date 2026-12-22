@@ -120,3 +120,11 @@ def test_usage_prefers_aggregated_on_agent_and_sums_cost_per_model():
 def test_final_result_not_repeated_when_the_last_assistant_text_already_has_it():
     cards = conversation(json.dumps(MSGS), final="30 days")  # MSGS ends with "30 days."
     assert [c["kind"] for c in cards].count("assistant") == 1
+
+
+def test_service_stats_trend_has_a_line_per_stat_when_spans_spread_over_time():
+    spans = [Span(trace_id=b"t", span_id=bytes([i]), name="op", start_ns=i * 1_000_000_000, end_ns=i * 1_000_000_000 + (i + 1) * 1_000_000,
+                  error=i % 5 == 0, service_name="svc", semantic_kind="agent") for i in range(1, 60)]
+    t = service_stats(spans)["trend"]
+    assert set(t) == {"requests", "error_rate", "p50", "p95"} and all(len(p.split()) >= 2 for p in t.values())
+    assert service_stats(spans[:1])["trend"] == {}  # one span: nothing to draw

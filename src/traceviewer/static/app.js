@@ -181,6 +181,7 @@
   var apply = function () { frame.style.setProperty("--panel-w", width + "px"); };
   apply();
   addEventListener("resize", function () { width = clamp(width); apply(); });
+  try { if (localStorage.getItem("olf.dock") === "bottom") frame.setAttribute("data-dock", "bottom"); } catch (x) {}
   function setOpen(o) {
     if (o === frame.hasAttribute("data-open")) return;
     frame.classList.add("animating");
@@ -211,6 +212,13 @@
     if (lk) { e.preventDefault(); load(lk.dataset.sel, lk.dataset.fragment); return; }
     var b = e.target.closest("button"); if (!b) return;
     if (b.dataset.act === "close") return setOpen(false);
+    if (b.dataset.act === "dock") {
+      var bottom = frame.getAttribute("data-dock") !== "bottom";
+      frame.toggleAttribute("data-dock", false); if (bottom) frame.setAttribute("data-dock", "bottom");
+      try { localStorage.setItem("olf.dock", bottom ? "bottom" : ""); } catch (x) {}
+      b.setAttribute("aria-pressed", String(bottom)); return;
+    }
+    if (b.dataset.act === "dataset") { var box = pane.querySelector(".dsbox"); if (box) box.hidden = !box.hidden; return; }
     if (b.dataset.copy != null) {
       var v = b.dataset.copy; if (v.charAt(0) === "/") v = location.origin + v;
       try { navigator.clipboard.writeText(v); } catch (x) {}

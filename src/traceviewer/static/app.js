@@ -38,10 +38,31 @@
     });
     var st = $("status");
     if (st) {
-      var lbl = { 300: "5 minutes", 3600: "hour", 86400: "24 hours" }[range];
+      var lbl = LABELS[range];
       st.textContent = (range ? "Showing records from the last " + lbl : "Showing all records") + " · " + shown + " trace" + (shown === 1 ? "" : "s") + ", " + total + " spans";
     }
     histogram(cut);
+    nodata(shown, cut, now);
+  }
+  var LABELS = { 300: "5 minutes", 900: "15 minutes", 1800: "30 minutes", 3600: "hour", 21600: "6 hours", 86400: "24 hours" };
+  function clock(ms) { return new Date(ms).toTimeString().slice(0, 8); }
+  // Logfire's empty state: say which window is empty and offer the next wider ones.
+  function nodata(shown, cut, now) {
+    var box = $("nodata"); if (!box) return;
+    var wider = [900, 1800, 3600].filter(function (r) { return range && r > range; });
+    box.hidden = !(range && !shown);
+    if (box.hidden) return;
+    box.textContent = "";
+    var p = document.createElement("p"); p.textContent = "No records from " + clock(cut) + " to " + clock(now) + " (last " + (LABELS[range] || "period") + ")."; box.appendChild(p);
+    if (!wider.length) return;
+    var l = document.createElement("p"); l.className = "muted"; l.textContent = "Expand to"; box.appendChild(l);
+    var row = document.createElement("div"); row.className = "nodata-btns";
+    wider.forEach(function (r) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = "Last " + (LABELS[r] === "hour" ? "hour" : LABELS[r]);
+      b.addEventListener("click", function () { range = r; rangeEl.value = String(r); win = null; layout(); save(); });
+      row.appendChild(b);
+    });
+    box.appendChild(row);
   }
 
   // Span count over time, error part in red. Buckets span the selected window (or the data extent for "all").

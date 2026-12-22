@@ -596,3 +596,7 @@ tr.aged{display:none}
   .statrow{grid-template-columns:repeat(2,1fr)}
   .cmdk-btn span,.cmdk-btn .lbl{white-space:nowrap}
 }
+
+/* Live: empty window */
+.nodata{text-align:center;padding:14px;font-size:12px}.nodata p{margin:0 0 6px}
+.nodata-btns{display:flex;gap:8px;justify-content:center}.nodata-btns button{height:28px;padding:0 10px}

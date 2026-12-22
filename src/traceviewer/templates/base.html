@@ -12,6 +12,7 @@
 <symbol id="i-prompts" viewBox="0 0 16 16"><path d="M3 2h7l3 3v9H3z"/><path d="M5.5 8h5M5.5 11h5"/></symbol>
 <symbol id="i-evals" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M5.5 8.2l1.8 1.8 3.2-3.6"/></symbol>
 <symbol id="i-alerts" viewBox="0 0 16 16"><path d="M4 11V7a4 4 0 018 0v4l1 1.5H3z"/><path d="M6.5 14a1.5 1.5 0 003 0"/></symbol>
+<symbol id="i-add" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2M13 4v3M3 8c0 1.1 2.2 2 5 2M12 10v4M10 12h4"/></symbol>
 <symbol id="i-gateway" viewBox="0 0 16 16"><path d="M2 5h11l-2.5-2.5M14 11H3l2.5 2.5"/></symbol>
 <symbol id="i-sql" viewBox="0 0 16 16"><path d="M2.5 3.5l3.5 3-3.5 3M7.5 12h6"/></symbol>
 <symbol id="i-agents" viewBox="0 0 16 16"><rect x="3" y="5" width="10" height="8" rx="2"/><path d="M8 2v3M6 9v1M10 9v1"/></symbol>\n<symbol id="i-llms" viewBox="0 0 16 16"><path d="M8 1.5l1.6 4.4 4.4 1.6-4.4 1.6L8 13.5 6.4 9.1 2 7.5l4.4-1.6z"/></symbol>\n<symbol id="i-key" viewBox="0 0 16 16"><circle cx="5.5" cy="8" r="2.5"/><path d="M8 8h6M12 8v2.5M14 8v1.5"/></symbol>
@@ -33,7 +34,7 @@
 {% if user and not (scope and scope.token) %}<a class="tb-link" href="/o/{{ org.org_slug }}/settings/members"><svg class="ic" aria-hidden="true"><use href="#i-invite"/></svg>Invite</a>{% endif %}{% endif %}
 <button class="cmdk-btn" type="button" id="cmdk-open" aria-label="Search or jump to"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump to...</span><kbd>Ctrl+K</kbd></button>
 <span class="grow"></span>
-{% if scope %}<a class="tb-link" href="{{ base }}/gateway{{ tq }}"><svg class="ic" aria-hidden="true"><use href="#i-gateway"/></svg>Gateway</a>{% endif %}
+{% if scope %}<a class="tb-link" href="https://github.com/ladkrish233/openlogfire#readme" target="_blank" rel="noopener noreferrer" title="How to send data"><svg class="ic" aria-hidden="true"><use href="#i-add"/></svg>Add data</a><a class="tb-link" href="{{ base }}/gateway{{ tq }}"><svg class="ic" aria-hidden="true"><use href="#i-gateway"/></svg>Gateway</a>{% endif %}
 <a class="tb-link" href="https://github.com/ladkrish233/openlogfire#readme" target="_blank" rel="noopener noreferrer" title="Documentation"><svg class="ic" aria-hidden="true"><use href="#i-help"/></svg>Help</a>
 {% if user %}<details class="swt usr"><summary title="{{ user.email }}"><span class="av round">{{ (user.email or '?')[:1]|upper }}</span></summary><div class="menu right"><span class="who">{{ user.email }}</span><a href="/account">Account</a><form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn mi">Sign out</button></form></div></details>{% endif %}
 </header>{% endblock %}

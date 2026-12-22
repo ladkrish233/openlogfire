@@ -52,7 +52,7 @@ def client(tmp_path):
 
 def test_live_page_has_toolbar_histogram_and_collapsed_roots(client):
     html = client.get("/").text
-    for h in ('id="q"', 'id="range"', 'id="filter"', 'id="hist-svg"', 'id="collapse"', 'id="live"'):
+    for h in ('id="q"', 'id="range"', 'id="filter"', 'id="hist-svg"', 'id="collapse"', 'id="live"', 'id="nodata"'):
         assert h in html
     assert "root1" in html and "root2" in html and '<option>svc-b</option>' in html
     assert html.count('data-parent=') == 3  # children are server-rendered but start hidden

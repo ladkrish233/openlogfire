@@ -43,6 +43,7 @@
 {% with token="olf_w_...", project_slug=scope.project_slug %}{% include "_snippet.html" %}{% endwith %}{% endif %}</div>{% endif %}
 <div class="frame" id="frame">
 <main class="center"><div id="views">
+<div id="nodata" class="nodata" hidden></div>
 {% if groups %}{% include "_tree.html" %}{% else %}<div id="tree" class="tree" data-poll><p class="empty" id="empty">No trace yet - send a message.</p></div>{% endif %}
 </div></main>
 {% include "_panel.html" %}

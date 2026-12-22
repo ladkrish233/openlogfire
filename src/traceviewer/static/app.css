@@ -671,3 +671,10 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .envsel{margin:-1px 0 8px;border-radius:0 0 6px 6px}.proj:has(+ .envsel)>summary{border-radius:6px 6px 0 0}
 /* time strip as thin as Logfire's */
 #hist.hist{height:58px;padding:4px 8px 15px}#hist.hist .hist-y{display:none}#hist.hist .hist-x{left:8px;right:8px;bottom:1px}
+
+/* Logfire-style chips: pale filled service tag, solid count badge; [hidden] always wins over a display rule */
+[hidden]{display:none!important}
+.tree .row .svc{background:hsl(var(--h) 70% 94%);border-color:hsl(var(--h) 45% 72%);color:hsl(var(--h) 55% 28%)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .tree .row .svc{background:hsl(var(--h) 40% 16%);border-color:hsl(var(--h) 40% 35%);color:hsl(var(--h) 70% 75%)}}
+:root[data-theme=dark] .tree .row .svc{background:hsl(var(--h) 40% 16%);border-color:hsl(var(--h) 40% 35%);color:hsl(var(--h) 70% 75%)}
+.tree .row .box{background:#1b8fe0;color:#fff}.tree .row .box.err{background:#d92d3a}

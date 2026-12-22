@@ -719,3 +719,10 @@ def test_gateway_attaches_a_saved_prompt_by_label_and_records_it(w, up, monkeypa
     assert attrs["openlogfire.prompt"] == "friend@v1"
     for bad, code in (({"name": "nope"}, 404), ({"name": "friend", "label": "production"}, 400), ("x", 400), ({"name": "friend", "variables": []}, 400)):
         assert w.post(chat(openlogfire_prompt=bad)).status_code == code, bad
+
+
+def test_catch_all_deployment_advertises_its_known_model(w, up, monkeypatch):
+    single(monkeypatch, up())
+    assert [m["id"] for m in w.c.get(w.base + "/models", headers={"authorization": f"Bearer {w.tok}"}).json()["data"]] == []
+    monkeypatch.setenv("OPENLOGFIRE_GATEWAY_MODEL", "gpt-4o-mini")
+    assert [m["id"] for m in w.c.get(w.base + "/models", headers={"authorization": f"Bearer {w.tok}"}).json()["data"]] == ["gpt-4o-mini"]

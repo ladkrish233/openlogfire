@@ -230,7 +230,11 @@ class Gateway:
 
     # -- routing ------------------------------------------------------------------------------------------
     def model_names(self, project_id: int) -> list[str]:
-        return sorted({d["name"] for d in effective_config(self.store, project_id)["models"] if d["name"] != "*"})
+        ds = effective_config(self.store, project_id)["models"]
+        names = {d["name"] for d in ds if d["name"] != "*"}
+        # a catch-all deployment accepts any name; advertise the one model it is known to serve so pickers (Playground) are not empty
+        names |= {m for m in ([d.get("model") for d in ds if d["name"] == "*"] + [os.environ.get("OPENLOGFIRE_GATEWAY_MODEL")] if any(d["name"] == "*" for d in ds) else []) if m}
+        return sorted(names)
 
     def _deployments(self, cfg: dict, name: str, now: float) -> list[dict]:
         ds = [d for d in cfg["models"] if d["name"] == name] or [d for d in cfg["models"] if d["name"] == "*"]

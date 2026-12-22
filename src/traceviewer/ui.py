@@ -99,6 +99,7 @@ templates.env.filters["took"] = lambda ns: "-" if ns is None else datetime.fromt
 templates.env.filters["short"] = lambda b: "\u2026" + b.hex()[-6:]
 templates.env.filters["hexid"] = lambda b: b.hex()
 templates.env.filters["hue"] = lambda name: zlib.crc32((name or "?").encode()) % 360  # stable colour per service
+LIVE_MAX = 600
 LIVE_TRACES = 60  # newest traces rendered on the live page; older ones stay reachable by /traces/{id}
 
 
@@ -141,17 +142,18 @@ def _facets(request: Request) -> dict:
 
 
 @router.get("/", response_class=HTMLResponse)
-def trace_list(request: Request, theme: str = "", all: int = 0, sql: str = "", store: Store = Depends(get_store),
+def trace_list(request: Request, theme: str = "", all: int = 0, sql: str = "", n: int = LIVE_TRACES, store: Store = Depends(get_store),
                scope: Scope = Depends(ui_scope)):
     """Live view: newest agent traces (all=1: every trace), oldest first, each collapsed to its root row.
     ``sql`` is a WHERE condition over the ``records`` view (like Logfire's search bar); it picks the traces that have a matching span."""
     facets = _facets(request)
+    n = max(LIVE_TRACES, min(n, LIVE_MAX))  # "Load more" raises it in steps of LIVE_TRACES
     sql, sql_error = sql.strip()[:2000], None
     if sql:
         from . import sqlquery
 
         try:
-            r = sqlquery.run(store, scope.project_id, f"SELECT trace_id, max(start_ns) AS m FROM records WHERE (\n{sql}\n) GROUP BY trace_id ORDER BY m DESC", "24h", LIVE_TRACES, internal=True)
+            r = sqlquery.run(store, scope.project_id, f"SELECT trace_id, max(start_ns) AS m FROM records WHERE (\n{sql}\n) GROUP BY trace_id ORDER BY m DESC", "24h", n, internal=True)
             ids = [bytes.fromhex(row[0]) for row in r["rows"]]
         except sqlquery.QueryError as e:
             ids, sql_error = [], str(e)
@@ -159,16 +161,17 @@ def trace_list(request: Request, theme: str = "", all: int = 0, sql: str = "", s
         groups = [_group(*_rows(spans, bool(all)), spans) for spans in (store.get_trace(scope.project_id, t) for t in recent)]
         groups = [g for g in groups if g["rows"]]
     else:
-        found = store.list_traces(scope.project_id, TraceFilter(agent_only=not all, **facets), LIVE_TRACES)
+        found = store.list_traces(scope.project_id, TraceFilter(agent_only=not all, **facets), n)
         recent = found if facets["sort"] else list(reversed(found))  # time order is oldest first; a score sort keeps its own order
         groups = [_group(*_rows(spans, bool(all)), spans) for spans in (store.get_trace(scope.project_id, t.trace_id) for t in recent)]
+    more = n + LIVE_TRACES if len(groups) >= n and n < LIVE_MAX else 0  # a full page means older traces may exist
     first_run = not groups and not sql and not store.list_traces(scope.project_id, None, 1)
     flash = None
     if first_run:
         m = re.fullmatch(r"token~([A-Za-z0-9_\-]{10,120})", request.cookies.get("olf_flash", ""))
         flash = m.group(1) if m else None
     resp = templates.TemplateResponse(request, "live.html", {
-        "groups": groups, "services": _services(groups), "envs": _envs(groups), "theme": _theme(theme), "embed": False, "range": "86400" if sql else "3600", "poll": True,
+        "groups": groups, "more": more, "shown_n": n, "services": _services(groups), "envs": _envs(groups), "theme": _theme(theme), "embed": False, "range": "86400" if sql else "3600", "poll": True,
         "title": "Live", "expand": False, "show_all": bool(all), "facets": request.query_params, "first_run": first_run, "flash_token": flash, "sql": sql, "sql_error": sql_error,
         "endpoint": f"{request.url.scheme}://{request.url.hostname}:{get_auth(request).config.otlp_port}"})
     if flash:
@@ -493,7 +496,7 @@ def _msgs(raw, role: str) -> list[dict]:
 def _one(m: dict) -> dict:
     """One message; tool calls and tool results are lifted out of its text so the page can draw them as cards."""
     parts = m.get("parts", m.get("content"))
-    calls, results, rest = [], [], []
+    calls, results, rest, thoughts = [], [], [], []
     for p in parts if isinstance(parts, list) else []:
         kind = p.get("type") if isinstance(p, dict) else None
         body = (p.get("tool") if isinstance(p.get("tool"), dict) else p) if kind else {}
@@ -501,9 +504,14 @@ def _one(m: dict) -> dict:
             calls.append({"name": body.get("name") or "tool", "args": body.get("arguments", body.get("args"))})
         elif kind == "tool_call_response":
             results.append({"result": body.get("result", body.get("response"))})
+        elif kind in ("reasoning", "thinking"):
+            thoughts.append(str(p.get("content") or p.get("text") or p.get("thinking") or ""))
         else:
             rest.append(p)
     out = {"role": m["role"], "content": _text(rest if isinstance(parts, list) else parts)}
+    thoughts += [str(m[k]) for k in ("reasoning_content", "reasoning") if isinstance(m.get(k), str) and m[k]]
+    if any(thoughts):
+        out["thinking"] = "\n\n".join(t for t in thoughts if t)
     if calls:
         out["calls"] = calls
     if results:

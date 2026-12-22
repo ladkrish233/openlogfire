@@ -606,3 +606,9 @@ tr.aged{display:none}
 .envsel .ib{display:inline-flex}.envsel small{display:block;font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
 .envsel select{border:0;background:transparent;color:var(--text);font-weight:600;padding:0;height:auto;max-width:150px}
 body.side-collapsed .envsel{display:none}
+
+/* model reasoning, collapsed above the reply */
+.cvthink{margin:0 0 6px;font-size:12px;color:var(--muted)}.cvthink summary{cursor:pointer;display:inline-flex;gap:4px;align-items:center;list-style:none}
+.cvthink summary::before{content:"\25B8"}.cvthink[open] summary::before{content:"\25BE"}.cvthink .cvbub{margin-top:6px;opacity:.85;font-style:italic}
+
+.loadmore{display:flex;justify-content:center;padding:10px}.loadmore button{height:28px;padding:0 12px}

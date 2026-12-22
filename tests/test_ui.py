@@ -308,6 +308,39 @@ def test_view_lifts_tool_calls_and_results_out_of_the_text():
     assert "plain" in flat["content"] and "calls" not in flat
 
 
+def test_view_lifts_reasoning_into_a_thinking_block():
+    from traceviewer.ui import _view
+
+    a = {"role": "assistant", "parts": [{"type": "thinking", "content": "step one"}, {"type": "reasoning", "text": "step two"}, {"type": "text", "content": "answer"}]}
+    b = {"role": "assistant", "content": "ok", "reasoning_content": "deepseek style"}
+    c = {"role": "assistant", "parts": [{"type": "thinking", "content": ""}, {"type": "text", "content": "plain"}]}
+    msgs = _view({"output": [a, b, c]}, None, {})["messages"]
+    assert msgs[0]["thinking"] == "step one\n\nstep two" and msgs[0]["content"] == "answer"
+    assert msgs[1]["thinking"] == "deepseek style" and "thinking" not in msgs[2]
+
+
+def test_span_panel_renders_the_thinking_block_escaped(tmp_path):
+    store = Store(tmp_path / "t.db")
+    content = json.dumps({"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a", "reasoning_content": "<i>hmm</i>"}]})
+    store.upsert_spans(1, [span(1, 1, name="chat", semantic_kind="llm", model="m", content=content)])
+    c = TestClient(create_app(Config(db_path=str(tmp_path / "t.db")), store=store))
+    html = c.get(f"/traces/{tid(1).hex()}/spans/{sid(1).hex()}").text
+    assert '<details class="cvthink"><summary>Thinking</summary>' in html and "&lt;i&gt;hmm&lt;/i&gt;" in html and "<i>hmm</i>" not in html
+    store.close()
+
+
 def test_live_groups_carry_their_environment(client):
     html = client.get("/?all=1").text
     assert 'data-envs="staging"' in html and 'data-envs="prod"' in html and 'data-envs=""' in html
+
+
+def test_live_offers_load_more_when_a_full_page_was_returned(tmp_path):
+    store = Store(tmp_path / "t.db")
+    store.upsert_spans(1, [span(t, t, name=f"root{t}", semantic_kind="agent") for t in range(1, 71)])
+    c = TestClient(create_app(Config(db_path=str(tmp_path / "t.db")), store=store))
+    first = c.get("/").text
+    assert first.count('class="grp"') == 60 and 'data-more="120"' in first and "Load 60 more" in first
+    more = c.get("/?n=120").text
+    assert more.count('class="grp"') == 70 and "data-more" not in more  # all 70 fit: nothing left to load
+    assert c.get("/?n=999999").status_code == 200 and c.get("/?n=-5").text.count('class="grp"') == 60  # clamped
+    store.close()

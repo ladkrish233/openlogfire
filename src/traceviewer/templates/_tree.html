@@ -17,4 +17,5 @@
   <span class="track"><span class="bar" style="left:{{ '%.2f'|format(r.left) }}%;width:{{ '%.2f'|format(r.width) }}%"></span></span>
   <span class="dur">{{ r.dur|dur }}</span>
 </div>{% endfor %}</section>{% endfor %}
+{% if more %}<div class="loadmore"><button type="button" data-more="{{ more }}">Load {{ more - shown_n }} more</button></div>{% endif %}
 </div>

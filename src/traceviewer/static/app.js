@@ -247,6 +247,10 @@
   if (arow) show(arow); // one agent run in this trace: open its chat straight away
   // Swap the list in place so collapse state, filters, selection and scroll survive. showAll rides on ?all=1.
   var busy = false;
+  document.addEventListener("click", function (e) {  // "Load N more": ask for a longer list; polling keeps using the same length
+    var b = e.target.closest && e.target.closest("[data-more]"); if (!b) return;
+    var u = new URL(location.href); u.searchParams.set("n", b.dataset.more); history.replaceState(null, "", u.href); b.disabled = true; refresh();
+  });
   function refresh() {
     if (busy) return; busy = true;
     var u = new URL(location.href); if (showAll) u.searchParams.set("all", "1"); else u.searchParams.delete("all");

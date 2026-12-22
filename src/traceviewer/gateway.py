@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+from urllib.parse import urlparse
 import logging
 import os
 import queue
@@ -235,6 +236,18 @@ class Gateway:
         # a catch-all deployment accepts any name; advertise the one model it is known to serve so pickers (Playground) are not empty
         names |= {m for m in ([d.get("model") for d in ds if d["name"] == "*"] + [os.environ.get("OPENLOGFIRE_GATEWAY_MODEL")] if any(d["name"] == "*" for d in ds) else []) if m}
         return sorted(names)
+
+    def model_providers(self, project_id: int) -> dict[str, str]:
+        """{model name: provider}, the provider taken from the deployment's host (api.openai.com -> openai)."""
+        out = {}
+        for d in effective_config(self.store, project_id)["models"]:
+            host = (urlparse(str(d.get("url", ""))).hostname or "").lower()
+            parts = [p for p in host.split(".") if p not in ("api", "www", "com", "ai", "io", "net")]
+            prov = "local" if host in ("localhost", "127.0.0.1", "::1", "host.docker.internal") else (parts[-1] if parts else host or "other")
+            names = [d["name"]] if d["name"] != "*" else [m for m in (d.get("model"), os.environ.get("OPENLOGFIRE_GATEWAY_MODEL")) if m]
+            for n in names:
+                out.setdefault(n, prov)
+        return out
 
     def _deployments(self, cfg: dict, name: str, now: float) -> list[dict]:
         ds = [d for d in cfg["models"] if d["name"] == name] or [d for d in cfg["models"] if d["name"] == "*"]

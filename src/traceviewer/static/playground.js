@@ -79,7 +79,18 @@
   function pastPrompts() { try { return JSON.parse(localStorage.getItem(HK) || "[]"); } catch (e) { return []; } }
   function rememberPrompt(text) {
     try { var h = pastPrompts().filter(function (x) { return x.msg !== text; }); h.unshift({ msg: text, sys: $("t-sys").value, tools: $("t-tools").value, schema: $("t-schema").value, model: $("model").value }); localStorage.setItem(HK, JSON.stringify(h.slice(0, 20))); } catch (e) { /* convenience only */ }
-    drawHistory();
+    if ($("provider")) {
+    var all = {}; ["model", "model2"].forEach(function (id) { all[id] = Array.prototype.slice.call($(id).options); });
+    $("provider").addEventListener("change", function () {
+      var want = $("provider").value;
+      ["model", "model2"].forEach(function (id) {
+        var sel = $(id), keep = sel.value; sel.textContent = "";
+        all[id].filter(function (o) { return !want || o.getAttribute("data-p") === want; }).forEach(function (o) { sel.appendChild(o); });
+        if (Array.prototype.some.call(sel.options, function (o) { return o.value === keep; })) sel.value = keep;
+      });
+    });
+  }
+  drawHistory();
   }
   function drawHistory() {
     var box = $("pg-history"); if (!box) return;

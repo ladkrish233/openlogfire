@@ -613,8 +613,8 @@ def test_playground_page_states_and_session_calls_through_the_gateway(w, up):
     cid = a.post(CRED, json={"name": "prod", "base_url": u.url, "key": "k" * 12}).json()["id"]
     a.post("/o/acme/p/app/api/gateway/models", json={"name": "fast", "credential_id": cid, "model": "real"})
     html = a.get(page).text
-    assert "<option>fast</option>" in html and "Playground" in html and "Ctrl+Enter" in html
-    assert "<option>fast</option>" in m.get(page).text and 'id="send" type="button">' in m.get(page).text
+    assert ">fast</option>" in html and "Playground" in html and "Ctrl+Enter" in html
+    assert ">fast</option>" in m.get(page).text and 'id="send" type="button">' in m.get(page).text
     r = a.post("/o/acme/p/app/gateway/v1/chat/completions", json=chat("fast"))  # what the page's script does: a session cookie + the CSRF header
     assert r.status_code == 200 and r.headers["x-openlogfire-trace-id"] and u.seen[-1][2]["model"] == "real"
     assert a.post("/o/acme/p/app/gateway/v1/chat/completions", json=chat("fast"), headers={"X-CSRF-Token": "bad"}).status_code == 403
@@ -726,3 +726,11 @@ def test_catch_all_deployment_advertises_its_known_model(w, up, monkeypatch):
     assert [m["id"] for m in w.c.get(w.base + "/models", headers={"authorization": f"Bearer {w.tok}"}).json()["data"]] == []
     monkeypatch.setenv("OPENLOGFIRE_GATEWAY_MODEL", "gpt-4o-mini")
     assert [m["id"] for m in w.c.get(w.base + "/models", headers={"authorization": f"Bearer {w.tok}"}).json()["data"]] == ["gpt-4o-mini"]
+
+
+def test_model_providers_come_from_the_deployment_host(w, monkeypatch, tmp_path):
+    models_file(tmp_path, monkeypatch, [{"name": "gpt", "url": "https://api.openai.com/v1", "key": "k"},
+                                        {"name": "claude", "url": "https://api.anthropic.com/v1", "key": "k"},
+                                        {"name": "mine", "url": "http://127.0.0.1:9100/v1", "key": "k"}])
+    from traceviewer.gateway import Gateway
+    assert Gateway(w.srv.store).model_providers(w.pid) == {"gpt": "openai", "claude": "anthropic", "mine": "local"}

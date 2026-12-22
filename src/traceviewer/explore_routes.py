@@ -207,9 +207,10 @@ def llms_page(request: Request, theme: str = "", window: str = "24h", tab: str =
 def playground_page(request: Request, theme: str = "", scope: Scope = Depends(ui_scope), gw=Depends(get_gateway)):
     try:
         models = gw.model_names(scope.project_id)
+        prov = gw.model_providers(scope.project_id)
     except GatewayError:
-        models = []
-    return templates.TemplateResponse(request, "playground.html", {"theme": _theme(theme), "models": models, "can_send": role_at_least(scope.role, "member")})
+        models, prov = [], {}
+    return templates.TemplateResponse(request, "playground.html", {"theme": _theme(theme), "models": models, "prov": prov, "providers": sorted(set(prov.values())), "can_send": role_at_least(scope.role, "member")})
 
 
 INTEGRATIONS = [

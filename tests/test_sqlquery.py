@@ -284,3 +284,19 @@ def test_agent_detail_page_runs_and_metrics_tabs(tmp_path):
     assert c.get("/o/acme/p/p/agents/nobody").status_code == 404
     assert c.get("/o/acme/p/p/agents/nobody?tab=metrics&window=bogus").status_code == 404
     s.app.state.ingest.stop()
+
+
+def test_services_and_error_tracking_pages(tmp_path):
+    s = Server(tmp_path); s.user("a@a.test", "acme"); pid = s.project("acme", "p"); c = s.login("a@a.test")
+    base = "/o/acme/p/p"
+    assert "No services yet" in c.get(f"{base}/services").text and "No errors in this period" in c.get(f"{base}/errors").text
+    tok = s.acc.create_token(pid, "write")[1]
+    ok = {"resourceSpans": [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "api"}}]}, "scopeSpans": [{"scope": {"name": "t"}, "spans": [
+        {"traceId": "0" * 31 + "1", "spanId": "0" * 15 + "1", "name": "GET /x", "kind": 1, "startTimeUnixNano": str(int(time.time() * 1e9)), "endTimeUnixNano": str(int(time.time() * 1e9) + 5_000_000),
+         "status": {"code": 2, "message": "boom"}, "attributes": [{"key": "exception.type", "value": {"stringValue": "ValueError"}}, {"key": "exception.message", "value": {"stringValue": "<b>bad</b>"}}]}]}]}]}
+    assert s.client().post("/v1/traces", json=ok, headers={"authorization": f"Bearer {tok}"}).status_code == 200
+    s.app.state.ingest.flush()
+    svc, err = c.get(f"{base}/services?window=all").text, c.get(f"{base}/errors?window=all").text
+    assert "<b>api</b>" in svc and "No services yet" not in svc
+    assert "ValueError" in err and "&lt;b&gt;bad&lt;/b&gt;" in err and "<b>bad</b>" not in err
+    s.app.state.ingest.stop()

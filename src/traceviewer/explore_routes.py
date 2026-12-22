@@ -130,6 +130,33 @@ def agent_page(request: Request, name: str, theme: str = "", window: str = "24h"
         "tab": "metrics" if tab == "metrics" else "runs"})
 
 
+SERVICES_SQL = """SELECT service_name AS service, count(*) AS spans, count(DISTINCT trace_id) AS traces, sum(is_exception) AS errors,
+  round(avg(duration_ms), 1) AS avg_ms, round(max(duration_ms), 1) AS max_ms, max(start_ns) AS last_ns, sum(cost) AS cost
+FROM records GROUP BY service_name"""
+ERRORS_SQL = """SELECT coalesce(json_extract(attributes, '$."exception.type"'), json_extract(attributes, '$."error.type"'), 'Error') AS etype,
+  substr(coalesce(json_extract(attributes, '$."exception.message"'), json_extract(attributes, '$."error.message"'), span_name), 1, 200) AS message,
+  service_name AS service, count(*) AS n, count(DISTINCT trace_id) AS traces, min(start_ns) AS first_ns, max(start_ns) AS last_ns,
+  (SELECT r2.trace_id FROM records r2 WHERE r2.is_exception = 1 AND r2.service_name = records.service_name ORDER BY r2.start_ns DESC LIMIT 1) AS trace_id
+FROM records WHERE is_exception = 1 GROUP BY etype, message, service_name ORDER BY last_ns DESC"""
+
+
+@router.get("/services", response_class=HTMLResponse)
+def services_page(request: Request, theme: str = "", window: str = "24h", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    window = _win(window)
+    needle = q.strip().lower()[:100]
+    rows = [r for r in _rows(store, scope, SERVICES_SQL, window) if not needle or needle in str(r["service"]).lower()]
+    rows.sort(key=lambda r: -(r["spans"] or 0))
+    return templates.TemplateResponse(request, "services.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS, "secs": _secs})
+
+
+@router.get("/errors", response_class=HTMLResponse)
+def errors_page(request: Request, theme: str = "", window: str = "24h", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    window = _win(window)
+    needle = q.strip().lower()[:100]
+    rows = [r for r in _rows(store, scope, ERRORS_SQL, window) if not needle or needle in f"{r['etype']} {r['message']} {r['service']}".lower()]
+    return templates.TemplateResponse(request, "errors.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS})
+
+
 def _short(n) -> str:
     """384200 -> '384.2k' (Logfire's compact token counts)."""
     n = n or 0

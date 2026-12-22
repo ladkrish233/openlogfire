@@ -540,7 +540,7 @@ select#range:hover{background-color:var(--hover,#f4f4f5)}
 .sech{margin:26px 0 10px;font-size:14px}
 .tcard .tbl,.alertspage .card.tbl{margin-bottom:6px}
 .howgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:0 16px 16px}.howcard{padding:16px}.howcard h3{margin:0 0 6px;font-size:14px}.howcard p{margin:0 0 10px;color:var(--muted);font-size:13px;line-height:1.5}
-.codeblk{margin:0;padding:12px;overflow:auto;border-radius:6px;background:var(--hover,#f4f4f5);font:12px/1.55 var(--mono)}
+.cfgblk{margin:0;padding:12px;overflow:auto;border-radius:6px;background:var(--hover,#f4f4f5);font:12px/1.55 var(--mono)}
 @media(max-width:900px){.howgrid{grid-template-columns:1fr}}
 .evalspage .alert{margin:14px 0}
 
@@ -617,3 +617,14 @@ body.side-collapsed .envsel{display:none}
 .cvthink summary::before{content:"\25B8"}.cvthink[open] summary::before{content:"\25BE"}.cvthink .cvbub{margin-top:6px;opacity:.85;font-style:italic}
 
 .loadmore{display:flex;justify-content:center;padding:10px}.loadmore button{height:28px;padding:0 12px}
+
+/* Integrations catalog */
+.intpage .tagrow{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 14px}
+.tagchip{border:1px solid var(--bd,#d4d4d8);background:var(--surface,#fff);color:var(--text);border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer}
+.tagchip[aria-pressed=true]{background:var(--accent-bg,#e8f0fe);border-color:var(--accent);color:var(--accent)}
+.tagchip.static{cursor:default;border-radius:4px;padding:1px 7px;font-size:11px}
+.intgroup td{background:var(--hover,#f4f4f5);font-weight:600;font-size:12px;color:var(--muted)}
+.intdesc{font-size:12px;margin-top:2px;max-width:520px}.intgrid .pill{font-family:inherit;font-size:11px;border-radius:999px;padding:2px 9px}.intgrid .pill.ok{background:rgba(34,160,90,.15);color:#1a8a4a}
+.btnlink.primary{display:inline-block;background:var(--accent);color:#fff;border-radius:6px;padding:5px 12px;font-size:12px;text-decoration:none}
+.inth{font-size:15px;margin:22px 0 6px}.cfgblk{position:relative}.cfgblk pre{background:var(--hover,#f4f4f5);border:1px solid var(--bd,#e2e2e2);border-radius:8px;padding:12px;overflow:auto;font:12px/1.5 var(--mono)}
+.cfgblk button{position:absolute;right:8px;top:8px}

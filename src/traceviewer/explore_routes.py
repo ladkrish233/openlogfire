@@ -11,6 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 
 from . import dashboards, metrics, sqlquery
+from .integrations_catalog import BY_KEY, CATALOG, TAGS, collector_config
 from .gateway import GatewayError
 from .gateway_routes import get_gateway
 from .api import get_store, json_body
@@ -213,23 +214,33 @@ def playground_page(request: Request, theme: str = "", scope: Scope = Depends(ui
     return templates.TemplateResponse(request, "playground.html", {"theme": _theme(theme), "models": models, "prov": prov, "providers": sorted(set(prov.values())), "can_send": role_at_least(scope.role, "member")})
 
 
-INTEGRATIONS = [
-    ("Python (Logfire SDK)", "logfire.configure(send_to_logfire=False)  # then set OTEL_EXPORTER_OTLP_ENDPOINT", "pip install logfire"),
-    ("OpenAI", "logfire.instrument_openai()", "pip install 'logfire[openai]'"),
-    ("Anthropic", "logfire.instrument_anthropic()", "pip install 'logfire[anthropic]'"),
-    ("Pydantic AI", "logfire.instrument_pydantic_ai()", "pip install pydantic-ai"),
-    ("FastAPI", "logfire.instrument_fastapi(app)", "pip install 'logfire[fastapi]'"),
-    ("PostgreSQL (psycopg)", "logfire.instrument_psycopg()", "pip install 'logfire[psycopg]'"),
-    ("SQLAlchemy", "logfire.instrument_sqlalchemy(engine=engine)", "pip install 'logfire[sqlalchemy]'"),
-    ("Redis", "logfire.instrument_redis()", "pip install 'logfire[redis]'"),
-    ("HTTPX", "logfire.instrument_httpx()", "pip install 'logfire[httpx]'"),
-    ("Requests", "logfire.instrument_requests()", "pip install 'logfire[requests]'"),
-]
+def _ingest_url(request: Request) -> str:
+    h = request.url.hostname or "127.0.0.1"
+    return f"{request.url.scheme}://{h}:{4318}"
+
+
+def _receiving(store: Store, project_id: int) -> set[str]:
+    with store.catalog() as c:
+        names = [r[0] for r in c.execute("SELECT DISTINCT name FROM metric_points WHERE project_id = ?", (project_id,))]
+    return {i["key"] for i in CATALOG if any(n.startswith(i["prefix"]) for n in names)}
 
 
 @router.get("/integrations", response_class=HTMLResponse)
-def integrations_page(request: Request, theme: str = "", scope: Scope = Depends(ui_scope)):
-    return templates.TemplateResponse(request, "integrations.html", {"theme": _theme(theme), "items": INTEGRATIONS, "endpoint": str(request.base_url).rstrip("/").replace(":8765", ":4318")})
+def integrations_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    live = _receiving(store, scope.project_id)
+    groups: dict[str, list] = {}
+    for i in CATALOG:
+        groups.setdefault(i["group"], []).append({**i, "live": i["key"] in live})
+    return templates.TemplateResponse(request, "integrations.html", {"theme": _theme(theme), "groups": groups, "tags": TAGS})
+
+
+@router.get("/integrations/{key}/setup", response_class=HTMLResponse)
+def integration_setup(request: Request, key: str, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    item = BY_KEY.get(key)
+    if item is None:
+        raise HTTPException(404, "unknown integration")
+    return templates.TemplateResponse(request, "integration_setup.html", {
+        "theme": _theme(theme), "i": item, "live": key in _receiving(store, scope.project_id), "config": collector_config(item, _ingest_url(request)), "endpoint": _ingest_url(request)})
 
 
 def _spark(vals: list[float], w: int = 140, h: int = 28) -> str:

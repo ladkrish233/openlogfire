@@ -209,10 +209,18 @@ def test_evals_page_has_time_select_hidden_toggle_and_marks_paused_rows(srv):
     assert 'data-age="#ev-rows"' in page and 'data-showpaused="#ev-rows"' in page and 'class="pausedrow"' in page and "data-ts=" in page
 
 
-def test_integrations_page_lists_libraries(srv):
-    r = srv.v.get("/o/acme/p/app/integrations")
-    assert r.status_code == 200 and "instrument_psycopg" in r.text and "OTEL_EXPORTER_OTLP_ENDPOINT" in r.text
-    assert "/integrations" in srv.v.get("/o/acme/p/app/services").text
+def test_integrations_catalog_setup_and_status(srv):
+    from traceviewer import metrics
+    base = "/o/acme/p/app"
+    page = srv.v.get(f"{base}/integrations").text
+    assert "PostgreSQL" in page and "Available</span>" in page and "pill ok" not in page and f"{base}/integrations/postgresql/setup" in page
+    assert "/integrations" in srv.v.get(f"{base}/services").text
+    setup = srv.v.get(f"{base}/integrations/postgresql/setup")
+    assert setup.status_code == 200 and "receivers:" in setup.text and "pg_monitor" in setup.text and "otlphttp/openlogfire" in setup.text
+    assert srv.v.get(f"{base}/integrations/nope/setup").status_code == 404
+    metrics.store_points(srv.db, srv.pid, [("postgresql.backends", "1", "db", int(__import__("time").time() * 1e9), 3.0, 1, "{}")])
+    assert "pill ok" in srv.v.get(f"{base}/integrations").text
+
 
 
 def test_metrics_are_stored_and_shown(srv):

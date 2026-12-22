@@ -1,7 +1,12 @@
 {% extends "base.html" %}{% block title %}Integrations - {{ scope.project_name }}{% endblock %}
-{% block body %}<section class="pane agentspage">
-<div class="ahead"><h1>Integrations</h1></div>
-<p class="muted">Send traces here with the standard Logfire or OpenTelemetry SDK. Set <code>OTEL_EXPORTER_OTLP_ENDPOINT={{ endpoint }}</code> and add the line for each library you use.</p>
-<div class="tcard"><table class="grid"><thead><tr><th>Library</th><th>Install</th><th>Add to your code</th></tr></thead><tbody>
-{% for name, code, install in items %}<tr><td><b>{{ name }}</b></td><td><code>{{ install }}</code></td><td><code>{{ code }}</code></td></tr>{% endfor %}</tbody></table></div>
-</section>{% endblock %}
+{% block body %}<section class="pane agentspage intpage">
+<div class="ahead"><div><h1>Integrations</h1><p class="adesc" style="margin:2px 0 0">Collect metrics from your services with the OpenTelemetry Collector and see them on the Metrics page.</p></div><span class="grow"></span>
+<a class="docsbtn" href="https://opentelemetry.io/docs/collector/" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
+<div class="atool"><label class="asearch half"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input type="search" id="int-q" placeholder="Search integrations..." aria-label="Search integrations"></label>
+<select id="int-status" aria-label="Status"><option value="">All statuses</option><option value="live">Receiving data</option><option value="available">Available</option></select></div>
+<div class="tagrow" id="int-tags">{% for t in tags %}<button type="button" class="tagchip" data-tag="{{ t }}" aria-pressed="false">{{ t }}</button>{% endfor %}</div>
+<div class="tcard"><table class="grid intgrid"><thead><tr><th>Integration</th><th>Tags</th><th>Status</th><th class="r">Actions</th></tr></thead><tbody id="int-body">
+{% for g, items in groups.items() %}<tr class="intgroup" data-group="{{ g }}"><td colspan="4">{{ g }}</td></tr>
+{% for i in items %}<tr class="introw" data-text="{{ (i.name ~ ' ' ~ i.desc)|lower }}" data-tags="{{ i.tags|join('|') }}" data-status="{{ 'live' if i.live else 'available' }}"><td><b>{{ i.name }}</b><div class="muted intdesc">{{ i.desc }}</div></td><td>{% for t in i.tags %}<span class="tagchip static">{{ t }}</span> {% endfor %}</td><td><span class="pill{{ ' ok' if i.live }}">{{ 'Receiving data' if i.live else 'Available' }}</span></td><td class="r"><a class="btnlink primary" href="{{ base }}/integrations/{{ i.key }}/setup{{ tq }}">Set up</a></td></tr>{% endfor %}{% endfor %}
+</tbody></table><div class="aempty plain" id="int-none" hidden><h2>No integrations match</h2></div></div>
+</section><script src="/static/integrations.js?v={{ asset_v }}"></script>{% endblock %}

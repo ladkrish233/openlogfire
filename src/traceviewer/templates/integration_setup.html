@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}Set up {{ i.name }} - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage intpage">
+<p class="muted" style="margin:0 0 6px"><a href="{{ base }}/integrations{{ tq }}">Integrations</a> / {{ i.name }}</p>
+<div class="ahead"><h1>{{ i.name }}</h1><span class="pill{{ ' ok' if live }}">{{ 'Receiving data' if live else 'Available' }}</span><span class="grow"></span><a class="docsbtn" href="{{ base }}/metrics{{ tq }}">View metrics</a></div>
+<p class="adesc">{{ i.desc }} Point the collector at your {{ i.name }} instance, then watch the metrics arrive.</p>
+<h2 class="inth">Connect your collector</h2>
+<p class="adesc">Send metrics to <code>{{ endpoint }}</code> (the OTLP port, which takes <code>/v1/metrics</code>). When login is on, add a write token as shown in the config.</p>
+{% if i.pre %}<h2 class="inth">1. Create a monitoring user</h2><div class="cfgblk"><button type="button" class="pgact" data-copy="pre">Copy</button><pre id="pre">{{ i.pre }}</pre></div><h2 class="inth">2. Scrape {{ i.name }} with the OpenTelemetry Collector</h2>{% else %}<h2 class="inth">Scrape {{ i.name }} with the OpenTelemetry Collector</h2>{% endif %}
+<div class="cfgblk"><button type="button" class="pgact" data-copy="cfg">Copy</button><pre id="cfg">{{ config }}</pre></div>
+</section><script src="/static/integrations.js?v={{ asset_v }}"></script>{% endblock %}

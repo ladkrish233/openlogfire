@@ -90,23 +90,40 @@
   }
 
   // Drag on the chart to pick a window (Logfire's timeline brush); a plain click clears it. Zoom steps through the range list.
-  var hist = $("hist"), brush = $("brush");
+  var hist = $("hist"), brush = $("brush"), hsvg = $("hist-svg");
+  function geom() {  // where the chart really is, so the selection lines up whatever the padding
+    var s = hsvg.getBoundingClientRect(), h = hist.getBoundingClientRect();
+    return { left: s.left, w: s.width, offL: s.left - h.left, offT: s.top - h.top, h: s.height };
+  }
   function drawBrush() {
-    if (!brush || !view) return;
-    if (!win) { brush.hidden = true; return; }
-    var span = view.hi - view.lo, l = Math.max(0, (win[0] - view.lo) / span), r = Math.min(1, (win[1] - view.lo) / span);
-    brush.hidden = false; brush.style.left = "calc(34px + (100% - 44px) * " + l + ")"; brush.style.width = "calc((100% - 44px) * " + Math.max(0, r - l) + ")";
+    if (!brush || !view || !hsvg) return;
+    var g = geom(), span = (view.hi - view.lo) || 1, w = win || [view.lo, view.hi];
+    var l = Math.max(0, (w[0] - view.lo) / span), r = Math.min(1, (w[1] - view.lo) / span);
+    brush.hidden = false; brush.classList.toggle("full", !win);
+    brush.style.left = (g.offL + l * g.w) + "px"; brush.style.width = Math.max(0, (r - l) * g.w) + "px"; brush.style.top = g.offT + "px"; brush.style.height = g.h + "px";
   }
   function pick(a, b) { win = Math.abs(b - a) < 0.01 ? null : [Math.min(a, b), Math.max(a, b)]; layout(); save(); }
   if (hist) hist.addEventListener("mousedown", function (e) {
     if (!view || e.button) return;
-    var box = hist.getBoundingClientRect(), x0 = box.left + 34, w = box.width - 44;
+    var g = geom(), x0 = g.left, w = g.w;
     var at = function (cx) { return Math.min(1, Math.max(0, (cx - x0) / w)); }, a = at(e.clientX), b = a;
     var frac = function (f) { return view.lo + f * (view.hi - view.lo); };
     e.preventDefault();
     var move = function (m) { b = at(m.clientX); win = [frac(Math.min(a, b)), frac(Math.max(a, b))]; drawBrush(); };
     var up = function () { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); pick(frac(a), frac(b)); };
     document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+  });
+  // Grips on both ends of the selection (the whole range until you pick one): drag to move that edge.
+  if (brush) ["l", "r"].forEach(function (side) {
+    var el = document.createElement("span"); el.className = "grip " + side; el.setAttribute("aria-hidden", "true"); brush.appendChild(el);
+    el.addEventListener("mousedown", function (e) {
+      if (!view || e.button) return; e.preventDefault(); e.stopPropagation();
+      var g = geom(), start = win ? win.slice() : [view.lo, view.hi], full = view.hi - view.lo;
+      var at = function (cx) { return view.lo + Math.min(1, Math.max(0, (cx - g.left) / g.w)) * full; };
+      var move = function (m) { var v = at(m.clientX); win = side === "l" ? [Math.min(v, start[1]), start[1]] : [start[0], Math.max(v, start[0])]; drawBrush(); };
+      var up = function () { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); if (win && win[1] - win[0] >= full * 0.99) win = null; layout(); save(); };
+      document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+    });
   });
   function stepRange(d) {
     if (!rangeEl) return;

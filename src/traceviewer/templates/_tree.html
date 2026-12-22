@@ -6,8 +6,8 @@
   <span class="time">{{ s.start_ns|clock }}</span>
   <span class="svc" style="--h:{{ s.service_name|hue }}" title="{{ s.service_name or '-' }}">{{ s.service_name or "-" }}</span>
   <span class="label">{% for c in r.guides %}<i class="ind{{ ' c' if c }}{{ ' el' if loop.last }}"></i>{% endfor %}
-    {% if r.has_kids %}<button class="box{{ ' err' if r.err_desc or s.error }}" data-n="{{ r.descendants }}" aria-expanded="{{ 'true' if expand else 'false' }}" aria-label="Toggle children">{{ '-' if expand else '+' }}{{ r.descendants }}</button>{% endif %}
-    <svg class="k k-{{ k }}{{ ' err' if s.error }}" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>
+    {% if r.has_kids %}<button class="box{{ ' err' if r.err_desc or s.error else (' warn' if r.warn_desc or r.warn) }}" data-n="{{ r.descendants }}" aria-expanded="{{ 'true' if expand else 'false' }}" aria-label="Toggle children">{{ '-' if expand else '+' }}{{ r.descendants }}</button>{% endif %}
+    <svg class="k k-{{ k }}{{ ' err' if s.error else (' warn' if r.warn) }}" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>
     {% if r.synthetic %}<span class="spanlink synth" title="Agent run">{{ r.label }}</span>{% else %}<a class="spanlink" href="{{ base }}/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}{{ tq }}" data-fragment="{{ base }}/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}/fragment{{ tq }}">{{ r.label }}</a>{% endif %}{% if r.sub %}<span class="sub">{{ r.sub }}</span>{% endif %}</span>
   <span class="pills">{% if s.error %}<span class="pill exc">exception</span>{% endif %}
     {% if tin or tout %}<span class="pill tok" title="{{ 'Sum over descendants and self' if r.has_kids else 'Tokens' }}">{% if r.has_kids %}&sum; {% endif %}&#8599;{{ tin }} &#8601;{{ tout }}</span>{% endif %}

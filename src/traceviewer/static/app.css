@@ -717,3 +717,9 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .livepill[aria-pressed=false] .livedot{background:var(--muted)}
 .aibox .aimenu{display:flex;flex-direction:column;gap:6px;min-width:300px;padding:10px}.aibox .aimenu input{width:100%}
 .aimenu button.primary{background:var(--accent);color:#fff;border:0;border-radius:6px;height:30px}.aimenu button.primary:disabled{opacity:.6}
+.tree .row .box.warn{background:#e8870e}
+.k.warn{fill:#e8870e;stroke:#e8870e}.k.warn.k-llm{fill:none}
+/* selection with grips, like Logfire's time strip */
+#hist.hist .brush{bottom:auto}#hist .brush.full{background:transparent;border-color:transparent}
+#hist .brush .grip{position:absolute;top:18%;bottom:18%;width:6px;border-radius:3px;background:var(--line2,#d4d4d8);border:1px solid var(--bd,#c4c4c8);pointer-events:auto;cursor:ew-resize}
+#hist .brush .grip.l{left:-4px}#hist .brush .grip.r{right:-4px}#hist .brush .grip:hover{background:var(--accent)}

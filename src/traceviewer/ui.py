@@ -460,7 +460,7 @@ def _rows(spans, show_all: bool = False) -> tuple[list[dict], int]:
             en = (s.end_ns if s.end_ns is not None else t0 + st) - t0
             g = pg + (i < len(items) - 1,) if depth else ()  # tree guides: does the line continue below?
             rows.append(dict(span=s, synthetic=s.span_id == _run_id(s.trace_id), depth=depth, sub=_sub(s), label=_label(s), dur=_dur(s), has_kids=s.span_id in kids,
-                             parent=parent, left=100 * st / total, guides=g, descendants=0, err_desc=0,
+                             parent=parent, left=100 * st / total, guides=g, descendants=0, err_desc=0, warn=_is_4xx(s), warn_desc=0,
                              tok_in=0, tok_out=0, noise=is_noise(s, s.span_id not in kids),
                              width=max(100 * (en - st) / total, 0.5)))
             walk(kids.get(s.span_id, []), s.span_id, depth + 1, g)
@@ -477,7 +477,16 @@ def _rows(spans, show_all: bool = False) -> tuple[list[dict], int]:
             p["err_desc"] += r["err_desc"] + bool(r["span"].error)
             p["tok_in"] += r["tok_in"] + (r["span"].tokens_in or 0)
             p["tok_out"] += r["tok_out"] + (r["span"].tokens_out or 0)
+            p["warn_desc"] += r["warn_desc"] + bool(r["warn"])
     return rows, total
+
+
+_STATUS_4XX = re.compile(r'"(?:http\.response\.status_code|http\.status_code)"\s*:\s*"?4\d\d\b')
+
+
+def _is_4xx(s) -> bool:
+    """A client error (HTTP 4xx) that is not a failure of the span itself: Logfire paints these orange."""
+    return not s.error and bool(s.attributes) and bool(_STATUS_4XX.search(s.attributes))
 
 
 def _dur(s) -> int | None:

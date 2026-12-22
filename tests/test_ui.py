@@ -344,3 +344,13 @@ def test_live_offers_load_more_when_a_full_page_was_returned(tmp_path):
     assert more.count('class="grp"') == 70 and "data-more" not in more  # all 70 fit: nothing left to load
     assert c.get("/?n=999999").status_code == 200 and c.get("/?n=-5").text.count('class="grp"') == 60  # clamped
     store.close()
+
+
+def test_4xx_responses_paint_the_row_and_its_parent_badge_orange(tmp_path):
+    store = Store(tmp_path / "w.db")
+    store.upsert_spans(1, [span(1, 1), span(1, 2, parent=1, attributes='{"http.response.status_code": 404}'),
+                           span(2, 3, attributes='{"http.response.status_code": 200}'), span(2, 4, parent=3)])
+    c = TestClient(create_app(Config(db_path=str(tmp_path / "w.db")), store=store))
+    html = c.get("/?all=1").text
+    assert html.count('class="box warn"') == 1 and ' warn"' in html and 'class="box err"' not in html
+    store.close()

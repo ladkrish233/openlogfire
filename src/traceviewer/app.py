@@ -30,6 +30,7 @@ from .scheduler import Scheduler
 from . import audit, crypto, gateway_models
 from .experiment_routes import router as experiment_router
 from .explore_routes import router as explore_router
+from .infra_routes import router as infra_router
 from .gateway_routes import router as gateway_router
 from .sso import router as sso_router
 from .ui import router as ui_router, static as ui_static
@@ -148,6 +149,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
     for prefix in ("/o/{org}/p/{project}", ""):
         app.include_router(ui_router, prefix=prefix)
         app.include_router(ui_ext_router, prefix=prefix)
+        app.include_router(infra_router, prefix=prefix)
     app.mount("/static", ui_static, name="static")
 
     @app.exception_handler(AuthRequired)

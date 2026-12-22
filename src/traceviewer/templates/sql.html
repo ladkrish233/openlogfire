@@ -1,24 +1,18 @@
 {% extends "base.html" %}{% block title %}SQL Workbench - {{ scope.project_name }}{% endblock %}
-{% block body %}<section class="pane sqlwb" data-base="{{ base }}" data-tq="{{ tq }}">
-<div class="dhead"><h1>SQL Workbench</h1><span class="muted">Query traces and spans with SQL, then inspect the results.</span></div>
+{% block body %}<section class="pane sqlwb nbpage" data-base="{{ base }}" data-tq="{{ tq }}" data-q="{{ q }}" data-max="{{ max_rows }}" data-examples='{{ examples|tojson }}' data-windows='{{ windows|tojson }}'>
+<div class="nbhead"><h1>SQL Workbench</h1><div class="nbtabs" id="tabs" role="tablist" aria-label="Notebook tabs"></div><span class="grow"></span>
+<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire#readme" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
 <div class="wb">
 <div class="wb-main">
-<div class="card editor">
-<div class="ed-head"><span class="muted small">Write a query</span><span class="grow"></span>
-<details class="menu-d"><summary>Examples</summary><div class="menu">{% for name, sql in examples %}<button type="button" class="ex" data-sql="{{ sql }}">{{ name }}</button>{% endfor %}</div></details>
-<label class="inl">Time window <select id="win">{% for w in windows %}<option value="{{ w }}"{% if w == '24h' %} selected{% endif %}>{{ {'1h': 'Last hour', '6h': 'Last 6 hours', '24h': 'Last day', '7d': 'Last 7 days', '30d': 'Last 30 days', '90d': 'Last 90 days', 'all': 'All time'}[w] }}</option>{% endfor %}</select></label></div>
-<textarea id="sql" spellcheck="false" rows="9" aria-label="SQL query">{{ q }}</textarea>
-<div class="ed-foot"><button class="primary" id="run" type="button">Run <kbd>Ctrl+Enter</kbd></button>
-<label class="inl">Limit <select id="lim"><option>100</option><option>500</option><option value="{{ max_rows }}">{{ max_rows }}</option></select></label>
-<button type="button" id="explain">Explain</button><button type="button" id="csv" hidden>Download CSV</button><span class="grow"></span><span id="stat" class="muted small" role="status"></span></div>
+<div id="nb" class="nb"></div>
+<div class="nbadd"><button type="button" id="add-sql">+ SQL</button><button type="button" id="add-md">+ Markdown</button></div>
 </div>
-<div id="err" class="reveal err" role="alert" hidden></div>
-<div id="out" class="results"></div>
-</div>
-<aside class="wb-side"><h3>Data reference</h3>
+<aside class="wb-side"><nav class="ptabs" role="tablist" aria-label="Side panel"><button type="button" role="tab" data-p="ref" aria-selected="true">Data reference</button><button type="button" role="tab" data-p="hist" aria-selected="false">History</button><button type="button" role="tab" data-p="keys" aria-selected="false">Shortcuts</button></nav>
+<div data-pane="ref">
 <details open><summary><code>records</code> <span class="muted small">one row per span</span></summary><ul class="cols">{% for c in records %}<li><code>{{ c }}</code></li>{% endfor %}</ul></details>
 <details><summary><code>traces</code> <span class="muted small">one row per trace</span></summary><ul class="cols">{% for c in traces %}<li><code>{{ c }}</code></li>{% endfor %}</ul></details>
-<p class="muted small">Only <code>SELECT</code> is allowed. Queries run on this project only, stop after 5 seconds, and return at most {{ max_rows }} rows. <code>attributes</code> is JSON text: use <code>json_extract(attributes, '$.key')</code>.</p>
-<details><summary>History</summary><ul class="hist" id="history"></ul></details>
+<p class="muted small">Only <code>SELECT</code> is allowed. Queries run on this project only, stop after 5 seconds, and return at most {{ max_rows }} rows. <code>attributes</code> is JSON text: use <code>json_extract(attributes, '$.key')</code>.</p></div>
+<div data-pane="hist" hidden><ul class="hist" id="history"></ul><p class="muted small" id="hist-empty">Queries you run appear here.</p></div>
+<div data-pane="keys" hidden><dl class="keys"><dt>Run the cell</dt><dd><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dd><dt>Add a SQL cell</dt><dd>+ SQL under the notebook</dd><dt>Reorder</dt><dd>The up and down arrows on a cell</dd></dl></div>
 </aside>
 </div></section><script src="/static/sql.js?v={{ asset_v }}"></script>{% endblock %}

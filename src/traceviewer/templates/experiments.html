@@ -1,7 +1,7 @@
-{% extends "base.html" %}{% block title %}Experiments - {{ scope.project_name }}{% endblock %}
-{% block body %}<section class="pane">
-<div class="phead"><div><h1>Experiments</h1><p class="sub">Run a dataset through a model from your gateway and compare the outputs, latency and cost.</p></div>
-<div class="pacts"><a class="btnlink" href="{{ base }}/datasets{{ tq }}">Datasets</a>{% if items|length > 1 %}<a class="btnlink" href="{{ base }}/experiments/compare{{ tq }}">Compare runs</a>{% endif %}</div></div>
+{% extends "base.html" %}{% from "_evalhead.html" import evalhead %}{% block title %}Experiments - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage">
+{{ evalhead('experiments', base, tq) }}
+<div class="atool"><span class="grow"></span>{% if items|length > 1 %}<a class="btnlink" href="{{ base }}/experiments/compare{{ tq }}">Compare runs</a>{% endif %}</div>
 {% if msg %}<div class="note ok" role="status">{{ msg }}</div>{% endif %}
 <div class="card tbl"><table class="grid"><thead><tr><th>Name</th><th>Dataset</th><th>Model</th><th>Status</th><th class="r">Items</th><th class="r">Match</th><th class="r">Avg latency</th><th class="r">Cost</th></tr></thead><tbody>
 {% for x in items %}<tr><td><a href="{{ base }}/experiments/{{ x.id }}{{ tq }}">{{ x.name }}</a></td><td>{{ x.dataset or '-' }}</td><td class="mono">{{ x.model }}</td>

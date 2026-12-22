@@ -195,13 +195,31 @@ def test_agents_page_groups_runs_by_agent_and_escapes_names(srv):
     assert a.get("/o/acme/p/app/agents", params={"sort": "evil", "window": "evil", "group": "x"}).status_code == 200  # bad values fall back
 
 
+def test_agents_page_sort_direction_and_list_view(srv):
+    _agent_world(srv)
+    a = srv.login("a@x.io")
+
+    def order(**p):
+        t = a.get("/o/acme/p/app/agents", params={"sort": "name", **p}).text
+        return t.index("support-bot") < t.index("&lt;script&gt;")
+
+    assert order(dir="desc") != order(dir="asc")  # the arrow button flips the order
+    assert 'class="cards list"' in a.get("/o/acme/p/app/agents", params={"view": "list"}).text
+    assert 'class="cards list"' not in a.get("/o/acme/p/app/agents", params={"view": "bogus"}).text  # unknown view falls back to cards
+    assert "Docs" in a.get("/o/acme/p/app/agents").text and 'aria-label="Refresh"' in a.get("/o/acme/p/app/agents").text
+
+
 def test_llms_page_models_and_providers(srv):
     _agent_world(srv)
     a = srv.login("a@x.io")
-    models = a.get("/o/acme/p/app/llms").text
+    prov = a.get("/o/acme/p/app/llms").text  # Providers is the default tab, as in Logfire
+    assert "<th>Provider</th>" in prov and "<th>Model</th>" not in prov and "openai" in prov
+    assert "1 model" in prov and "See models" in prov and "Exceptions" in prov and "tok/s" in prov and "max " in prov
+    models = a.get("/o/acme/p/app/llms", params={"tab": "models"}).text
     assert "gpt-4o" in models and "openai" in models and "<th>Model</th>" in models
-    prov = a.get("/o/acme/p/app/llms", params={"tab": "providers"}).text
-    assert "<th>Provider</th>" in prov and "openai" in prov and "<th>Model</th>" not in prov
+    assert "gpt-4o" not in a.get("/o/acme/p/app/llms", params={"tab": "models", "q": "nomatch"}).text  # search filters rows
+    assert "gpt-4o" in a.get("/o/acme/p/app/llms", params={"tab": "models", "q": "OPENAI"}).text  # provider name matches too, any case
+    assert 'class="cards"' in a.get("/o/acme/p/app/llms", params={"view": "grid"}).text
     empty = srv.login("b@x.io").get("/o/beta/p/app/llms").text
     assert "No model calls in the selected window" in empty and "gpt-4o" not in empty
 
@@ -249,3 +267,19 @@ def test_live_sql_filter_widens_the_time_range_to_the_24_hours_it_searches(srv):
     a = srv.login("a@x.io")
     assert 'data-default="3600"' in a.get("/o/acme/p/app/").text
     assert 'data-default="86400"' in a.get("/o/acme/p/app/", params={"sql": "is_exception = 1"}).text
+
+
+def test_sql_workbench_page_is_a_notebook_shell(srv):
+    _agent_world(srv)
+    page = srv.login("a@x.io").get("/o/acme/p/app/sql", params={"q": "SELECT 1"}).text
+    for part in ('id="nb"', 'id="tabs"', 'id="add-sql"', 'id="add-md"', 'data-p="ref"', 'data-p="hist"', 'data-p="keys"', 'data-examples='):
+        assert part in page
+    assert "<th>" not in page and "/static/sql.js" in page  # the table is drawn in the browser from the query API
+
+
+def test_agent_detail_page_runs_and_metrics_tabs(tmp_path):
+    from tenancy_helpers import Server
+    s = Server(tmp_path); s.user("a@a.test", "acme"); s.project("acme", "p"); c = s.login("a@a.test")
+    assert c.get("/o/acme/p/p/agents/nobody").status_code == 404
+    assert c.get("/o/acme/p/p/agents/nobody?tab=metrics&window=bogus").status_code == 404
+    s.app.state.ingest.stop()

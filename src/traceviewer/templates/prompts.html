@@ -1,16 +1,19 @@
 {% extends "base.html" %}{% block title %}Prompts - {{ scope.project_name }}{% endblock %}
-{% block body %}<section class="pane">
-<div class="phead"><div><h1>Prompts</h1><p class="sub">Versioned prompt templates your apps fetch by name and label, so a change is a label move, not a deploy.</p></div></div>
-<div class="card tbl"><table class="grid"><thead><tr><th>Name</th><th class="r">Latest</th><th>Labels</th></tr></thead><tbody>
-{% for p in prompts %}<tr><td><a href="{{ base }}/prompts/{{ p.name }}{{ tq }}">{{ p.name }}</a></td><td class="r">v{{ p.latest_version }}</td>
-<td>{% for l, v in p.labels.items() %}<span class="mono">{{ l }}&rarr;v{{ v }}</span> {% endfor %}</td></tr>
-{% else %}<tr><td colspan="3" class="muted">No prompts yet. A prompt is a template with immutable numbered versions and movable labels such as <code>production</code>.</td></tr>{% endfor %}</tbody></table></div>
-{% if can_write %}<h2>New prompt</h2>
-<form method="post" action="{{ base }}/prompts{{ tq }}" class="stack"><input type="hidden" name="csrf" value="{{ csrf }}">
-<div class="row-form"><label>Name<input name="name" maxlength="100" required placeholder="support-agent"></label>
+{% block body %}<section class="pane agentspage promptspage">
+<div class="ahead"><h1>Prompts</h1><span class="grow"></span>
+{% if can_write %}<button type="button" class="primarybtn" data-toggle="#new-prompt"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New prompt</button>{% endif %}
+<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire#readme" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
+{% if can_write %}<form method="post" action="{{ base }}/prompts{{ tq }}" class="card panelform" id="new-prompt" hidden><input type="hidden" name="csrf" value="{{ csrf }}">
+<h2 class="formh">New prompt</h2>
+<div class="fgrid"><label>Name<input name="name" maxlength="100" required placeholder="support-agent"></label>
 <label>Type<select name="kind"><option value="text">text</option><option value="chat">chat (JSON messages)</option></select></label>
-<label>Labels<input name="labels" placeholder="production"></label></div>
-<label>Template<textarea name="template" rows="8" required placeholder="Hello {{ '{{name}}' }}"></textarea></label>
-<p class="muted small">Use <code>{{ '{{variable}}' }}</code> placeholders. For chat, a JSON list: <code>[{"role": "system", "content": "..."}]</code>.</p>
-<button class="primary" type="submit">Create prompt</button></form>{% endif %}
+<label>Labels<input name="labels" placeholder="production"></label>
+<label class="wide">Template<textarea name="template" rows="8" required placeholder="Hello {{ '{{name}}' }}"></textarea></label>
+<p class="hint small muted wide">Use <code>{{ '{{variable}}' }}</code> placeholders. For chat, a JSON list: <code>[{"role": "system", "content": "..."}]</code>.</p>
+<div class="factions wide"><button class="primarybtn" type="submit">Create prompt</button><button type="button" data-toggle="#new-prompt">Cancel</button></div></div></form>{% endif %}
+<div class="atool"><label class="asearch half"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input type="search" data-filter="#prompt-rows" data-slash placeholder="Search prompts" aria-label="Search prompts"><kbd class="slashkey">/</kbd></label></div>
+<div class="tcard"><table class="grid llmtable"><thead><tr><th>Name</th><th>Description</th><th class="r">Versions</th><th class="r">Updated &darr;</th><th class="r">Actions</th></tr></thead><tbody id="prompt-rows">
+{% for p in prompts|sort(attribute='updated_at', reverse=True) %}<tr><td><a href="{{ base }}/prompts/{{ p.name }}{{ tq }}"><b>{{ p.name }}</b></a>{% for l, v in p.labels.items() %} <span class="pill scope" title="Label {{ l }} points at version {{ v }}">{{ l }} &rarr; v{{ v }}</span>{% endfor %}</td>
+<td class="muted">{{ p.description }}</td><td class="r">{{ p.versions }}</td><td class="r muted">{{ (p.updated_at * 1000000000)|when }}</td><td class="r"><a href="{{ base }}/prompts/{{ p.name }}{{ tq }}">Open</a></td></tr>{% endfor %}</tbody></table>
+{% if not prompts %}<div class="dashempty"><b>No prompts yet</b><br>Prompts will appear here once they are created for this project.</div>{% endif %}</div>
 </section>{% endblock %}

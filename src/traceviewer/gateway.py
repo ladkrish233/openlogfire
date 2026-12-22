@@ -302,6 +302,27 @@ class Gateway:
                       "ON CONFLICT (project_id, day) DO UPDATE SET usd = usd + excluded.usd, calls = calls + 1", (project_id, _day(now), usd))
 
     # -- entry point ----------------------------------------------------------------------------------------
+    def _attach_prompt(self, project_id: int, body: dict) -> str:
+        """``"openlogfire_prompt": {"name", "label"|"version", "variables"}``: put the saved prompt in front of ``messages`` and drop the key
+        before the provider sees it. Returns ``name@vN`` for the span."""
+        from . import prompts
+        ref = body.pop("openlogfire_prompt")
+        if not isinstance(ref, dict) or not isinstance(ref.get("name"), str) or not isinstance(body.get("messages"), list):
+            raise GatewayError("'openlogfire_prompt' needs a name and 'messages' must be a list", 400)
+        vals = ref.get("variables") or {}
+        if not isinstance(vals, dict):
+            raise GatewayError("prompt variables must be an object", 400)
+        p = prompts.get(self.store, project_id, ref["name"], ref.get("label"), ref.get("version"))
+        if p is None:
+            raise GatewayError(f"prompt '{ref['name']}' was not found", 404)
+        try:
+            head = ([{"role": "system", "content": prompts.render(p["template"], vals)}] if p["type"] == "text"
+                    else [{"role": m["role"], "content": prompts.render(m["content"], vals)} for m in p["template"]])
+        except KeyError as e:
+            raise GatewayError(f"prompt variable {e.args[0]} was not given", 400) from None
+        body["messages"] = head + body["messages"]
+        return f"{ref['name']}@v{p['version']}"
+
     def handle(self, project_id: int, path: str, raw: bytes, meta: dict) -> Reply:
         """``meta``: traceparent, user, session. Raises GatewayError."""
         op = OPS.get(path)
@@ -316,6 +337,8 @@ class Gateway:
         name = body.get("model") if isinstance(body, dict) else None
         if not isinstance(name, str) or not name:
             raise GatewayError("'model' is required", 400)
+        if op == "chat" and "openlogfire_prompt" in body:
+            meta = {**meta, "prompt": self._attach_prompt(project_id, body)}
         if op == "chat" and not isinstance(body.get("messages"), list):
             raise GatewayError("'messages' must be a list", 400)
         cfg = effective_config(self.store, project_id)
@@ -405,7 +428,7 @@ class Gateway:
             if cached:
                 attrs["openlogfire.cache_hit"] = True
             for k, v in (("gen_ai.usage.input_tokens", tin), ("gen_ai.usage.output_tokens", tout), ("user.id", meta.get("user") or req.get("user")),
-                         ("session.id", meta.get("session"))):
+                         ("session.id", meta.get("session")), ("openlogfire.prompt", meta.get("prompt"))):
                 if v is not None:
                     attrs[k] = v
             if op == "chat":

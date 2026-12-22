@@ -132,9 +132,13 @@ def versions(store: Store, project_id: int, name: str) -> list[dict] | None:
 
 def list_all(store: Store, project_id: int) -> list[dict]:
     with store.catalog() as c:
-        rows = c.execute("SELECT p.id, p.name, p.created_at, (SELECT MAX(version) FROM prompt_versions v WHERE v.prompt_id = p.id) AS latest "
+        rows = c.execute("SELECT p.id, p.name, p.created_at, (SELECT MAX(version) FROM prompt_versions v WHERE v.prompt_id = p.id) AS latest, "
+                         "(SELECT COUNT(*) FROM prompt_versions v WHERE v.prompt_id = p.id) AS versions, "
+                         "(SELECT message FROM prompt_versions v WHERE v.prompt_id = p.id ORDER BY version DESC LIMIT 1) AS description, "
+                         "(SELECT MAX(created_at) FROM prompt_versions v WHERE v.prompt_id = p.id) AS updated "
                          "FROM prompts p WHERE p.project_id = ? ORDER BY p.name", (project_id,)).fetchall()
-        return [{"name": r["name"], "latest_version": r["latest"], "created_at": r["created_at"],
+        return [{"name": r["name"], "latest_version": r["latest"], "created_at": r["created_at"], "versions": r["versions"] or 0,
+                 "description": r["description"] or "", "updated_at": r["updated"] or r["created_at"],
                  "labels": {lab: v for lab, v in c.execute("SELECT label, version FROM prompt_labels WHERE prompt_id = ?", (r["id"],))}}
                 for r in rows]
 

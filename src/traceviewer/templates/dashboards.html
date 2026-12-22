@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}Dashboards - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage dashlist" data-base="{{ base }}" data-tq="{{ tq }}">
+<div class="ahead"><h1>Dashboards</h1><span class="grow"></span>
+{% if can_write %}<button type="button" class="primarybtn" id="new-dash"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New Dashboard</button>{% endif %}
+<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire#readme" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
+<form id="new-form" class="newdash" hidden><input type="text" id="new-name" maxlength="100" placeholder="Dashboard name" aria-label="Dashboard name" required><button type="submit" class="primarybtn">Create</button><button type="button" id="new-cancel">Cancel</button><span class="err small" id="new-err" role="alert"></span></form>
+<div class="tcard"><table class="grid dashtable"><thead><tr><th>Name</th><th class="r">Panels</th><th class="r">Updated</th></tr></thead><tbody>
+<tr><td><a href="{{ base }}/dashboard{{ tq }}"><b>Overview</b></a> <span class="pill scope">built-in</span><br><span class="muted small">Traces, errors, latency, tokens and cost for this project.</span></td><td class="r">6</td><td class="r muted">always live</td></tr>
+{% for x in items %}<tr><td><a href="{{ base }}/dashboards/{{ x.id }}{{ tq }}"><b>{{ x.name }}</b></a></td><td class="r">{{ x.panels|length }}</td><td class="r muted">{{ (x.updated_at * 1000000000)|when }}</td></tr>{% endfor %}
+</tbody></table>{% if not items %}<p class="dashempty"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13V8M7 13V3M11 13V6M14 13H2"/></svg><br>You don't have any dashboards. Create one to view it in this list.</p>{% endif %}</div>
+</section><script src="/static/dashboards.js?v={{ asset_v }}"></script>{% endblock %}

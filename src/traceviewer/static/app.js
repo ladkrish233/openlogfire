@@ -6,6 +6,7 @@
   var open = {}, selected = null, query = "", showAll = /[?&]all=1/.test(location.search), errOnly = false, svc = "", range = 0, live = true;
   var q = $("q"), tree = function () { return $("tree"); };
   var expandAll = function () { return !!tree().hasAttribute("data-expand"); };
+  var win = null, view = null; // win: [from, to] ms picked by dragging on the chart; view: the chart's own extent
   var rangeEl = $("range");
   if (rangeEl) { range = +rangeEl.dataset.default || 0; rangeEl.value = String(range); }
 
@@ -18,8 +19,10 @@
     var t = tree(), now = Date.now(), cut = range ? now - range * 1000 : 0, hide = {};
     var shown = 0, total = 0;
     t.querySelectorAll(".grp").forEach(function (g) {
-      var ok = (!cut || +g.dataset.ts >= cut) && (!svc || g.dataset.svcs.split("|").indexOf(svc) >= 0) && (!errOnly || +g.dataset.errors > 0);
-      g.classList.toggle("out", !ok);
+      var inRange = (!cut || +g.dataset.ts >= cut) && (!svc || g.dataset.svcs.split("|").indexOf(svc) >= 0) && (!errOnly || +g.dataset.errors > 0);
+      var ok = inRange && (!win || (+g.dataset.ts >= win[0] && +g.dataset.ts <= win[1]));
+      g.classList.toggle("out", !inRange);  // the chart still counts groups that only the brush selection hides
+      g.classList.toggle("wout", inRange && !ok);
       var any = false;
       g.querySelectorAll(".row").forEach(function (r) {
         var id = r.dataset.id, p = r.dataset.parent;
@@ -48,6 +51,7 @@
     tree().querySelectorAll(".grp:not(.out) .row").forEach(function (r) { var ts = +r.dataset.ts; pts.push([ts, r.dataset.error === "true"]); lo = Math.min(lo, ts); hi = Math.max(hi, ts); });
     var now = Date.now(); if (cut) { lo = cut; hi = now; } else if (!pts.length) { lo = now - 6e4; hi = now; }
     if (hi - lo < 6e4) { hi = lo + 6e4; }
+    view = { lo: lo, hi: hi }; drawBrush();
     var N = 80, w = (hi - lo) / N, tot = new Array(N).fill(0), err = new Array(N).fill(0);
     pts.forEach(function (p) { var i = Math.min(N - 1, Math.floor((p[0] - lo) / w)); if (i < 0) return; tot[i]++; if (p[1]) err[i]++; });
     var max = Math.max.apply(null, tot.concat([1])), out = "", bw = 1000 / N;
@@ -61,7 +65,35 @@
     var ax = "", fmt = function (ms) { var d = new Date(ms); return pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()) + " " + hms(ms); };
     for (var i = 0; i < 5; i++) ax += "<span>" + fmt(lo + (hi - lo) * i / 4) + "</span>";
     $("hist-x").innerHTML = ax;
+    var tot = $("total"); if (tot) tot.textContent = rangeEl ? rangeEl.options[rangeEl.selectedIndex].text.replace("Last ", "").replace(/^hour$/, "1 hour") : "";
   }
+
+  // Drag on the chart to pick a window (Logfire's timeline brush); a plain click clears it. Zoom steps through the range list.
+  var hist = $("hist"), brush = $("brush");
+  function drawBrush() {
+    if (!brush || !view) return;
+    if (!win) { brush.hidden = true; return; }
+    var span = view.hi - view.lo, l = Math.max(0, (win[0] - view.lo) / span), r = Math.min(1, (win[1] - view.lo) / span);
+    brush.hidden = false; brush.style.left = "calc(34px + (100% - 44px) * " + l + ")"; brush.style.width = "calc((100% - 44px) * " + Math.max(0, r - l) + ")";
+  }
+  function pick(a, b) { win = Math.abs(b - a) < 0.01 ? null : [Math.min(a, b), Math.max(a, b)]; layout(); save(); }
+  if (hist) hist.addEventListener("mousedown", function (e) {
+    if (!view || e.button) return;
+    var box = hist.getBoundingClientRect(), x0 = box.left + 34, w = box.width - 44;
+    var at = function (cx) { return Math.min(1, Math.max(0, (cx - x0) / w)); }, a = at(e.clientX), b = a;
+    var frac = function (f) { return view.lo + f * (view.hi - view.lo); };
+    e.preventDefault();
+    var move = function (m) { b = at(m.clientX); win = [frac(Math.min(a, b)), frac(Math.max(a, b))]; drawBrush(); };
+    var up = function () { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); pick(frac(a), frac(b)); };
+    document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+  });
+  function stepRange(d) {
+    if (!rangeEl) return;
+    var i = Math.min(rangeEl.options.length - 1, Math.max(0, rangeEl.selectedIndex + d));
+    win = null; rangeEl.selectedIndex = i; range = +rangeEl.value; layout(); save();
+  }
+  [["zin", -1], ["zout", 1]].forEach(function (p) { var b = $(p[0]); if (b) b.addEventListener("click", function () { stepRange(p[1]); }); });
+  var zr = $("zreset"); if (zr) zr.addEventListener("click", function () { win = null; if (rangeEl) { range = +rangeEl.dataset.default || 0; rangeEl.value = String(range); } layout(); save(); });
 
   layout();
   var host = views.closest(".center"); host.scrollTop = host.scrollHeight;

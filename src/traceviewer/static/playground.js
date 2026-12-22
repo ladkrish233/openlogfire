@@ -13,13 +13,14 @@
   };
   function show(m) { err.hidden = !m; err.textContent = m || ""; }
   var PERSON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="5.5" r="2.5" fill="transparent" stroke="currentColor" stroke-width="1.4"/><path d="M3 13.5c.6-2.6 2.6-3.8 5-3.8s4.4 1.2 5 3.8" fill="transparent" stroke="currentColor" stroke-width="1.4"/></svg>';
-  function bubble(role, text, meta) {  // same markup as the span panel's Model Run conversation
+  function bubble(role, text, meta, label, into) {  // same markup as the span panel's Model Run conversation
     var d = document.createElement("div"); d.className = "cvturn " + role;
     var av = document.createElement("span"); av.className = "cvav"; av.title = role; if (role === "assistant") av.textContent = "\u2728"; else av.innerHTML = PERSON; d.appendChild(av);
     var col = document.createElement("div"); col.className = "cvcol"; d.appendChild(col);
+    if (label) { var lb = document.createElement("div"); lb.className = "cvlabel"; lb.textContent = label; col.appendChild(lb); }
     var b = document.createElement("div"); b.className = "cvbub"; b.textContent = text; col.appendChild(b);
     if (meta) { var m = document.createElement("div"); m.className = "cvmeta"; var t = document.createElement("span"); t.textContent = "\u23F1 " + meta.text; m.appendChild(t); if (meta.trace) { var a = document.createElement("a"); a.href = base + "/traces/" + meta.trace + tq; a.textContent = "View trace"; m.appendChild(a); } col.appendChild(m); }
-    var hint = $("hint"); if (hint) hint.remove(); thread.appendChild(d); d.scrollIntoView({ block: "nearest" });
+    var hint = $("hint"); if (hint) hint.remove(); (into || thread).appendChild(d); d.scrollIntoView({ block: "nearest" });
   }
   Array.prototype.forEach.call(document.querySelectorAll("[data-tab]"), function (a) {
     a.addEventListener("click", function (e) {
@@ -47,8 +48,20 @@
       var tools = json("t-tools", "Tools"); if (tools) body.tools = tools;
       var schema = json("t-schema", "Structured output"); if (schema) body.response_format = { type: "json_schema", json_schema: { name: "output", schema: schema, strict: true } };
     } catch (e) { show(e.message); return; }
-    bubble("user", text); history.push({ role: "user", content: text }); $("msg").value = ""; stat.textContent = "Running..."; $("send").disabled = true;
+    rememberPrompt(text); bubble("user", text); history.push({ role: "user", content: text }); $("msg").value = ""; stat.textContent = "Running..."; $("send").disabled = true;
     var t0 = performance.now(), trace = null;
+    var cmp = !$("model2").hidden && $("model2").value ? $("model2").value : "", row = null;
+    if (cmp) {  // Compare: the same request also goes to the second model; both replies sit side by side
+      row = document.createElement("div"); row.className = "cmprow"; thread.appendChild(row);
+      var b2 = JSON.parse(JSON.stringify(body)); b2.model = cmp; var s0 = performance.now(), tr2 = null;
+      fetch(base + "/gateway/v1/chat/completions" + tq, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b2) })
+        .then(function (r) { tr2 = r.headers.get("x-openlogfire-trace-id"); return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (x) {
+          var m = x.ok && x.j.choices && x.j.choices[0] ? x.j.choices[0].message || {} : null, u = (x.j && x.j.usage) || {};
+          var out = m ? (m.content || "") + (m.tool_calls ? "\n" + JSON.stringify(m.tool_calls, null, 2) : "") : ((x.j.error && x.j.error.message) || x.j.detail || "The request failed.");
+          bubble("assistant", out || "(empty reply)", { text: Math.round(performance.now() - s0) + " ms" + (u.prompt_tokens != null ? " - " + u.prompt_tokens + " in / " + u.completion_tokens + " out tokens" : ""), trace: tr2 }, cmp, row);
+        }).catch(function () { bubble("assistant", "Could not reach the server.", null, cmp, row); });
+    }
     fetch(base + "/gateway/v1/chat/completions" + tq, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
       .then(function (r) { trace = r.headers.get("x-openlogfire-trace-id"); return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (x) {
@@ -57,10 +70,44 @@
         var m = (x.j.choices && x.j.choices[0] && x.j.choices[0].message) || {}, u = x.j.usage || {};
         var out = m.content || ""; if (m.tool_calls) out += (out ? "\n" : "") + JSON.stringify(m.tool_calls, null, 2);
         history.push({ role: "assistant", content: m.content || "" });
-        bubble("assistant", out || "(empty reply)", { text: Math.round(performance.now() - t0) + " ms" + (u.prompt_tokens != null ? " - " + u.prompt_tokens + " in / " + u.completion_tokens + " out tokens" : ""), trace: trace });
+        bubble("assistant", out || "(empty reply)", { text: Math.round(performance.now() - t0) + " ms" + (u.prompt_tokens != null ? " - " + u.prompt_tokens + " in / " + u.completion_tokens + " out tokens" : ""), trace: trace }, cmp ? $("model").value : "", row);
       })
       .catch(function () { $("send").disabled = false; stat.textContent = ""; show("Could not reach the server."); history.pop(); });
   }
+  // header actions: Samples (jump to the examples), History (last prompts, kept in this browser), Export (JSON / cURL)
+  var HK = "olf.pg.history";
+  function pastPrompts() { try { return JSON.parse(localStorage.getItem(HK) || "[]"); } catch (e) { return []; } }
+  function rememberPrompt(text) {
+    try { var h = pastPrompts().filter(function (x) { return x.msg !== text; }); h.unshift({ msg: text, sys: $("t-sys").value, tools: $("t-tools").value, schema: $("t-schema").value, model: $("model").value }); localStorage.setItem(HK, JSON.stringify(h.slice(0, 20))); } catch (e) { /* convenience only */ }
+    drawHistory();
+  }
+  function drawHistory() {
+    var box = $("pg-history"); if (!box) return;
+    Array.prototype.slice.call(box.querySelectorAll("button")).forEach(function (b) { b.remove(); });
+    var h = pastPrompts(); $("pg-hist-empty").hidden = h.length > 0;
+    h.forEach(function (x) {
+      var b = document.createElement("button"); b.type = "button"; b.className = "linkbtn"; b.textContent = x.msg.replace(/\s+/g, " ").slice(0, 60); b.title = x.msg;
+      b.addEventListener("click", function () { $("msg").value = x.msg; $("t-sys").value = x.sys || ""; $("t-tools").value = x.tools || ""; $("t-schema").value = x.schema || ""; var d = b.closest("details"); if (d) d.open = false; $("msg").focus(); });
+      box.appendChild(b);
+    });
+  }
+  function requestBody() {
+    var msgs = [], sys = $("t-sys").value.trim(); if (sys) msgs.push({ role: "system", content: sys });
+    return { model: $("model").value, messages: msgs.concat(history), temperature: parseFloat($("temp").value) || undefined };
+  }
+  $("pg-samples").addEventListener("click", function () { var g = document.querySelector(".exgrid"); if (g) g.scrollIntoView({ behavior: "smooth", block: "center" }); });
+  $("pg-export").addEventListener("click", function () {
+    var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(requestBody(), null, 2)], { type: "application/json" })); a.download = "playground.json"; a.click();
+  });
+  $("pg-curl").addEventListener("click", function () {
+    var cmd = "curl " + location.origin + base + "/gateway/v1/chat/completions" + tq + " -H 'content-type: application/json' -H 'authorization: Bearer $OPENLOGFIRE_KEY' -d '" + JSON.stringify(requestBody()).replace(/'/g, "'\\''") + "'";
+    if (navigator.clipboard) navigator.clipboard.writeText(cmd).then(function () { stat.textContent = "cURL copied"; setTimeout(function () { stat.textContent = ""; }, 1500); });
+  });
+  $("pg-compare").addEventListener("click", function () {
+    var on = $("model2").hidden; $("model2").hidden = !on; $("pg-compare").setAttribute("aria-pressed", on);
+    if (on && $("model2").selectedIndex === $("model").selectedIndex && $("model2").options.length > 1) $("model2").selectedIndex = ($("model").selectedIndex + 1) % $("model2").options.length;
+  });
+  drawHistory();
   $("send").addEventListener("click", send);
   $("msg").addEventListener("keydown", function (e) { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); send(); } });
   $("clear").addEventListener("click", function () { history = []; thread.textContent = ""; var p = document.createElement("p"); p.id = "hint"; p.className = "muted"; p.textContent = "Start chatting, pick a sample, or build the conversation by hand."; thread.appendChild(p); show(""); });

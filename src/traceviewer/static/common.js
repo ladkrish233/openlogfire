@@ -100,3 +100,41 @@
     document.head.appendChild(l);
   }, { passive: true });
 })();
+
+// [data-toggle] buttons show/hide their target; [data-filter] inputs filter a table body's rows; "/" focuses the [data-slash] input.
+(function () {
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-toggle]");
+    if (!b) return;
+    var t = document.querySelector(b.getAttribute("data-toggle"));
+    if (!t) return;
+    t.hidden = !t.hidden;
+    if (!t.hidden) { var f = t.querySelector("input:not([type=hidden]),textarea,select"); if (f) f.focus(); }
+  });
+  document.addEventListener("input", function (e) {
+    var i = e.target;
+    if (!i.getAttribute || !i.getAttribute("data-filter")) return;
+    var needle = i.value.toLowerCase(), body = document.querySelector(i.getAttribute("data-filter"));
+    if (body) Array.prototype.forEach.call(body.rows, function (r) { r.hidden = !!needle && r.textContent.toLowerCase().indexOf(needle) < 0; });
+  });
+  // <select data-age="#rows"> hides rows whose data-ts (epoch seconds) is older than the chosen number of seconds ("0" = all time).
+  document.addEventListener("change", function (e) {
+    var sel = e.target, body = sel.getAttribute && sel.getAttribute("data-age") && document.querySelector(sel.getAttribute("data-age"));
+    if (!body) return;
+    var cut = Number(sel.value) ? Date.now() / 1000 - Number(sel.value) : 0;
+    Array.prototype.forEach.call(body.rows, function (r) { r.classList.toggle("aged", !!cut && Number(r.dataset.ts) < cut); });
+  });
+  // <button data-showpaused="#rows"> reveals rows marked .pausedrow (hidden by default).
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-showpaused]");
+    var body = b && document.querySelector(b.getAttribute("data-showpaused"));
+    if (!body) return;
+    var on = body.classList.toggle("showpaused"); b.setAttribute("aria-pressed", on);
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/INPUT|TEXTAREA|SELECT/.test((document.activeElement && document.activeElement.tagName) || "")) return;
+    var s = document.querySelector("[data-slash]");
+    if (s) { e.preventDefault(); s.focus(); }
+  });
+})();

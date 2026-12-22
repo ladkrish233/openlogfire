@@ -280,3 +280,27 @@ def test_agent_span_tabs_cards_metrics_raw_and_service_card(agent_client):
     # invariant: pages without the fragment never carry span content
     assert "refund policy?" not in agent_client.get("/").text
     assert "refund policy?" not in agent_client.get(f"/traces/{tid(9).hex()}").text
+
+
+def test_view_shows_a_repeated_system_prompt_once():
+    from traceviewer.ui import _view
+
+    sys_parts = [{"role": "system", "parts": [{"type": "text", "content": "Be brief."}]}]
+    user = [{"role": "user", "parts": [{"type": "text", "content": "hi"}]}]
+    msgs = _view({"system": "Be brief.", "input": sys_parts + user}, None, {})["messages"]
+    assert [m["role"] for m in msgs] == ["system", "user"]
+    other = _view({"system": "Be brief.", "input": [{"role": "system", "parts": [{"type": "text", "content": "Other."}]}]}, None, {})["messages"]
+    assert [m["content"] for m in other] == ["Be brief.", "Other."]  # a different system message is kept
+
+
+def test_view_lifts_tool_calls_and_results_out_of_the_text():
+    from traceviewer.ui import _view
+
+    call = {"role": "assistant", "parts": [{"type": "text", "content": "checking"},
+                                           {"type": "tool_call", "tool": {"id": "c1", "name": "get_weather", "arguments": {"city": "Paris"}}}]}
+    res = {"role": "tool", "parts": [{"type": "tool_call_response", "id": "c1", "result": "18C"}]}
+    msgs = _view({"input": [call, res]}, None, {})["messages"]
+    assert msgs[0]["content"] == "checking" and msgs[0]["calls"] == [{"name": "get_weather", "args": {"city": "Paris"}}]
+    assert msgs[1]["content"] == "" and msgs[1]["results"] == [{"result": "18C"}] and "calls" not in msgs[1]
+    flat = _view({"output": [{"role": "assistant", "parts": ["plain", 7]}]}, None, {})["messages"][0]  # non-dict parts must not crash
+    assert "plain" in flat["content"] and "calls" not in flat

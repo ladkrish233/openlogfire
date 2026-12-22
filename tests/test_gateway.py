@@ -604,6 +604,11 @@ def test_playground_page_states_and_session_calls_through_the_gateway(w, up):
     a, m, b = w.srv.login("a@x.io"), w.srv.login("m@x.io"), w.srv.login("b@x.io")
     page = "/o/acme/p/app/playground"
     assert "No models yet" in a.get(page).text and 'href="/o/acme/p/app/gateway"' in a.get(page).text
+    assert 'id="pg-compare"' in a.get(page).text and 'id="model2"' in a.get(page).text
+    empty = a.get(page).text  # the whole page is still there, with a notice and Send switched off (as in Logfire)
+    for part in ('id="send"', 'id="pg-history"', 'id="pg-export"', 'id="pg-curl"', 'id="pg-samples"', 'id="temp"', 'class="gwbanner"', "No models</option>"):
+        assert part in empty
+    assert 'id="send" type="button" disabled' in empty
     assert b.get(page).status_code == 404 and b.get("/o/beta/p/app/playground").status_code == 200 and a.get("/o/beta/p/app/playground").status_code == 404
     cid = a.post(CRED, json={"name": "prod", "base_url": u.url, "key": "k" * 12}).json()["id"]
     a.post("/o/acme/p/app/api/gateway/models", json={"name": "fast", "credential_id": cid, "model": "real"})
@@ -697,3 +702,20 @@ def test_limits_page_form_and_meters(w, up, monkeypatch):
     w.post(chat())
     shown = a.get("/o/acme/p/app/gateway/limits").text
     assert 'value="0.1"' in shown and 'class="meter"' in shown and "of $0.10" in shown
+
+
+# -- saved prompts attached to a request -----------------------------------------------------------------------------
+def test_gateway_attaches_a_saved_prompt_by_label_and_records_it(w, up, monkeypatch):
+    u = up()
+    single(monkeypatch, u)
+    from traceviewer import prompts
+    prompts.create_version(w.srv.store, w.pid, "friend", "text", "You are {{who}}.", labels=["production"])
+    prompts.create_version(w.srv.store, w.pid, "friend", "text", "v2 {{who}}")
+    r = w.post(chat(openlogfire_prompt={"name": "friend", "label": "production", "variables": {"who": "kind"}}))
+    assert r.status_code == 200, r.text
+    sent = u.seen[-1][2]
+    assert "openlogfire_prompt" not in sent and sent["messages"][0] == {"role": "system", "content": "You are kind."} and sent["messages"][1]["role"] == "user"
+    attrs = json.loads(w.srv.store.get_trace(w.pid, w.traces()[0].trace_id)[0].attributes)
+    assert attrs["openlogfire.prompt"] == "friend@v1"
+    for bad, code in (({"name": "nope"}, 404), ({"name": "friend", "label": "production"}, 400), ("x", 400), ({"name": "friend", "variables": []}, 400)):
+        assert w.post(chat(openlogfire_prompt=bad)).status_code == code, bad

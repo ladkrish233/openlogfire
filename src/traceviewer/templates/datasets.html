@@ -1,11 +1,11 @@
-{% extends "base.html" %}{% block title %}Datasets - {{ scope.project_name }}{% endblock %}
-{% block body %}<section class="pane">
-<div class="phead"><div><h1>Datasets</h1><p class="sub">Curate test cases for repeatable experiments. Import them from CSV or JSON, or add them from any trace.</p></div></div>
-<div class="card tbl"><table class="grid"><thead><tr><th>Name</th><th>Description</th><th class="r">Items</th><th>Created</th></tr></thead><tbody>
-{% for d in datasets %}<tr><td><a href="{{ base }}/datasets/{{ d.id }}{{ tq }}">{{ d.name }}</a></td><td class="muted">{{ d.description }}</td><td class="r">{{ d.item_count }}</td><td>{{ (d.created_at * 1000000000)|when }}</td></tr>
-{% else %}<tr><td colspan="4" class="muted">No datasets yet. Create one, then add traces or spans from the trace page.</td></tr>{% endfor %}</tbody></table></div>
-{% if can_write %}<h2>New dataset</h2>
-<form method="post" action="{{ base }}/datasets{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label>Name<input name="name" maxlength="100" required placeholder="regression-set"></label><label>Description<input name="description" maxlength="1000"></label>
-<button class="primary" type="submit">Create dataset</button></form>{% endif %}
+{% extends "base.html" %}{% from "_evalhead.html" import evalhead %}{% block title %}Datasets - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage">
+{{ evalhead('datasets', base, tq) }}
+{% if can_write %}<form method="post" action="{{ base }}/datasets{{ tq }}" class="card panelform" id="new-ds" hidden><input type="hidden" name="csrf" value="{{ csrf }}">
+<h2 class="formh">New dataset</h2><div class="fgrid"><label>Name<input name="name" maxlength="100" required placeholder="regression-set"></label><label>Description<input name="description" maxlength="1000"></label>
+<div class="factions wide"><button class="primarybtn" type="submit">Create dataset</button><button type="button" data-toggle="#new-ds">Cancel</button></div></div></form>{% endif %}
+{% if datasets %}<div class="atool"><label class="asearch half"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input type="search" data-filter="#ds-rows" data-slash placeholder="Search datasets" aria-label="Search datasets"><kbd class="slashkey">/</kbd></label><span class="grow"></span><select class="agesel" data-age="#ds-rows" aria-label="Time range"><option value="0">All time</option><option value="3600">Last hour</option><option value="86400">Last 24 hours</option><option value="604800">Last 7 days</option><option value="2592000">Last 30 days</option></select>{% if can_write %}<button type="button" class="primarybtn" data-toggle="#new-ds"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New dataset</button>{% endif %}</div>
+<div class="tcard"><table class="grid llmtable"><thead><tr><th>Name</th><th>Description</th><th class="r">Items</th><th class="r">Created</th></tr></thead><tbody id="ds-rows">
+{% for d in datasets %}<tr data-ts="{{ d.created_at }}"><td><a href="{{ base }}/datasets/{{ d.id }}{{ tq }}"><b>{{ d.name }}</b></a></td><td class="muted">{{ d.description }}</td><td class="r">{{ d.item_count }}</td><td class="r muted">{{ (d.created_at * 1000000000)|when }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h8M2.5 7.5h5M2.5 11h4"/><circle cx="11" cy="10.5" r="2.5"/><path d="M13 12.5l1.5 1.5"/></svg><h2>No datasets yet</h2><p>Create a dataset, or add traces and spans to one from the trace page. Import from CSV or JSON on the dataset page.</p>{% if can_write %}<button type="button" class="primarybtn" data-toggle="#new-ds"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New dataset</button>{% endif %}</div></div>{% endif %}
 </section>{% endblock %}

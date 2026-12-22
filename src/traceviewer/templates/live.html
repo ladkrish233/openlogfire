@@ -8,6 +8,7 @@
     <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></label>
   <span class="grow"></span>
   {% if not embed %}<div class="seg" id="mode" role="group" aria-label="View mode"><button type="button" data-all="0" aria-pressed="{{ 'false' if show_all else 'true' }}">Agent runs</button><button type="button" data-all="1" aria-pressed="{{ 'true' if show_all else 'false' }}">All traces</button></div>{% endif %}
+  <span class="zoomctl" aria-label="Timeline zoom">Total <b id="total"></b><button type="button" id="zin" title="Zoom in (shorter range)" aria-label="Zoom in">&#8722;</button><button type="button" id="zout" title="Zoom out (longer range)" aria-label="Zoom out">+</button><button type="button" id="zreset" title="Reset the selection and range" aria-label="Reset">&#8634;</button></span>
   <select id="range" aria-label="Time range" data-default="{{ range }}">
     <option value="300">Last 5 minutes</option><option value="900">Last 15 minutes</option><option value="1800">Last 30 minutes</option><option value="3600">Last hour</option>
     <option value="21600">Last 6 hours</option><option value="86400">Last 24 hours</option><option value="0">All time</option></select>
@@ -15,7 +16,7 @@
 
 </div>
 {% if sql_error %}<div class="note err sqlnote" role="alert">{{ sql_error }}</div>{% endif %}{% if sql and not sql_error %}<div class="sqlnote muted small">Showing traces with a span where <code>{{ sql }}</code> (last 24 hours). <a href="{{ base }}/{{ tq }}">Clear filter</a></div>{% endif %}
-<div class="hist" id="hist"><svg id="hist-svg" viewBox="0 0 1000 56" preserveAspectRatio="none" role="img" aria-label="Spans over time"></svg>
+<div class="hist" id="hist"><div class="brush" id="brush" hidden></div><svg id="hist-svg" viewBox="0 0 1000 56" preserveAspectRatio="none" role="img" aria-label="Spans over time"></svg>
   <div class="hist-y"><span id="hist-max">0</span><span>0</span></div><div class="hist-x" id="hist-x"></div></div>
 <div class="status"><span id="status">Showing all records</span><span class="grow"></span>
   <button type="button" class="linkbtn act" id="expand">Expand</button><button type="button" class="linkbtn act" id="collapse">Collapse</button><button type="button" class="linkbtn act" id="clear">Clear</button>
@@ -33,7 +34,7 @@
       <label>Sort <select name="sort"><option value="">Newest</option><option value="score_desc"{% if facets.get('sort') == 'score_desc' %} selected{% endif %}>Score high first</option>
         <option value="score_asc"{% if facets.get('sort') == 'score_asc' %} selected{% endif %}>Score low first</option></select></label>
       <span class="grow"></span><button type="submit">Apply</button> <a class="linkbtn" href="{{ base }}/{{ tq }}">Clear</a></form>{% endif %}
-    {% if embed %}<label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label>{% endif %}</div></details></div>
+    {% if embed %}<label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label>{% endif %}</div></details>{% if org and not embed %}<a class="linkbtn act" href="/o/{{ org.org_slug }}/settings" title="Project and organization settings">Settings</a>{% endif %}</div>
 {% if first_run and not embed %}<div class="firstrun" id="firstrun"><h2>Send your first trace</h2>
 {% if auth_local %}<p class="muted">Project <b>{{ scope.project_name }}</b>. Local mode needs no token.</p>
 {% with token="", project_slug=scope.project_slug %}{% include "_snippet.html" %}{% endwith %}

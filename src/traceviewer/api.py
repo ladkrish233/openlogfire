@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from . import datasets
+from . import dashboards, datasets
 from .auth import Scope, need, resolve_scope, writer_scope
 from .models import SessionSummary, Span, TraceFilter, TraceSummary
 from .store import Store
@@ -322,6 +322,41 @@ async def create_dataset(request: Request, store: Store = Depends(get_store), sc
 @router.get("/datasets")
 def list_datasets(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> list[dict]:
     return datasets.list_all(store, scope.project_id)
+
+
+def _dash(call, *a, **kw):
+    try:
+        return call(*a, **kw)
+    except dashboards.DashboardError as e:
+        raise HTTPException(e.status, str(e)) from None
+
+
+@router.get("/dashboards")
+def list_dashboards(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> list[dict]:
+    return dashboards.list_all(store, scope.project_id)
+
+
+@router.post("/dashboards", status_code=201)
+async def create_dashboard(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    body = await json_body(request)
+    return _dash(dashboards.create, store, scope.project_id, body.get("name"), body.get("panels"))
+
+
+@router.get("/dashboards/{dash_id}")
+def get_dashboard(dash_id: int, store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> dict:
+    return _found(dashboards.get(store, scope.project_id, dash_id), "dashboard")
+
+
+@router.put("/dashboards/{dash_id}")
+async def update_dashboard(dash_id: int, request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    body = await json_body(request)
+    return _found(_dash(dashboards.update, store, scope.project_id, dash_id, body.get("name"), body.get("panels")), "dashboard")
+
+
+@router.delete("/dashboards/{dash_id}", status_code=204)
+def delete_dashboard(dash_id: int, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> None:
+    need(scope, "admin")
+    _found(dashboards.delete(store, scope.project_id, dash_id) or None, "dashboard")
 
 
 @router.get("/datasets/{ds_id}")

@@ -49,6 +49,7 @@ RULES: list[tuple[str, re.Pattern, str]] = [(m, re.compile(p), a) for m, p, a in
     ("DELETE", _PROJ + r"/api/webhooks/(?P<id>\d+)$", "channel.remove"),
     ("POST", _PROJ + r"/datasets/(?P<id>\d+)/delete$", "dataset.delete"),
     ("DELETE", _PROJ + r"/api/datasets/(?P<id>\d+)$", "dataset.delete"),
+    ("DELETE", _PROJ + r"/api/dashboards/(?P<id>\d+)$", "dashboard.delete"),
     ("POST", _PROJ + r"/experiments/(?P<id>\d+)/delete$", "experiment.delete"),
     ("POST", r"^/account/password$", "auth.password"),
     ("POST", r"^/logout$", "auth.logout"),

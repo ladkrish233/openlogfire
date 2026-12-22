@@ -1,22 +1,25 @@
 {% extends "base.html" %}{% block title %}Alerts - {{ scope.project_name }}{% endblock %}
-{% block body %}<section class="pane">
-<div class="phead"><div><h1>Alerts</h1><p class="sub">Rules read the hourly rollups, so windows are whole hours. A rule that holds fires once, then stays quiet for its cooldown.</p></div></div>
+{% block body %}<section class="pane agentspage alertspage">
+<div class="ahead"><h1>Alerts</h1><span class="grow"></span>
+{% if can_admin %}<button type="button" class="primarybtn" data-toggle="#new-alert"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New alert</button>{% endif %}
+<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire#readme" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
 {% if secret %}<div class="reveal" role="status"><b>Signing secret. Copy it now, it is not shown again.</b><div class="code"><pre id="code-secret">{{ secret }}</pre><button type="button" class="copy" data-copy-target="code-secret">Copy</button></div>
 <p class="muted small">Each delivery carries <code>X-OpenLogfire-Timestamp</code> and <code>X-OpenLogfire-Signature: sha256=HMAC(secret, "&lt;timestamp&gt;.&lt;body&gt;")</code>.</p></div>{% endif %}
-<div class="card tbl"><table class="grid"><thead><tr><th>Rule</th><th>Condition</th><th class="r">Window</th><th class="r">Cooldown</th><th>Last fired</th><th></th></tr></thead><tbody>
+{% if rules %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Rule</th><th>Condition</th><th class="r">Window</th><th class="r">Cooldown</th><th>Last fired</th><th></th></tr></thead><tbody>
 {% for r in rules %}<tr><td>{{ r.name }}</td><td class="mono">{% if r.metric == 'sql' %}<a href="{{ base }}/sql?q={{ r.sql|urlencode }}{{ ('&token=' ~ scope.token) if scope.token else '' }}" title="Open in the SQL Workbench">SQL: returns rows</a><br><span class="muted small">{{ r.sql|replace("\n", " ")|truncate(70) }}</span>{% if r.last_error %}<br><span class="err small">{{ r.last_error }}</span>{% endif %}{% else %}{{ r.metric }} {{ r.op }} {{ r.threshold }}{% endif %}</td><td class="r">{% if r.metric == 'sql' %}every {{ r.interval_s // 60 }} min, {{ r.sql_window }}{% else %}{{ r.window_s // 3600 }}h{% endif %}</td><td class="r">{{ r.cooldown_s // 3600 }}h</td>
 <td>{% if r.last_fired_at %}{{ (r.last_fired_at * 1000000000)|when }} ({{ '%.4g'|format(r.last_value) }}){% else %}never{% endif %}</td>
 <td class="r">{% if can_admin %}<form method="post" action="{{ base }}/alerts/{{ r.id }}/delete{{ tq }}" class="inline" data-confirm="Delete rule {{ r.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="6" class="muted">No rules yet.</td></tr>{% endfor %}</tbody></table></div>
-{% if can_admin %}<h2>New rule</h2>
+{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 11V7a3.5 3.5 0 017 0v4l1 1.5h-9zM6.8 14a1.3 1.3 0 002.4 0M2 2l12 12"/></svg><h2>Watch your telemetry for trouble</h2><p>An alert runs a SQL query on a schedule and fires the moment it matches: error spikes, latency regressions, missing heartbeats, anything you can query. Rules read the hourly rollups, so windows are whole hours; a rule that holds fires once, then stays quiet for its cooldown.</p>{% if can_admin %}<button type="button" class="primarybtn" data-toggle="#new-alert"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New alert</button>{% endif %}</div></div>{% endif %}
+{% if can_admin %}<div class="card panelform" id="new-alert" hidden><h2 class="formh">New alert</h2><h3 class="subh">New rule</h3>
 <form method="post" action="{{ base }}/alerts{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
 <label>Name<input name="name" required maxlength="100" placeholder="error spike"></label>
 <label>Metric<select name="metric">{% for m, d in metrics.items() %}<option value="{{ m }}" title="{{ d }}">{{ m }}</option>{% endfor %}</select></label>
 <label>Fires when<select name="op"><option value="&gt;">above</option><option value="&lt;">below</option></select></label>
 <label>Threshold<input name="threshold" required size="8"></label><label>Window (hours)<input name="window_h" value="1" size="4"></label><label>Cooldown (hours)<input name="cooldown_h" value="1" size="4"></label>
-<button class="primary" type="submit">Create rule</button></form>{% endif %}
+<button class="primary" type="submit">Create rule</button></form>
 
-{% if can_admin %}<h2>New SQL alert</h2>
+<h3 class="subh">New SQL alert</h3>
 <form method="post" action="{{ base }}/alerts{{ tq }}" class="card pad fgrid"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="type" value="sql">
 <label>Name<input name="name" required maxlength="100" placeholder="slow agent runs"></label>
 <label>Look back<select name="sql_window">{% for w in ('1h', '6h', '24h', '7d') %}<option value="{{ w }}">Last {{ w }}</option>{% endfor %}</select></label>
@@ -24,7 +27,7 @@
 <label class="wide">Query (fires when it returns at least one row)<textarea name="sql" rows="4" required spellcheck="false" class="pgbox" placeholder="SELECT span_name, duration_ms FROM records WHERE duration_ms > 5000"></textarea></label>
 <p class="muted small wide">Use the <a href="{{ base }}/sql{{ tq }}">SQL Workbench</a> to try a query first. The tables are <code>records</code> (spans) and <code>traces</code>. The first rows are included in the notification.</p>
 <div class="factions"><button class="primary" type="submit">Create SQL alert</button></div></form>
-{% endif %}<h2>Notification channels</h2>
+<div class="factions"><button type="button" data-toggle="#new-alert">Close</button></div></div>{% endif %}<h2 class="sech">Notification channels</h2>
 <div class="card tbl"><table class="grid"><thead><tr><th>Name</th><th>Type</th><th>Target</th><th></th></tr></thead><tbody>
 {% for h in hooks %}<tr><td>{{ h.name }}</td><td>{{ kinds.get(h.kind, h.kind) }}</td><td class="mono">{{ h.url or "all owners and admins" }}</td><td class="r">{% if can_admin %}
 <form method="post" action="{{ base }}/webhooks/{{ h.id }}/test{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Send test</button></form>
@@ -37,7 +40,7 @@
 <button class="primary" type="submit">Add channel</button></form>
 <p class="muted small"><b>Slack</b>: an incoming-webhook URL. <b>Teams</b>: a Workflows (or connector) webhook URL. <b>Email</b>: comma-separated addresses, sent through the server's SMTP account (Outlook / Microsoft 365 works), or <b>the organization admins</b> without listing anyone. <b>Webhook</b>: signed JSON. Alerts and the gateway health check use these channels. Targets in link-local / metadata ranges are refused. Email needs <code>OPENLOGFIRE_SMTP_HOST</code> on the server.</p>{% endif %}
 
-<h2>Delivery log</h2>
+<h2 class="sech">Delivery log</h2>
 <div class="card tbl"><table class="grid"><thead><tr><th>When</th><th>Webhook</th><th>Event</th><th>Status</th><th class="r">Attempts</th><th>Detail</th></tr></thead><tbody>
 {% for d in deliveries %}<tr><td>{{ (d.created_at * 1000000000)|when }}</td><td>{{ d.webhook or '(deleted)' }}</td><td class="mono">{{ d.event }}</td><td>{{ d.status }}{% if d.http_status %} ({{ d.http_status }}){% endif %}</td><td class="r">{{ d.attempts }}</td>
 <td class="muted">{{ d.error or '' }}{% if d.status == 'pending' %} next try {{ (d.next_attempt_at * 1000000000)|when }}{% endif %}</td></tr>

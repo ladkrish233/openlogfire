@@ -1,0 +1,84 @@
+"""Docker checks run on canned `docker inspect` documents, so no Docker is needed."""
+
+import pytest
+
+from traceviewer import dockerwatch as dw
+
+
+def box(name="app", **kw):
+    c = {"Name": "/" + name, "Id": "a" * 64, "RestartCount": 0, "Mounts": [],
+         "Config": {"Image": "repo/app:1.2", "User": "1000"},
+         "HostConfig": {"Memory": 512, "NetworkMode": "bridge"},
+         "State": {"Status": "running", "Running": True, "Health": {"Status": "healthy"}},
+         "NetworkSettings": {"Ports": {}}}
+    for k, v in kw.items():
+        c[k].update(v) if isinstance(c.get(k), dict) else c.__setitem__(k, v)
+    return c
+
+
+def rules(*cs):
+    return {(f["container"], f["rule"]) for f in dw.findings(list(cs))}
+
+
+def test_clean_container_has_no_findings_and_is_ok():
+    assert dw.findings([box()]) == []
+    s = dw.statuses([box()])[0]
+    assert s["ok"] and s["name"] == "app" and s["id"] == "a" * 12 and s["health"] == "healthy"
+
+
+@pytest.mark.parametrize("patch,rule", [
+    ({"HostConfig": {"Privileged": True}}, "privileged"),
+    ({"HostConfig": {"NetworkMode": "host"}}, "host-network"),
+    ({"HostConfig": {"PidMode": "host"}}, "host-pid"),
+    ({"HostConfig": {"CapAdd": ["SYS_ADMIN"]}}, "capabilities"),
+    ({"Mounts": [{"Source": "/var/run/docker.sock", "RW": False}]}, "docker-socket"),
+    ({"Mounts": [{"Source": "/etc", "RW": True}]}, "host-mount"),
+    ({"NetworkSettings": {"Ports": {"5432/tcp": [{"HostIp": "0.0.0.0", "HostPort": "5433"}]}}}, "public-database-port"),
+    ({"Config": {"User": ""}}, "runs-as-root"),
+    ({"HostConfig": {"Memory": 0}}, "no-memory-limit"),
+    ({"Config": {"Image": "redis"}}, "unpinned-image"),
+    ({"Config": {"Image": "redis:latest"}}, "unpinned-image"),
+    ({"State": {"Health": {"Status": "unhealthy"}}}, "unhealthy"),
+    ({"RestartCount": 7}, "restart-loop"),
+    ({"State": {"OOMKilled": True}}, "oom-killed"),
+])
+def test_each_rule_fires(patch, rule):
+    assert ("app", rule) in rules(box(**patch))
+
+
+def test_no_false_positives_for_safe_variants():
+    assert rules(box(NetworkSettings={"Ports": {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "5433"}]}})) == set()
+    assert rules(box(Mounts=[{"Source": "/etc", "RW": False}])) == set()
+    assert rules(box(Config={"Image": "repo/app@sha256:abc"})) == set()
+    assert ("app", "no-healthcheck") in rules(box(State={"Health": None}) | {"State": {"Status": "running", "Running": True}})
+
+
+def test_exited_and_ordering():
+    dead = box("dead", State={"Status": "exited", "Running": False, "ExitCode": 137})
+    bad = box("bad", HostConfig={"Privileged": True, "Memory": 1})
+    f = dw.findings([dead, bad])
+    assert f[0]["severity"] == "critical" and ("dead", "crashed") in {(x["container"], x["rule"]) for x in f}
+    assert dw.statuses([box(), dead])[0]["name"] == "dead"  # problems first
+
+
+def test_docker_error_when_socket_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv(dw.SOCKET, str(tmp_path / "nope.sock"))
+    with pytest.raises(dw.DockerError, match="socket"):
+        dw.inspect_all()
+
+
+def test_reads_over_a_real_unix_socket_and_only_sends_get(monkeypatch, tmp_path):
+    import json, socket, threading
+    path = str(tmp_path / "d.sock")
+    srv = socket.socket(socket.AF_UNIX); srv.bind(path); srv.listen(2)
+    seen = []
+
+    def serve():
+        for _ in range(2):
+            c, _ = srv.accept(); line = c.recv(4096).split(b"\r\n")[0].decode(); seen.append(line)
+            body = json.dumps([{"Id": "abc"}] if "json?all" in line else {"Name": "/x", "Id": "abc"}).encode()
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body); c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setenv(dw.SOCKET, path)
+    assert dw.inspect_all()[0]["Name"] == "/x" and all(x.startswith("GET ") for x in seen)
+    srv.close()

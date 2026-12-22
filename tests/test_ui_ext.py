@@ -197,3 +197,13 @@ def test_test_webhook_missing_is_404(srv):
     """Testing a webhook that does not exist -> 404 (263)."""
     base = f"/o/acme/p/app"
     assert form(srv, srv.a, base + "/webhooks/999999/test").status_code == 404
+
+
+def test_evals_page_has_time_select_hidden_toggle_and_marks_paused_rows(srv):
+    base = "/o/acme/p/app"
+    form(srv, srv.a, base + "/evals", name="paused-one", judge_prompt="{{input}}", score_type="numeric")
+    with srv.store.catalog() as c:
+        ev = {"id": c.execute("SELECT id FROM evals").fetchone()["id"]}
+    form(srv, srv.a, base + f"/evals/{ev['id']}/toggle", enabled="0")
+    page = srv.a.get(base + "/evals").text
+    assert 'data-age="#ev-rows"' in page and 'data-showpaused="#ev-rows"' in page and 'class="pausedrow"' in page and "data-ts=" in page

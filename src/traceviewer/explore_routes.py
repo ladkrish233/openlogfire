@@ -3,13 +3,14 @@ enough, exactly like the trace API; the query itself is confined by ``sqlquery``
 
 from __future__ import annotations
 
+import time
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 
-from . import sqlquery
+from . import dashboards, sqlquery
 from .gateway import GatewayError
 from .gateway_routes import get_gateway
 from .api import get_store, json_body
@@ -51,7 +52,7 @@ FROM (SELECT trace_id, coalesce(json_extract(attributes, '$."gen_ai.agent.name"'
              (SELECT json_extract(r.attributes, '$."gen_ai.system"') FROM records r WHERE r.trace_id = records.trace_id AND r.kind = 'llm' LIMIT 1) AS provider
       FROM records WHERE kind = 'agent' GROUP BY trace_id) a JOIN traces t ON t.trace_id = a.trace_id GROUP BY a.agent, a.provider"""
 MODELS_SQL = """SELECT model, coalesce(json_extract(attributes, '$."gen_ai.system"'), 'unknown') AS provider, count(*) AS calls, sum(is_exception) AS errors,
-  round(avg(duration_ms), 1) AS avg_ms, round(max(duration_ms), 1) AS max_ms, sum(tokens_in) AS tokens_in, sum(tokens_out) AS tokens_out, sum(cost) AS cost
+  round(avg(duration_ms), 1) AS avg_ms, round(max(duration_ms), 1) AS max_ms, sum(duration_ms) AS dur_ms, sum(tokens_in) AS tokens_in, sum(tokens_out) AS tokens_out, sum(cost) AS cost
 FROM records WHERE model IS NOT NULL AND kind = 'llm' GROUP BY model, provider"""
 _SORTS = {"runs": "runs", "cost": "cost", "recent": "last_ns", "name": "agent"}
 
@@ -65,31 +66,94 @@ def _rows(store: Store, scope: Scope, sql: str, window: str) -> list[dict]:
     return [dict(zip(r["columns"], row)) for row in r["rows"]]
 
 
+@router.get("/dashboards", response_class=HTMLResponse)
+def dashboards_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    return templates.TemplateResponse(request, "dashboards.html", {"theme": _theme(theme), "items": dashboards.list_all(store, scope.project_id)})
+
+
+@router.get("/dashboards/{dash_id}", response_class=HTMLResponse)
+def dashboard_view(request: Request, dash_id: int, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    d = dashboards.get(store, scope.project_id, dash_id)
+    if d is None:
+        raise HTTPException(404, "dashboard not found")
+    return templates.TemplateResponse(request, "dashboard_view.html", {
+        "theme": _theme(theme), "d": d, "kinds": dashboards.KINDS, "windows": dashboards.WINDOWS, "window_labels": WINDOW_LABELS,
+        "can_admin": role_at_least(scope.role, "admin")})
+
+
 @router.get("/agents", response_class=HTMLResponse)
 def agents_page(request: Request, theme: str = "", window: str = "24h", sort: str = "runs", q: str = "", group: str = "none",
-                store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+                dir: str = "desc", view: str = "grid", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window, sort = _win(window), sort if sort in _SORTS else "runs"
     rows = _rows(store, scope, AGENTS_SQL, window)
     needle = q.strip().lower()[:100]
     rows = [r for r in rows if not needle or needle in str(r["agent"]).lower()]
     rows.sort(key=lambda r: (str(r["agent"]).lower() if sort == "name" else -(r[_SORTS[sort]] or 0)))
+    if dir == "asc":
+        rows.reverse()
     for r in rows:
         r["sql_link"] = "/sql?q=" + quote("SELECT start_timestamp, span_name, duration_ms, trace_id\nFROM records\nWHERE kind = 'agent' AND span_name LIKE '%" + str(r["agent"]).replace("'", "''").replace("%", "") + "%'\nORDER BY start_ns DESC")
     groups: dict[str, list] = {}
     for r in rows:
         groups.setdefault((r["provider"] or "unknown") if group == "provider" else "", []).append(r)
     return templates.TemplateResponse(request, "agents.html", {
-        "theme": _theme(theme), "groups": groups, "n": len(rows), "window": window, "sort": sort, "q": q, "group": group, "window_labels": WINDOW_LABELS})
+        "theme": _theme(theme), "groups": groups, "n": len(rows), "window": window, "sort": sort, "q": q, "group": group, "window_labels": WINDOW_LABELS,
+        "dir": "asc" if dir == "asc" else "desc", "view": "list" if view == "list" else "grid"})
+
+
+def _agent_runs_sql(name: str) -> str:
+    lit = name.replace("'", "''")
+    return f"""SELECT t.trace_id AS trace_id, t.start_ns AS start_ns, t.duration_ms AS duration_ms, t.cost AS cost, t.tokens_in AS tokens_in,
+  t.tokens_out AS tokens_out, t.error_count AS errors
+FROM (SELECT trace_id FROM records WHERE kind = 'agent' AND coalesce(json_extract(attributes, '$."gen_ai.agent.name"'), replace(span_name, 'invoke_agent ', '')) = '{lit}' GROUP BY trace_id) a
+JOIN traces t ON t.trace_id = a.trace_id ORDER BY t.start_ns DESC"""
+
+
+@router.get("/agents/{name:path}", response_class=HTMLResponse)
+def agent_page(request: Request, name: str, theme: str = "", window: str = "24h", tab: str = "runs", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    window = _win(window)
+    runs = _rows(store, scope, _agent_runs_sql(name), window)
+    if not runs:
+        raise HTTPException(404, "agent not found in this time range")
+    n = len(runs)
+    days: dict[str, dict] = {}
+    for r in runs:
+        d = days.setdefault(time.strftime("%Y-%m-%d", time.gmtime((r["start_ns"] or 0) / 1e9)), {"day": "", "runs": 0, "cost": 0.0})
+        d["runs"] += 1
+        d["cost"] += r["cost"] or 0
+    series = [{"day": k, "runs": v["runs"], "cost": v["cost"]} for k, v in sorted(days.items())]
+    stats = {"runs": n, "failed": sum(1 for r in runs if r["errors"]), "cost": sum(r["cost"] or 0 for r in runs),
+             "tokens": sum((r["tokens_in"] or 0) + (r["tokens_out"] or 0) for r in runs), "avg_ms": sum(r["duration_ms"] or 0 for r in runs) / n,
+             "max_runs": max(d["runs"] for d in series)}
+    return templates.TemplateResponse(request, "agent.html", {
+        "theme": _theme(theme), "agent": name, "runs": runs[:200], "series": series, "stats": stats, "window": window, "window_labels": WINDOW_LABELS,
+        "tab": "metrics" if tab == "metrics" else "runs"})
+
+
+def _short(n) -> str:
+    """384200 -> '384.2k' (Logfire's compact token counts)."""
+    n = n or 0
+    return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.1f}k" if n >= 1e4 else str(int(n))
+
+
+def _secs(ms) -> str:
+    return "-" if ms is None else f"{ms / 1000:.1f}s" if ms >= 1000 else f"{ms:.0f}ms"
+
+
+def _speed(tokens_out, dur_ms) -> str:
+    return f"{(tokens_out or 0) / (dur_ms / 1000):.0f} tok/s" if dur_ms else "0 tok/s"
 
 
 @router.get("/llms", response_class=HTMLResponse)
-def llms_page(request: Request, theme: str = "", window: str = "24h", tab: str = "models", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+def llms_page(request: Request, theme: str = "", window: str = "24h", tab: str = "providers", q: str = "", view: str = "table",
+              store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
-    models = _rows(store, scope, MODELS_SQL, window)
+    needle = q.strip().lower()[:100]
+    models = [m for m in _rows(store, scope, MODELS_SQL, window) if not needle or needle in f"{m['model']} {m['provider']}".lower()]
     models.sort(key=lambda r: -(r["calls"] or 0))
     providers: dict[str, dict] = {}
     for m in models:
-        p = providers.setdefault(m["provider"], {"provider": m["provider"], "models": 0, "calls": 0, "errors": 0, "tokens_in": 0, "tokens_out": 0, "cost": 0.0, "ms": 0.0})
+        p = providers.setdefault(m["provider"], {"provider": m["provider"], "models": 0, "calls": 0, "errors": 0, "tokens_in": 0, "tokens_out": 0, "cost": 0.0, "ms": 0.0, "dur_ms": 0.0, "max_ms": 0.0})
         p["models"] += 1
         p["calls"] += m["calls"] or 0
         p["errors"] += m["errors"] or 0
@@ -97,11 +161,18 @@ def llms_page(request: Request, theme: str = "", window: str = "24h", tab: str =
         p["tokens_out"] += m["tokens_out"] or 0
         p["cost"] += m["cost"] or 0
         p["ms"] += (m["avg_ms"] or 0) * (m["calls"] or 0)
+        p["dur_ms"] += m["dur_ms"] or 0
+        p["max_ms"] = max(p["max_ms"], m["max_ms"] or 0)
     for p in providers.values():
         p["avg_ms"] = round(p["ms"] / p["calls"], 1) if p["calls"] else None
+    for r in [*providers.values(), *models]:  # display strings, so the template stays plain
+        r["err_pct"] = f"{100 * (r['errors'] or 0) / r['calls']:.1f}%" if r["calls"] else "0.0%"
+        r["avg_s"], r["max_s"] = _secs(r["avg_ms"]), _secs(r["max_ms"])
+        r["speed"] = _speed(r["tokens_out"], r["dur_ms"])
+        r["in_k"], r["out_k"] = _short(r["tokens_in"]), _short(r["tokens_out"])
     return templates.TemplateResponse(request, "llms.html", {
-        "theme": _theme(theme), "models": models, "providers": sorted(providers.values(), key=lambda p: -p["calls"]), "tab": "providers" if tab == "providers" else "models",
-        "window": window, "window_labels": WINDOW_LABELS})
+        "theme": _theme(theme), "models": models, "providers": sorted(providers.values(), key=lambda p: -p["calls"]), "tab": "models" if tab == "models" else "providers",
+        "window": window, "window_labels": WINDOW_LABELS, "q": q, "view": "grid" if view == "grid" else "table"})
 
 
 @router.get("/playground", response_class=HTMLResponse)

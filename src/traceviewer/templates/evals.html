@@ -1,14 +1,28 @@
 {% extends "base.html" %}{% block title %}Evals - {{ scope.project_name }}{% endblock %}
-{% block body %}<section class="pane">
-<div class="phead"><div><h1>Evals</h1><p class="sub">LLM-as-judge: an OpenAI-compatible endpoint scores traces and writes scores with source <code>eval</code>. The endpoint and key come from the viewer's environment, never from this page.</p></div></div>
+{% block body %}<section class="pane agentspage evalspage">
+<div class="ahead"><h1>Live evaluations</h1><span class="grow"></span>
+<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire#readme" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a>
+{% if can_admin %}<button type="button" class="primarybtn" data-toggle="#new-eval"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New evaluator</button>{% endif %}</div>
 {% if not configured %}<p class="alert" role="status">No judge endpoint is configured for this project. Set <code>OPENLOGFIRE_JUDGE_URL</code> (and <code>OPENLOGFIRE_JUDGE_KEY</code>, <code>OPENLOGFIRE_JUDGE_MODEL</code>) in the viewer's environment. Evals are saved but do not run until then.</p>{% endif %}
-<div class="card tbl"><table class="grid"><thead><tr><th>Name</th><th>Score</th><th class="r">Sample</th><th>Filter</th><th>State</th><th></th></tr></thead><tbody>
-{% for e in evals %}<tr><td title="{{ e.judge_prompt }}">{{ e.name }}</td><td>{{ e.score_type }}</td><td class="r">{{ (e.sample_rate * 100)|round|int }}%</td><td class="mono">{{ e.filter|tojson if e.filter else 'all traces' }}</td><td>{{ 'on' if e.enabled else 'paused' }}</td>
+{% if evals %}<div class="atool"><button type="button" class="hidbtn" data-showpaused="#ev-rows" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>Hidden evaluators</button><span class="grow"></span><select class="agesel" data-age="#ev-rows" aria-label="Time range"><option value="0">All time</option><option value="3600">Last hour</option><option value="86400">Last 24 hours</option><option value="604800">Last 7 days</option><option value="2592000">Last 30 days</option></select><span class="livetag"><i></i>Live</span></div>
+{% endif %}
+{% if evals %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Name</th><th>Score</th><th class="r">Sample</th><th>Filter</th><th>State</th><th></th></tr></thead><tbody id="ev-rows">
+{% for e in evals %}<tr data-ts="{{ e.created_at }}"{% if not e.enabled %} class="pausedrow"{% endif %}><td title="{{ e.judge_prompt }}">{{ e.name }}</td><td>{{ e.score_type }}</td><td class="r">{{ (e.sample_rate * 100)|round|int }}%</td><td class="mono">{{ e.filter|tojson if e.filter else 'all traces' }}</td><td>{{ 'on' if e.enabled else 'paused' }}</td>
 <td class="r">{% if can_admin %}<form method="post" action="{{ base }}/evals/{{ e.id }}/toggle{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="enabled" value="{{ 0 if e.enabled else 1 }}"><button type="submit">{{ 'Pause' if e.enabled else 'Resume' }}</button></form>
 {% if datasets %}<form method="post" action="{{ base }}/evals/{{ e.id }}/run{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><select name="dataset_id" aria-label="Dataset">{% for d in datasets %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select><button type="submit">Run on dataset</button></form>{% endif %}
 <form method="post" action="{{ base }}/evals/{{ e.id }}/delete{{ tq }}" class="inline" data-confirm="Delete eval {{ e.name }}? Scores it wrote stay."><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="6" class="muted">No evals yet.</td></tr>{% endfor %}</tbody></table></div>
-{% if can_admin %}<h2>New eval</h2>
+{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13V8M7 13V3M11 13V6M14 13H2"/></svg><h2>No evaluation activity yet</h2><p>Attach a judge to your traces to stream numeric, pass/fail and categorical scores into this page. Scores also come from your own code.</p></div>
+<div class="howgrid"><article class="card howcard"><h3>Judge every matching trace</h3><p>An LLM-as-judge scores new traces as they settle. The endpoint and key come from the viewer's environment, never from this page. Then press <b>New evaluator</b>.</p>
+<pre class="codeblk">OPENLOGFIRE_JUDGE_URL=https://api.openai.com/v1
+OPENLOGFIRE_JUDGE_KEY=sk-...
+OPENLOGFIRE_JUDGE_MODEL=gpt-4o-mini</pre></article>
+<article class="card howcard"><h3>Score from your own code</h3><p>Any program can attach a score to a trace with the API: a numeric rating, a pass/fail or a category.</p>
+<pre class="codeblk">curl -X POST {{ base }}/api/traces/&lt;trace_id&gt;/scores \
+  -H 'authorization: Bearer $OPENLOGFIRE_TOKEN' \
+  -H 'content-type: application/json' \
+  -d '{"name": "helpfulness", "value": 0.9}'</pre></article></div></div>{% endif %}
+{% if can_admin %}<div class="card panelform" id="new-eval" hidden><h2 class="formh">New evaluator</h2>
 <form method="post" action="{{ base }}/evals{{ tq }}" class="stack"><input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="row-form"><label>Name (also the score name)<input name="name" maxlength="100" required placeholder="helpfulness"></label>
 <label>Score type<select name="score_type"><option value="numeric">numeric</option><option value="boolean">boolean</option><option value="categorical">categorical</option></select></label>
@@ -19,8 +33,8 @@ Question: {{ '{{input}}' }}
 Answer: {{ '{{output}}' }}</textarea></label>
 <div class="row-form"><label>Only service<input name="service"></label><label>Only tag<input name="tag"></label><label>Name contains<input name="q"></label><label><input type="checkbox" name="error_only" value="1"> errors only</label></div>
 <p class="muted small">New traces matching the filter are judged as they settle (after about 10 seconds). Trace content is sent to the judge endpoint.</p>
-<button class="primary" type="submit">Create eval</button></form>{% endif %}
-<h2>Recent runs</h2>
+<button class="primarybtn" type="submit">Create eval</button></form></div>{% endif %}
+<h2 class="sech">Recent runs</h2>
 <div class="card tbl"><table class="grid"><thead><tr><th>Job</th><th>Status</th><th class="r">Items</th><th>Error</th></tr></thead><tbody>
 {% for j in jobs %}<tr><td class="mono">{{ j.id[:8] }}</td><td>{{ j.status }}</td><td class="r">{{ j.progress }}</td><td class="muted">{{ j.error or '' }}</td></tr>{% else %}<tr><td colspan="4" class="muted">None yet.</td></tr>{% endfor %}</tbody></table></div>
 </section>{% endblock %}

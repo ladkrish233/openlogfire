@@ -175,3 +175,12 @@ def test_cli_cleanup_applies_retention_to_same_db(env, monkeypatch):
     assert main(["cleanup"]) == 0
     assert env.get(f"/api/traces/{T2.hex()}").status_code == 404
     assert env.get("/api/traces?count=1").json()["total"] == 0
+
+
+def test_llm_panel_shows_time_since_run_start_and_tool_cards(env):
+    env.post_otlp(_req(agent_trace))
+    tid = T1.hex()
+    page = env.get(f"/traces/{tid}/spans/{CHAT2.hex()}/fragment").text
+    assert "Time since the run started" in page  # the reply's meta carries the offset from the trace's first span
+    first = env.get(f"/traces/{tid}/spans/{CHAT1.hex()}/fragment").text
+    assert "tool call" in first and "get_weather" in first and '"type": "tool_call"' not in first  # card, not raw JSON

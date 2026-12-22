@@ -166,6 +166,23 @@ def test_ui_create_view_diff_and_move_label(srv):
     assert b.post(base + "/prompts/greet", data={"csrf": tok, "kind": "text", "template": "x"}).status_code in (403, 404)
 
 
+def test_list_page_shows_description_versions_updated_and_labels(srv):
+    c = srv.login("a@x.io")
+    base = "/o/acme/p/app"
+    empty = c.get(base + "/prompts").text
+    assert "No prompts yet" in empty and "Prompts will appear here once they are created" in empty and "New prompt" in empty
+    tok = csrf_of(empty)
+    c.post(base + "/prompts", data={"csrf": tok, "name": "greet", "kind": "text", "template": "Hi {{n}}", "labels": "production"})
+    c.post(base + "/prompts/greet", data={"csrf": tok, "kind": "text", "template": "Hello {{n}}", "message": "friendlier <tone>"})
+    page = c.get(base + "/prompts").text
+    for head in ("<th>Name</th>", "<th>Description</th>", 'Versions</th>', "Updated", "Actions"):
+        assert head in page
+    assert "friendlier &lt;tone&gt;" in page and "<tone>" not in page  # the latest version's message is the description, escaped
+    assert "production &rarr; v1" in page and "data-filter=" in page
+    row = c.get(base + "/api/prompts").json()[0]
+    assert row["versions"] == 2 and row["description"] == "friendlier <tone>" and row["updated_at"] >= row["created_at"]
+
+
 # -- client helper --------------------------------------------------------------------------------------
 
 class _Viewer(http.server.BaseHTTPRequestHandler):

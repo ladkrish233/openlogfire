@@ -115,6 +115,15 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs (project_id, created_at);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS dashboards (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    panels TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (project_id, name)
+);
 CREATE TABLE IF NOT EXISTS datasets (
     id INTEGER PRIMARY KEY,
     project_id INTEGER NOT NULL,
@@ -232,6 +241,29 @@ CREATE TABLE IF NOT EXISTS gateway_limits (
 CREATE TABLE IF NOT EXISTS gateway_settings (
     project_id INTEGER PRIMARY KEY,
     health_hours REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS probes (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    expect_status INTEGER NOT NULL DEFAULT 200,
+    interval_s INTEGER NOT NULL DEFAULT 60,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_at INTEGER,
+    last_ok INTEGER,
+    last_ms REAL,
+    last_status INTEGER,
+    last_error TEXT,
+    fails INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    UNIQUE (project_id, name)
+);
+CREATE TABLE IF NOT EXISTS infra_alerts (
+    key TEXT NOT NULL,
+    project_id INTEGER NOT NULL,
+    fired_at INTEGER NOT NULL,
+    PRIMARY KEY (key, project_id)
 );
 CREATE TABLE IF NOT EXISTS alert_rules (
     id INTEGER PRIMARY KEY,
@@ -1055,9 +1087,10 @@ class Store:
             c.execute("DELETE FROM partitions WHERE project_id = ?", (project_id,))
             c.execute("DELETE FROM dataset_items WHERE dataset_id IN (SELECT id FROM datasets WHERE project_id = ?)", (project_id,))
             c.execute("DELETE FROM datasets WHERE project_id = ?", (project_id,))
+            c.execute("DELETE FROM dashboards WHERE project_id = ?", (project_id,))
             for t in ("prompt_versions", "prompt_labels"):
                 c.execute(f"DELETE FROM {t} WHERE prompt_id IN (SELECT id FROM prompts WHERE project_id = ?)", (project_id,))
-            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries"):
+            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts"):
                 c.execute(f"DELETE FROM {t} WHERE project_id = ?", (project_id,))
 
     def cleanup(self, retention_days: int | None = None, max_bytes: int | None = None, now_ms: int | None = None,

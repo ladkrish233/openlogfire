@@ -471,8 +471,29 @@ def _msgs(raw, role: str) -> list[dict]:
     if not isinstance(v, list):
         return [{"role": role, "content": raw if isinstance(raw, str) else json.dumps(raw)}]
     if all(isinstance(m, dict) and "role" in m for m in v):
-        return [{"role": m["role"], "content": _text(m.get("parts", m.get("content")))} for m in v]
+        return [_one(m) for m in v]
     return [{"role": role, "content": _text(v)}]  # a bare list of parts
+
+
+def _one(m: dict) -> dict:
+    """One message; tool calls and tool results are lifted out of its text so the page can draw them as cards."""
+    parts = m.get("parts", m.get("content"))
+    calls, results, rest = [], [], []
+    for p in parts if isinstance(parts, list) else []:
+        kind = p.get("type") if isinstance(p, dict) else None
+        body = (p.get("tool") if isinstance(p.get("tool"), dict) else p) if kind else {}
+        if kind == "tool_call":
+            calls.append({"name": body.get("name") or "tool", "args": body.get("arguments", body.get("args"))})
+        elif kind == "tool_call_response":
+            results.append({"result": body.get("result", body.get("response"))})
+        else:
+            rest.append(p)
+    out = {"role": m["role"], "content": _text(rest if isinstance(parts, list) else parts)}
+    if calls:
+        out["calls"] = calls
+    if results:
+        out["results"] = results
+    return out
 
 
 def _view(content: dict, name: str | None, attrs: dict) -> dict:
@@ -481,7 +502,15 @@ def _view(content: dict, name: str | None, attrs: dict) -> dict:
         return content
     msgs = [m for k, r in (("system", "system"), ("input", "user"), ("output", "assistant"))
             if k in content for m in _msgs(content[k], r)]
-    out: dict = {"messages": msgs}
+    systems: set[str] = set()  # gen_ai.system_instructions is usually repeated as the input's system message: show it once
+    deduped = []
+    for m in msgs:
+        if m["role"] == "system":
+            if str(m["content"]) in systems:
+                continue
+            systems.add(str(m["content"]))
+        deduped.append(m)
+    out: dict = {"messages": deduped}
     if "tool_arguments" in content or "tool_result" in content:
         a = content.get("tool_arguments")
         out["tool_calls"] = [{"name": attrs.get("gen_ai.tool.name") or name or "tool",
@@ -502,7 +531,8 @@ def _span_ctx(trace_id: str, span_id: str, store: Store, scope: Scope, standalon
     sid = _hex(span_id)
     tid = _hex(trace_id)
     pid = scope.project_id
-    span = next((s for s in store.get_trace(pid, tid) if s.span_id == sid), None)
+    spans = store.get_trace(pid, tid)
+    span = next((s for s in spans if s.span_id == sid), None)
     if span is None:
         raise HTTPException(404, "span not found")
     raw = store.get_span_content(pid, tid, sid)  # fetched only for this span
@@ -518,6 +548,7 @@ def _span_ctx(trace_id: str, span_id: str, store: Store, scope: Scope, standalon
         "ds_list": datasets.list_all(store, scope.project_id),
         "trace_id": trace_id, "span": span, "content": content, "attrs": attrs, "args": _args(attrs), "standalone": standalone,
         "exc": exc if any(exc.values()) else None, "dur_ns": _dur(span), "is_agent": is_agent,
+        "offset_ns": max(0, (span.start_ns or 0) - min((s.start_ns or 0) for s in spans)),  # time since the trace began
         "raw": flat_record(span, attrs, resource), "span_url": f"{scope.base}/traces/{trace_id}/spans/{span_id}", "scope": scope, "base": scope.base, "tq": scope.tq,
         "message": attrs.get("logfire.msg") or span.name}
     stats = service_stats(store.service_spans(pid, span.service_name))

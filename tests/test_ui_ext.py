@@ -309,3 +309,35 @@ def test_logs_are_stored_classified_filtered_and_escaped(srv, monkeypatch):
     assert "<tr" in srv.a.get(base, params={"frag": 1}).text and "<html" not in srv.a.get(base, params={"frag": 1}).text
     assert "No logs found" in srv.a.get(base, params={"q": "zzz"}).text
     assert srv.v.get(base).status_code == 200  # viewers read stored logs; Docker output is admin-only
+
+
+def test_hosts_and_kubernetes_pages_come_from_resource_attributes_of_metrics(srv):
+    import time
+    from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
+    from traceviewer import metrics
+    base = "/o/acme/p/app"
+    assert "No hosts in this range" in srv.v.get(f"{base}/hosts").text and "No Kubernetes data in this range" in srv.v.get(f"{base}/kubernetes").text
+    req = ExportMetricsServiceRequest()
+    now = int(time.time() * 1e9)
+
+    def add(res, name, value, **attrs):
+        rm = req.resource_metrics.add()
+        for k, v in res.items():
+            kv = rm.resource.attributes.add(); kv.key = k; kv.value.string_value = v
+        m = rm.scope_metrics.add().metrics.add(); m.name = name
+        p = m.gauge.data_points.add(); p.as_double = value; p.time_unix_nano = now
+        for k, v in attrs.items():
+            kv = p.attributes.add(); kv.key = k; kv.value.string_value = v
+
+    add({"host.name": "box1"}, "system.cpu.utilization", 0.75, state="idle")
+    add({"host.name": "box1"}, "system.memory.utilization", 0.5, state="used")
+    add({"host.name": "box2"}, "system.cpu.simple_utilization", 0.1)
+    add({"k8s.cluster.name": "prod", "k8s.node.name": "n1", "k8s.pod.name": "api-1", "k8s.namespace.name": "web"}, "k8s.pod.cpu.usage", 1.0)
+    add({"k8s.cluster.name": "prod", "k8s.node.name": "n2", "k8s.pod.name": "api-2", "k8s.namespace.name": "web"}, "k8s.pod.cpu.usage", 1.0)
+    metrics.store_points(srv.db, srv.pid, metrics.points(metrics.decode(req.SerializeToString(), False)))
+    hosts = srv.v.get(f"{base}/hosts").text
+    assert "<b>box1</b>" in hosts and "<b>box2</b>" in hosts and ">25%<" in hosts and ">50%<" in hosts and ">10%<" in hosts  # box1: 100-75 idle, 50 mem; box2: 10
+    k = srv.v.get(f"{base}/kubernetes").text
+    assert "<b>prod</b>" in k and "No Kubernetes data" not in k
+    assert ">2<" in k and ">1<" in k  # 2 nodes and pods, 1 namespace
+    assert "/hosts" in srv.v.get(f"{base}/services").text and "/kubernetes" in srv.v.get(f"{base}/services").text

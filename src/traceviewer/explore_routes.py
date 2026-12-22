@@ -382,3 +382,17 @@ def logs_page(request: Request, theme: str = "", window: str = "5m", source: str
     ctx = {"theme": _theme(theme), "rows": rows, "window": window, "windows": LOG_LABELS, "source": source, "level": level, "q": q, "docker_note": docker_note,
            "sources": [("all", "All"), ("kubernetes", "Kubernetes"), ("docker", "Docker"), ("hosts", "Hosts")], "levels": logs_mod.LEVELS}
     return templates.TemplateResponse(request, "logs_rows.html" if frag else "logs.html", ctx)
+
+
+@router.get("/hosts", response_class=HTMLResponse)
+def hosts_page(request: Request, theme: str = "", window: str = "7d", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    window = window if window in WINDOW_SECS else "7d"
+    rows = metrics.hosts(store, scope.project_id, int((time.time() - WINDOW_SECS[window]) * 1e9))
+    return templates.TemplateResponse(request, "hosts.html", {"theme": _theme(theme), "rows": rows, "window": window, "window_labels": {k: v for k, v in WINDOW_LABELS.items() if k in WINDOW_SECS}, "kind": "hosts", "endpoint": _ingest_url(request)})
+
+
+@router.get("/kubernetes", response_class=HTMLResponse)
+def kubernetes_page(request: Request, theme: str = "", window: str = "7d", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    window = window if window in WINDOW_SECS else "7d"
+    rows = metrics.k8s(store, scope.project_id, int((time.time() - WINDOW_SECS[window]) * 1e9))
+    return templates.TemplateResponse(request, "hosts.html", {"theme": _theme(theme), "rows": rows, "window": window, "window_labels": {k: v for k, v in WINDOW_LABELS.items() if k in WINDOW_SECS}, "kind": "k8s", "endpoint": _ingest_url(request)})

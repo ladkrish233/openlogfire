@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}{{ "Hosts" if kind == "hosts" else "Kubernetes" }} - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage">
+<form method="get" action="{{ base }}/{{ 'hosts' if kind == 'hosts' else 'kubernetes' }}{{ tq }}">{% if scope.token %}<input type="hidden" name="token" value="{{ scope.token }}">{% endif %}
+<div class="ahead"><div><h1>{{ "Hosts" if kind == "hosts" else "Kubernetes" }}</h1>{% if kind == "k8s" %}<p class="adesc" style="margin:2px 0 0">Clusters, nodes, workloads, and pods.</p>{% endif %}</div><span class="grow"></span>
+<a class="docsbtn" href="{{ base }}/integrations{{ tq }}"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a>
+<select name="window" data-autosubmit aria-label="Time range">{% for k, l in window_labels.items() %}<option value="{{ k }}"{% if window == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div></form>
+{% if rows %}<div class="tcard"><table class="grid llmtable"><thead>{% if kind == "hosts" %}<tr><th>Host</th><th class="r">CPU</th><th class="r">Memory</th><th class="r">Metric points</th><th class="r">Last seen</th></tr>{% else %}<tr><th>Cluster</th><th class="r">Nodes</th><th class="r">Namespaces</th><th class="r">Pods</th><th class="r">Last seen</th></tr>{% endif %}</thead><tbody>
+{% for r in rows %}{% if kind == "hosts" %}<tr><td><b>{{ r.host }}</b></td><td class="r">{{ "%.0f%%"|format(r.cpu) if r.cpu is not none else "-" }}</td><td class="r">{{ "%.0f%%"|format(r.mem) if r.mem is not none else "-" }}</td><td class="r">{{ r.points }}</td><td class="r muted">{{ r.last_ns|when }}</td></tr>
+{% else %}<tr><td><b>{{ r.cluster }}</b></td><td class="r">{{ r.nodes }}</td><td class="r">{{ r.namespaces }}</td><td class="r">{{ r.pods }}</td><td class="r muted">{{ r.last_ns|when }}</td></tr>{% endif %}{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="4" rx="1"/><rect x="2.5" y="9" width="11" height="4" rx="1"/></svg>
+{% if kind == "hosts" %}<h2>No hosts in this range</h2><p>No machine has sent host metrics to this project in the selected window.</p>
+<p class="muted">With the Python SDK, add <code>logfire.instrument_system_metrics()</code> and set <code>OTEL_RESOURCE_ATTRIBUTES=host.name=my-machine</code>. Or run an OpenTelemetry Collector with the <code>hostmetrics</code> receiver and send it to <code>{{ endpoint }}</code>.</p>
+{% else %}<h2>No Kubernetes data in this range</h2><p>No Collector has sent Kubernetes cluster metrics to this project in the selected window.</p>
+<p class="muted">Run an OpenTelemetry Collector in the cluster with the <code>k8s_cluster</code> and <code>kubeletstats</code> receivers and the <code>k8sattributes</code> processor, exporting to <code>{{ endpoint }}</code>.</p>{% endif %}
+<a class="btnlink primary" href="{{ base }}/integrations{{ tq }}">Set up</a></div></div>{% endif %}
+</section>{% endblock %}

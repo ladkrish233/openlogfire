@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup
 
-from . import dashboards, dockerwatch, logs as logs_mod, metrics, sqlquery
+from . import dashboards, dockerwatch, logs as logs_mod, metrics, sqlai, sqlquery
 from .integrations_catalog import BY_KEY, CATALOG, TAGS, collector_config, dashboard_panels
 from .gateway import GatewayError
 from .gateway_routes import get_gateway
@@ -32,6 +32,17 @@ async def api_query(request: Request, store: Store = Depends(get_store), scope: 
     try:
         return await run_in_threadpool(sqlquery.run, store, scope.project_id, b.get("sql"), b.get("window", "24h"), b.get("limit", 100), bool(b.get("explain")))
     except sqlquery.QueryError as e:
+        raise HTTPException(e.status, str(e)) from None
+
+
+@router.post("/api/sql/ai")
+async def api_sql_ai(request: Request, scope: Scope = Depends(resolve_scope), gw=Depends(get_gateway)) -> dict:
+    """``{"question": "..."}`` -> ``{"sql": "SELECT ...", "model": "..."}``. Members and above: it spends model tokens."""
+    need(scope, "member")
+    b = await json_body(request)
+    try:
+        return await run_in_threadpool(sqlai.generate, gw, scope.project_id, b.get("question"))
+    except sqlai.SqlAiError as e:
         raise HTTPException(e.status, str(e)) from None
 
 

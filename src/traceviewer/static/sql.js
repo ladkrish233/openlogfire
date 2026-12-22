@@ -126,6 +126,20 @@
     var ta = el("textarea");
     examples.forEach(function (e) { menu.appendChild(btn(e[0], "ex", "", function () { cell.text = e[1]; ta.value = e[1]; autoGrow(ta); ex.open = false; save(); ta.focus(); })); });
     ex.appendChild(sm); ex.appendChild(menu); head.appendChild(ex);
+    var ai = el("details", "menu-d aibox"), aism = el("summary", "", "Ask AI"), aib = el("div", "menu aimenu"), aiq = el("input"), aigo = btn("Write SQL", "primary", "", function () { askAi(); }), aist = el("span", "muted small");
+    aiq.type = "text"; aiq.maxLength = 1000; aiq.placeholder = "e.g. slowest agent runs this week"; aiq.setAttribute("aria-label", "Ask in plain English");
+    aiq.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); askAi(); } });
+    aib.appendChild(aiq); aib.appendChild(aigo); aib.appendChild(aist); ai.appendChild(aism); ai.appendChild(aib); head.appendChild(ai);
+    function askAi() {
+      var q = aiq.value.trim(); if (!q) return; aist.textContent = "Writing..."; aigo.disabled = true;
+      fetch(base + "/api/sql/ai" + tq, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: q }) })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (x) {
+          aigo.disabled = false;
+          if (!x.ok) { aist.textContent = x.j.detail || "The assistant could not answer."; return; }
+          cell.text = x.j.sql; ta.value = x.j.sql; autoGrow(ta); save(); aist.textContent = "Written by " + x.j.model + ". Check it, then Run."; ta.focus();
+        }).catch(function () { aigo.disabled = false; aist.textContent = "The assistant could not be reached."; });
+    }
     var wl = el("label", "inl"); wl.appendChild(document.createTextNode("Time window "));
     var ws = el("select"); windows.forEach(function (w) { var o = el("option", "", WL[w] || w); o.value = w; if (w === cell.win) o.selected = true; ws.appendChild(o); });
     ws.setAttribute("aria-label", "Time window"); ws.addEventListener("change", function () { cell.win = ws.value; save(); }); wl.appendChild(ws); head.appendChild(wl); head.appendChild(tools(cell));

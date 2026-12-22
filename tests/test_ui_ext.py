@@ -341,3 +341,29 @@ def test_hosts_and_kubernetes_pages_come_from_resource_attributes_of_metrics(srv
     assert "<b>prod</b>" in k and "No Kubernetes data" not in k
     assert ">2<" in k and ">1<" in k  # 2 nodes and pods, 1 namespace
     assert "/hosts" in srv.v.get(f"{base}/services").text and "/kubernetes" in srv.v.get(f"{base}/services").text
+
+
+def test_sql_assistant_extracts_one_select_and_is_member_only(srv, monkeypatch):
+    from traceviewer import sqlai
+    from traceviewer.gateway import Gateway
+    assert sqlai.extract_sql("```sql\nSELECT 1;\n```") == "SELECT 1" and sqlai.extract_sql("with a as (select 1) select * from a") .startswith("with")
+    for bad in ("DROP TABLE records", "", "I cannot do that"):
+        with pytest.raises(sqlai.SqlAiError):
+            sqlai.extract_sql(bad)
+    assert "metrics(" in sqlai.messages("q")[0]["content"] and "records(" in sqlai.messages("q")[0]["content"]
+    url = "/o/acme/p/app/api/sql/ai"
+    # no model configured yet
+    assert srv.m.post(url, json={"question": "slowest runs"}).status_code == 409
+    monkeypatch.setattr(Gateway, "model_names", lambda self, pid: ["m1"])
+    seen = {}
+
+    def fake(gw, pid, model, msgs):
+        seen["model"], seen["q"] = model, msgs[-1]["content"]
+        return "Here you go:\n```sql\nSELECT span_name FROM records LIMIT 5\n```"
+    monkeypatch.setattr(sqlai, "_complete", fake)
+    ok = srv.m.post(url, json={"question": "show span names"})
+    assert ok.status_code == 200 and ok.json() == {"sql": "SELECT span_name FROM records LIMIT 5", "model": "m1"} and seen == {"model": "m1", "q": "show span names"}
+    assert srv.v.post(url, json={"question": "x"}).status_code == 403  # viewers cannot spend tokens
+    assert srv.m.post(url, json={"question": ""}).status_code == 422
+    monkeypatch.setattr(sqlai, "_complete", lambda *a: "sorry, no")
+    assert srv.m.post(url, json={"question": "x"}).status_code == 422

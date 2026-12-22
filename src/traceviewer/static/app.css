@@ -715,3 +715,5 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .logmsg{white-space:pre-wrap;word-break:break-word}.nowrap{white-space:nowrap}.logempty{text-align:center;color:var(--muted);padding:14px}
 .lvl{font:600 10px var(--mono);text-transform:uppercase;padding:1px 6px;border-radius:4px;background:var(--hover,#f4f4f5);color:var(--muted)}.lvl.error{background:rgba(217,45,58,.14);color:var(--danger)}.lvl.warn{background:rgba(245,158,11,.16);color:#b45309}.lvl.info{background:rgba(27,143,224,.12);color:#1b6fb0}
 .livepill[aria-pressed=false] .livedot{background:var(--muted)}
+.aibox .aimenu{display:flex;flex-direction:column;gap:6px;min-width:300px;padding:10px}.aibox .aimenu input{width:100%}
+.aimenu button.primary{background:var(--accent);color:#fff;border:0;border-radius:6px;height:30px}.aimenu button.primary:disabled{opacity:.6}

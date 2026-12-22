@@ -667,3 +667,7 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .tree .row .pill.llm,.tree .row .pill.tok{border-radius:8px}.tree .row .pill.llm i{width:6px;height:6px;margin-right:4px}
 .tree .row .bar{top:8px;height:4px}.tree .row .bar::before,.tree .row .bar::after{top:-3px;height:10px}.tree{font-size:12px}
 .tree .row .box{height:14px;min-width:0;padding:0 4px;font:600 10px/12px var(--mono);border-radius:3px}
+.agohead{display:flex;align-items:center;gap:8px;padding:6px 8px 2px;font-size:11px;color:var(--muted)}.agohead::after{content:"";flex:1;border-top:1px solid var(--line2,#e4e4e7)}
+.envsel{margin:-1px 0 8px;border-radius:0 0 6px 6px}.proj:has(+ .envsel)>summary{border-radius:6px 6px 0 0}
+/* time strip as thin as Logfire's */
+#hist.hist{height:58px;padding:4px 8px 15px}#hist.hist .hist-y{display:none}#hist.hist .hist-x{left:8px;right:8px;bottom:1px}

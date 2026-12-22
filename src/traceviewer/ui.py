@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 import zlib
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -93,6 +94,14 @@ def _usd(v) -> str:
 templates.env.filters["usd"] = _usd
 templates.env.filters["ms"] = _ms
 templates.env.filters["dur"] = _human
+def _agohead(ns) -> str:
+    """Heading above a group of old traces ("2 days ago"); nothing for the last hour."""
+    s = int(time.time() - (ns or 0) / 1e9) if ns else 0
+    d, h = s // 86400, s // 3600
+    return f"{d} day{'s' if d != 1 else ''} ago" if d >= 1 else f"{h} hour{'s' if h != 1 else ''} ago" if h >= 1 else ""
+
+
+templates.env.filters["agohead"] = _agohead
 templates.env.filters["when"] = _when
 templates.env.filters["clock"] = _clock
 templates.env.filters["took"] = lambda ns: "-" if ns is None else datetime.fromtimestamp(ns / 1e9, timezone.utc).strftime("%b %d %H:%M:%S %p")
@@ -142,7 +151,7 @@ def _facets(request: Request) -> dict:
 
 
 @router.get("/", response_class=HTMLResponse)
-def trace_list(request: Request, theme: str = "", all: int = 0, sql: str = "", n: int = LIVE_TRACES, store: Store = Depends(get_store),
+def trace_list(request: Request, theme: str = "", all: int = 1, sql: str = "", n: int = LIVE_TRACES, store: Store = Depends(get_store),
                scope: Scope = Depends(ui_scope)):
     """Live view: newest agent traces (all=1: every trace), oldest first, each collapsed to its root row.
     ``sql`` is a WHERE condition over the ``records`` view (like Logfire's search bar); it picks the traces that have a matching span."""
@@ -300,7 +309,7 @@ def users_page(request: Request, theme: str = "", store: Store = Depends(get_sto
 
 
 @router.get("/traces/{trace_id}", response_class=HTMLResponse)
-def trace_detail(request: Request, trace_id: str, theme: str = "", all: int = 0, store: Store = Depends(get_store),
+def trace_detail(request: Request, trace_id: str, theme: str = "", all: int = 1, store: Store = Depends(get_store),
                  scope: Scope = Depends(ui_scope)):
     spans = store.get_trace(scope.project_id, _hex(trace_id))
     if not spans:

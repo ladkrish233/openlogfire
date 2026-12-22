@@ -60,8 +60,9 @@ def client(tmp_path):
     store.close()
 
 
-def test_agent_runs_is_default_and_groups_hoisted_rows_under_the_agent_run(client):
-    html = client.get("/").text
+def test_agent_runs_view_groups_hoisted_rows_under_the_agent_run(client):
+    assert 'data-all="1" aria-pressed="true"' in client.get("/").text  # Live shows every trace by default, like Logfire
+    html = client.get("/?all=0").text
     assert 'id="mode"' in html and "Agent runs" in html and "All traces" in html
     assert 'data-all="0" aria-pressed="true"' in html
     assert "POST /chat" not in html and "GET /health" not in html  # plumbing and non-agent traces hidden

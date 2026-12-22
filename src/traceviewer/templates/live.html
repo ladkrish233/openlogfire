@@ -7,7 +7,6 @@
   <label class="search"><input type="search" id="q" placeholder="Search &amp; filter with SQL..." aria-label="Search spans, or filter with an SQL condition" autocomplete="off" value="{{ sql }}" data-sql="{{ 1 if sql else 0 }}" title="Type text to search, or an SQL condition and press Enter, e.g. service_name = 'api' and is_exception = 1">
     <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></label>
   <span class="grow"></span>
-  {% if not embed %}<div class="seg" id="mode" role="group" aria-label="View mode"><button type="button" data-all="0" aria-pressed="{{ 'false' if show_all else 'true' }}">Agent runs</button><button type="button" data-all="1" aria-pressed="{{ 'true' if show_all else 'false' }}">All traces</button></div>{% endif %}
   <span class="zoomctl" aria-label="Timeline zoom">Total <b id="total"></b><button type="button" id="zin" title="Zoom in (shorter range)" aria-label="Zoom in">&#8722;</button><button type="button" id="zout" title="Zoom out (longer range)" aria-label="Zoom out">+</button><button type="button" id="zreset" title="Reset the selection and range" aria-label="Reset">&#8634;</button></span>
   <select id="range" aria-label="Time range" data-default="{{ range }}">
     <option value="300">Last 5 minutes</option><option value="900">Last 15 minutes</option><option value="1800">Last 30 minutes</option><option value="3600">Last hour</option>
@@ -21,6 +20,7 @@
 <div class="status"><span id="status">Showing all records</span><span class="grow"></span>
   <button type="button" class="linkbtn act" id="expand">Expand</button><button type="button" class="linkbtn act" id="collapse">Collapse</button><button type="button" class="linkbtn act" id="clear">Clear</button>
     <details class="filter" id="filter"><summary>Filter</summary><div class="menu">
+    {% if not embed %}<div class="seg" id="mode" role="group" aria-label="View mode"><button type="button" data-all="0" aria-pressed="{{ 'false' if show_all else 'true' }}">Agent runs</button><button type="button" data-all="1" aria-pressed="{{ 'true' if show_all else 'false' }}">All traces</button></div>{% endif %}
     <label>Service <select id="f-svc"><option value="">All services</option>
       {% for s in services %}<option>{{ s }}</option>{% endfor %}</select></label>
     <label class="chk"><input type="checkbox" id="f-err"> Errors only</label>

@@ -53,7 +53,7 @@ def client(tmp_path):
 
 
 def test_live_page_has_toolbar_histogram_and_collapsed_roots(client):
-    html = client.get("/").text
+    html = client.get("/?all=0").text
     for h in ('id="q"', 'id="range"', 'id="filter"', 'id="hist-svg"', 'id="collapse"', 'id="live"', 'id="nodata"'):
         assert h in html
     assert "root1" in html and "root2" in html and '<option>svc-b</option>' in html
@@ -202,7 +202,7 @@ def test_noise_spans_are_absent_and_kept_children_promoted_unless_show_all(tmp_p
     assert 'id="f-all"' in html and "Show all spans" in html
     full = c.get("/sessions/c/embed?all=1").text
     assert "MCP send tools/list" in full and ">GET<" in full and full.count('data-noise="true"') == 2
-    assert "PUT" not in c.get("/").text and "GET /health" not in c.get("/").text  # standalone non-agent traces vanish
+    assert "PUT" not in c.get("/?all=0").text and "GET /health" not in c.get("/?all=0").text  # standalone non-agent traces vanish
     assert "PUT" in c.get("/?all=1").text
     assert "PUT" in c.get(f"/traces/{tid(2).hex()}").text  # a direct link still renders (no agent span: nothing hidden)
     store.close()

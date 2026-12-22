@@ -242,7 +242,7 @@ def test_live_filters_traces_with_an_sql_condition(srv):
     srv.store.upsert_spans(srv.pid_b, [sp(500, trace=500, name="invoke_agent theirs", semantic_kind="agent", operation_name="invoke_agent")])
     a = srv.login("a@x.io")
     base = "/o/acme/p/app/"
-    assert a.get(base).text.count('<section class="grp"') == 3
+    assert a.get(base).text.count('<section class="grp"') == 4  # Live shows every trace, like Logfire (agent runs are one click away on Agents)
     only_err = a.get(base, params={"sql": "is_exception = 1"}).text
     assert only_err.count('<section class="grp"') == 1 and "Clear filter" in only_err and 'value="is_exception = 1"' in only_err
     assert a.get(base, params={"sql": "span_name LIKE 'chat%' AND model = 'gpt-4o'"}).text.count('<section class="grp"') == 3
@@ -260,7 +260,7 @@ def test_live_sql_errors_are_shown_not_raised_and_input_is_escaped(srv):
     assert len(srv.store.get_trace(srv.pid, (101).to_bytes(16, "big"))) == 3  # nothing was changed
     xss = a.get(base, params={"sql": "</textarea><script>alert(1)</script>"}).text
     assert "<script>alert(1)</script>" not in xss
-    assert a.get(base).status_code == 200 and a.get(base, params={"sql": ""}).text.count('<section class="grp"') == 3
+    assert a.get(base).status_code == 200 and a.get(base, params={"sql": ""}).text.count('<section class="grp"') == 4
 
 
 def test_live_sql_filter_widens_the_time_range_to_the_24_hours_it_searches(srv):

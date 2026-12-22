@@ -578,3 +578,21 @@ tr.aged{display:none}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--accent-bg:rgba(91,155,255,.16)}}
 :root[data-theme=dark]{--accent-bg:rgba(91,155,255,.16)}
 .ahead.tabbed{align-items:center}.ahead .crumb{line-height:1}
+
+/* phones: sidebar becomes a drawer, wide tables and tab bars scroll inside their box instead of the page */
+.menubtn{display:none}
+@media (max-width:820px){
+  .menubtn{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;margin-right:4px;flex:none}
+  .side{display:none}
+  body.nav-open .side{display:flex;flex-direction:column;flex-wrap:nowrap;width:auto;max-height:70vh;overflow-y:auto}
+  body.nav-open .navs,body.nav-open .ngrp{flex-direction:column;flex-wrap:nowrap}
+  body.nav-open .ngrp>summary{display:flex}
+  .page,.pane{min-width:0}
+  .tcard,.card.tbl{overflow-x:auto}
+  .utabs{overflow-x:auto;white-space:nowrap;max-width:100%;scrollbar-width:none}.utabs::-webkit-scrollbar{display:none}
+  .tcard table.grid,.card.tbl table.grid{min-width:560px}
+  .tcard{scrollbar-color:var(--line2) transparent}
+  .ahead{flex-wrap:wrap}
+  .statrow{grid-template-columns:repeat(2,1fr)}
+  .cmdk-btn span,.cmdk-btn .lbl{white-space:nowrap}
+}

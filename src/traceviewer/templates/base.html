@@ -27,6 +27,7 @@
 </defs></svg>
 {% macro nav(href, label, icon, on) %}<a class="nl{{ ' on' if on }}" href="{{ href }}"{% if on %} aria-current="page"{% endif %} title="{{ label }}"><svg class="ic" aria-hidden="true"><use href="#i-{{ icon }}"/></svg><span class="t">{{ label }}</span></a>{% endmacro %}
 {% block header %}<header class="topbar">
+<button type="button" class="menubtn" id="menu-btn" aria-label="Menu" aria-expanded="false" title="Menu"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg></button>
 <a class="logo" href="/" title="openlogfire"><svg class="k" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg></a>
 {% if org %}<details class="swt org"><summary title="Organization"><span class="av">{{ (org.org_name or '?')[:1]|upper }}</span><span class="lbl"><small>Organization</small>{{ org.org_name }}</span></summary><div class="menu">{% for x in orgs %}<a href="/o/{{ x.slug }}/"{% if x.slug == org.org_slug %} aria-current="true"{% endif %}>{{ x.name }}</a>{% endfor %}</div></details>
 {% if user and not (scope and scope.token) %}<a class="tb-link" href="/o/{{ org.org_slug }}/settings/members"><svg class="ic" aria-hidden="true"><use href="#i-invite"/></svg>Invite</a>{% endif %}{% endif %}

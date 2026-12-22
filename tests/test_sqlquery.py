@@ -232,6 +232,7 @@ def test_overview_pages_are_tenant_scoped_and_listed_in_the_sidebar(srv):
     page = srv.login("a@x.io").get("/o/acme/p/app/agents").text
     for label in ("Explore", "AI Inference", "AI Evaluations", "Reliability", "SQL Workbench", "LLMs and providers", "Agents"):
         assert label in page
+    assert 'id="menu-btn"' in page and "Infrastructure" in page
     assert srv.client().get("/o/acme/p/app/agents").status_code in (303, 401)
 
 

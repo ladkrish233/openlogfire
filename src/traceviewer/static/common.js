@@ -44,6 +44,8 @@
     var on = document.body.classList.toggle("side-collapsed");
     try { localStorage.setItem("olf.side", on ? "collapsed" : "expanded"); } catch (e) { /* ignore */ }
   }
+  var mb = document.getElementById("menu-btn");  // phone widths: the sidebar is a drawer behind this button
+  if (mb) mb.addEventListener("click", function () { mb.setAttribute("aria-expanded", document.body.classList.toggle("nav-open")); });
   var cmd = document.getElementById("cmdk"), q = document.getElementById("cmdk-q"), list = document.getElementById("cmdk-list"), items = [], sel = 0;
   function entries() {
     var out = [], seen = {};

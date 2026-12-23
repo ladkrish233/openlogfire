@@ -1203,6 +1203,130 @@ class Store:
                     rollup.merge(acc, rollup.query(conn, lo_s, hi_s, group_by, interval_s))
         return rollup.render(acc, group_by)
 
+    def _rollup_readers(self, project_id: int, lo_s: int, hi_s: int):
+        """Read connections of the shards that can hold hours in [lo_s, hi_s) — the same month pruning metrics()
+        uses, so the summary pages never open a shard that cannot contribute."""
+        lo_m, hi_m = add_months(month_of_ns(max(lo_s, 0) * 10**9), -1), add_months(month_of_ns(max(hi_s, 0) * 10**9), 1)
+        for m in self.months(project_id):
+            if lo_m <= m <= hi_m:
+                conn = POOL.reader(self.path_of(project_id, m))
+                if conn is not None:
+                    yield conn
+
+    def summary_services(self, project_id: int, lo_s: int, hi_s: int, interval_s: int) -> tuple[list[dict], list[dict]]:
+        """(rows, buckets) for the Services page, read from rollup_hourly (never the span rows).
+        rows: {service, requests, errors, avg_ms, last_ns, p95, p99, latency_hist} — requests/errors are root
+        traces and error traces, avg_ms the mean root duration, p95/p99 the histogram's bucket edges (the raw
+        path samples at most 1000 recent spans and computes exact percentiles; here they are bucket edges).
+        buckets: {service, b, n, errs, ms} for the activity chart, b = hour // interval_s."""
+        hist_cols = ", ".join(f"SUM(h{i})" for i in range(rollup.N_BUCKETS))
+        agg: dict[str, list] = {}
+        buck: dict[tuple, list] = {}
+        last: dict[str, int] = {}
+        for conn in self._rollup_readers(project_id, lo_s, hi_s):
+            for r in conn.execute(f"SELECT service, SUM(traces), SUM(error_traces), SUM(dur_ms), {hist_cols} "
+                                  "FROM rollup_hourly WHERE hour >= ? AND hour < ? GROUP BY service", (lo_s, hi_s)):
+                a = agg.setdefault(r[0], [0, 0, 0.0] + [0] * rollup.N_BUCKETS)
+                a[0] += r[1]; a[1] += r[2]; a[2] += r[3]
+                for i in range(rollup.N_BUCKETS):
+                    a[3 + i] += r[4 + i]
+            for r in conn.execute("SELECT service, hour - hour % ? AS b, SUM(traces), SUM(error_traces), SUM(dur_ms) "
+                                  "FROM rollup_hourly WHERE hour >= ? AND hour < ? GROUP BY service, b", (interval_s, lo_s, hi_s)):
+                t = buck.setdefault((r[0], r[1]), [0, 0, 0.0])
+                t[0] += r[2]; t[1] += r[3]; t[2] += r[4]
+            for r in conn.execute("SELECT service_name, MAX(start_ns) FROM trace_summary WHERE start_ns >= ? GROUP BY service_name",
+                                  (lo_s * 10**9,)):
+                last[r[0]] = max(last.get(r[0], 0), r[1])
+        rows = [{"service": svc, "requests": a[0], "errors": a[1], "avg_ms": round(a[2] / a[0], 1) if a[0] else None,
+                 "last_ns": last.get(svc), "p95": rollup._quantile([int(x) for x in a[3:]], 0.95),
+                 "p99": rollup._quantile([int(x) for x in a[3:]], 0.99), "latency_hist": [int(x) for x in a[3:]]}
+                for svc, a in agg.items()]
+        buckets = [{"service": s, "b": b, "n": v[0], "errs": v[1], "ms": (v[2] / v[0] if v[0] else None)}
+                   for (s, b), v in sorted(buck.items())]
+        return rows, buckets
+
+    def summary_agents(self, project_id: int, lo_s: int, hi_s: int, interval_s: int) -> tuple[list[dict], dict[str, list[int]]]:
+        """(rows, usage) for the Agents page, read from rollup_agent. rows: {agent, provider, model, runs, failed,
+        cost, tokens_in, tokens_out, avg_ms, last_ns} grouped by (agent, provider) — the Agents page's shape.
+        usage: per agent, the trace count per time bucket (the raw path counts agent *spans* per bucket; here it
+        is traces, a documented simplification)."""
+        acc: dict[tuple, list] = {}
+        usage: dict[str, list] = {}
+        for conn in self._rollup_readers(project_id, lo_s, hi_s):
+            for r in conn.execute("SELECT agent, provider, SUM(runs), SUM(errors), SUM(cost), SUM(tokens_in), SUM(tokens_out), "
+                                  "SUM(dur_ms), MAX(last_ns), MAX(model) FROM rollup_agent WHERE hour >= ? AND hour < ? "
+                                  "GROUP BY agent, provider", (lo_s, hi_s)):
+                a = acc.setdefault((r[0], r[1]), [0, 0, 0.0, 0, 0, 0.0, None, None])
+                a[0] += r[2]; a[1] += r[3]; a[2] += r[4]; a[3] += r[5]; a[4] += r[6]
+                a[5] += r[7]
+                a[6] = max(a[6] or 0, r[8])
+                a[7] = max(a[7] or "", r[9] or "")
+            for r in conn.execute("SELECT agent, hour - hour % ? AS b, SUM(runs) FROM rollup_agent WHERE hour >= ? AND hour < ? "
+                                  "GROUP BY agent, b", (interval_s, lo_s, hi_s)):
+                usage.setdefault(r[0], []).append((r[1], r[2]))
+        rows = [{"agent": k[0], "provider": k[1], "model": v[7], "runs": v[0], "failed": v[1], "cost": v[2],
+                 "tokens_in": v[3], "tokens_out": v[4], "avg_ms": round(v[5] / v[0], 1) if v[0] else None, "last_ns": v[6]}
+                for k, v in acc.items()]
+        # usage lists must be in bucket order across shards: sort each agent's (bucket, count) pairs
+        return rows, {a: [c for _, c in sorted(pairs)] for a, pairs in usage.items()}
+
+    def summary_models(self, project_id: int, lo_s: int, hi_s: int) -> list[dict]:
+        """Rows for the LLMs page, read from rollup_model — the exact shape of the page's MODELS_SQL
+        ({model, provider, calls, errors, avg_ms, max_ms, dur_ms, tokens_in, tokens_out, cost}). max_ms is the
+        monotonic high-water the rollup keeps (a re-sent span that got faster keeps the old peak until rebuild)."""
+        acc: dict[tuple, list] = {}
+        for conn in self._rollup_readers(project_id, lo_s, hi_s):
+            for r in conn.execute("SELECT model, provider, SUM(calls), SUM(errors), SUM(dur_ms), MAX(max_ms), SUM(tokens_in), "
+                                  "SUM(tokens_out), SUM(cost) FROM rollup_model WHERE hour >= ? AND hour < ? "
+                                  "GROUP BY model, provider", (lo_s, hi_s)):
+                a = acc.setdefault((r[0], r[1]), [0, 0, 0.0, None, 0, 0, 0.0])
+                a[0] += r[2]; a[1] += r[3]; a[2] += r[4]
+                a[3] = max(a[3] or 0.0, r[5])
+                a[4] += r[6]; a[5] += r[7]; a[6] += r[8]
+        return [{"model": k[0], "provider": k[1], "calls": v[0], "errors": v[1], "avg_ms": round(v[2] / v[0], 1) if v[0] else None,
+                 "max_ms": round(v[3], 1) if v[3] else None, "dur_ms": v[2], "tokens_in": v[4], "tokens_out": v[5], "cost": v[6]}
+                for k, v in acc.items()]
+
+    def summary_errors(self, project_id: int, lo_s: int, hi_s: int) -> list[dict]:
+        """Rows for the Errors page, read from rollup_error — {etype, message, service, n, traces, first_ns,
+        last_ns, trace_id}. The distinct-trace count is not kept in the rollup, so ``traces`` is None (the
+        template shows an em dash); ``trace_id`` is a sample — the most recent error trace of the row's service
+        (the raw path links the most recent error *span's* trace)."""
+        acc: dict[tuple, list] = {}
+        sample: dict[str, tuple] = {}
+        for conn in self._rollup_readers(project_id, lo_s, hi_s):
+            for r in conn.execute("SELECT etype, message, service, SUM(n), MIN(first_ns), MAX(last_ns) FROM rollup_error "
+                                  "WHERE hour >= ? AND hour < ? GROUP BY etype, message, service", (lo_s, hi_s)):
+                a = acc.setdefault((r[0], r[1], r[2]), [0, None, None])
+                a[0] += r[3]
+                a[1] = min(a[1] if a[1] is not None else r[4], r[4])
+                a[2] = max(a[2] if a[2] is not None else r[5], r[5])
+            for r in conn.execute("SELECT service_name, lower(hex(trace_id)) FROM (SELECT service_name, trace_id, "
+                                  "ROW_NUMBER() OVER (PARTITION BY service_name ORDER BY start_ns DESC) AS rn "
+                                  "FROM trace_summary WHERE error_count > 0 AND start_ns >= ?) WHERE rn = 1", (lo_s * 10**9,)):
+                sample.setdefault(r[0], r[1])
+        rows = [{"etype": k[0], "message": k[1], "service": k[2], "n": v[0], "traces": None,
+                 "first_ns": v[1], "last_ns": v[2], "trace_id": sample.get(k[2])}
+                for k, v in acc.items()]
+        rows.sort(key=lambda r: -(r["last_ns"] or 0))
+        return rows
+
+    def slo_counts(self, project_id: int, lo_s: int, hi_s: int, service: str | None = None) -> tuple[int, int, list[int]]:
+        """(root traces, error traces, summed latency histogram) over [lo_s, hi_s) for one service (or all),
+        from rollup_hourly — the SLO windows read the rollups, the 1-hour burn rate stays on the raw path."""
+        hist_cols = ", ".join(f"SUM(h{i})" for i in range(rollup.N_BUCKETS))
+        where = "hour >= ? AND hour < ?" + (" AND service = ?" if service else "")
+        params: tuple = (lo_s, hi_s) + ((service,) if service else ())
+        traces = errors = 0
+        hist = [0] * rollup.N_BUCKETS
+        for conn in self._rollup_readers(project_id, lo_s, hi_s):
+            for r in conn.execute(f"SELECT SUM(traces), SUM(error_traces), {hist_cols} FROM rollup_hourly WHERE {where}", params):
+                traces += r[0] or 0
+                errors += r[1] or 0
+                for i in range(rollup.N_BUCKETS):
+                    hist[i] += r[2 + i] or 0
+        return traces, errors, hist
+
     def rebuild_rollups(self, project_id: int | None = None) -> int:
         """Recompute rollup tables from span rows (all projects by default). Returns rollup rows written."""
         n = 0

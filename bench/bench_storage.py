@@ -5,6 +5,13 @@
 
 Results go to bench/results-<label>.json (kept small); generated DBs live under --work and are deleted.
 Reads go through HTTP against a real viewer subprocess, so the same script measures any storage layout.
+
+Phase-A scale mode (--scale) measures one large project at 10M/50M spans -- the summary pages (the A2 subject),
+a SQL-workbench list query and a trace open -- before and after the rollup changes. Point BENCH_SRC at another
+checkout to measure it (e.g. the pre-A2 worktree); --spread-days 7 keeps real load in the default 24 h window:
+
+    BENCH_SRC=/path/to/pre-a2/src python bench/bench_storage.py --scale --label pre-a2 --spread-days 7 --scale-sizes 10000000
+    python bench/bench_storage.py --scale --label post-a2 --spread-days 7 --scale-sizes 10000000
 """
 from __future__ import annotations
 
@@ -140,13 +147,14 @@ class Gen:
             ids.append((bytes(ss.spans[before].trace_id), bytes(ss.spans[before].span_id)))
         return req, n, ids
 
-    def stream(self, total: int, req_spans: int = 200):
-        """Yield (project, service, req, n, ids) in chronological order across SPREAD_DAYS."""
+    def stream(self, total: int, req_spans: int = 200, project: str | None = None):
+        """Yield (project, service, req, n, ids) in chronological order across SPREAD_DAYS. ``project`` pins
+        every span to one project — the scale benchmark measures a single large project, as Phase A targets."""
         r, done, tno = self.rng, 0, 0
         while done < total:
             frac = done / total
             start = self.t0 + int(frac * (self.now - self.t0 - 3600 * 10**9))
-            proj = r.choices(PROJECTS, PROJECT_WEIGHTS)[0]
+            proj = project or r.choices(PROJECTS, PROJECT_WEIGHTS)[0]
             svc = r.choices(SERVICES, [60, 30, 10])[0]
             req, n, ids = self.request(proj, svc, start, req_spans, tno)
             tno += len(ids)
@@ -221,11 +229,22 @@ def timed_get(conn: http.client.HTTPConnection, path: str) -> tuple[float, int]:
 
 
 def measure(srv: Server, name: str, paths: list[str], budget_s: float = 45.0, max_n: int = 60) -> dict:
-    conn = http.client.HTTPConnection("127.0.0.1", srv.ui, timeout=600)
+    """A fresh connection per request: an error response (the pre-A2 summary pages time out and 500) can close the
+    connection, and reusing a dead one would report a bogus ~0 ms instead of the real latency. A dropped connection
+    counts as an error, not a fast answer."""
     lat, t_end = [], time.time() + budget_s
     bad = 0
     for i in range(max_n):
-        ms, st = timed_get(conn, paths[i % len(paths)])
+        conn = http.client.HTTPConnection("127.0.0.1", srv.ui, timeout=600)
+        t = time.perf_counter()
+        try:
+            conn.request("GET", paths[i % len(paths)])
+            st = conn.getresponse().status
+        except (ConnectionResetError, BrokenPipeError, OSError):
+            st = 0  # the server dropped the connection instead of answering
+        finally:
+            conn.close()
+        ms = (time.perf_counter() - t) * 1000
         bad += st != 200
         lat.append(ms)
         if time.time() > t_end and len(lat) >= 3:
@@ -372,6 +391,153 @@ def cleanup_bench(data: Path, keep_frac: float, timeout_s: float) -> dict:
             "bytes_before": before, "bytes_after": dir_bytes(data)}
 
 
+# ------------------------------------------------------------------------------------------ scale mode (Phase A3)
+# One large project, measured before and after the A2 rollup changes. BENCH_SRC points the whole run at another
+# checkout (the pre-A2 worktree), so the same script measures both storage layouts end to end. SPREAD_DAYS is
+# shortened (default 7 here) so the default 24 h window holds real load, the way the Phase-0 probe did.
+SCALE_PROJECT = "scale"
+SCALE_WINDOW = "24h"  # a rollup window: after A2 the summary pages read the hourly rollups, before they scan spans
+WORKBENCH_SQL = "SELECT trace_id, service_name, span_count, duration_ms, error_count FROM traces ORDER BY start_ns DESC"
+
+
+def ingest_scale(data: Path, total: int, seed: int) -> tuple[dict, dict]:
+    """Ingest ``total`` spans into ONE project (the scale benchmark's subject). Same Ingestor path as ingest_direct."""
+    from traceviewer.ingest import Ingestor
+    from traceviewer.tenancy import Accounts
+
+    data.mkdir(parents=True, exist_ok=True)
+    gen = Gen(seed)
+    ing = Ingestor(str(data / "traces.db"), 100)
+    acc = Accounts(data / "traces.db")
+    pid = acc.local_project_id(SCALE_PROJECT)
+    sample: dict = {"project": SCALE_PROJECT, "traces": []}
+    spent, spans, traces, chunk_n = 0.0, 0, 0, 0
+    chunk = []
+    for _proj, _svc, req, n, ids in gen.stream(total, project=SCALE_PROJECT):
+        chunk.append((req, n))
+        traces += len(ids)
+        if traces % 40 < len(ids):
+            sample["traces"].append([SCALE_PROJECT, ids[0][0].hex(), ids[0][1].hex()])
+        chunk_n += n
+        if chunk_n >= 5000 or spans + chunk_n >= total:
+            t = time.perf_counter()
+            for req_, _ in chunk:
+                while True:
+                    try:
+                        ing.submit(req_, pid)
+                        break
+                    except queue.Full:
+                        time.sleep(0.005)
+            ing.flush()
+            spent += time.perf_counter() - t
+            spans += chunk_n
+            chunk, chunk_n = [], 0
+    ing.stop()
+    acc.close()
+    sample["traces"] = sample["traces"][-4000:]
+    return {"spans": spans, "traces": traces, "seconds": round(spent, 1), "spans_per_s": round(spans / spent)}, sample
+
+
+def measure_query(srv: Server, sql: str, window: str, limit: int, budget_s: float = 60.0, max_n: int = 15) -> dict:
+    """Time the SQL-workbench list query (POST /api/query). Local mode needs no session; no Origin header is sent,
+    so the cross-origin guard does not fire. Fresh connection per request, wall-clock, like the GET measurements."""
+    body = json.dumps({"sql": sql, "window": window, "limit": limit})
+    lat, t_end = [], time.time() + budget_s
+    bad = 0
+    for _ in range(max_n):
+        conn = http.client.HTTPConnection("127.0.0.1", srv.ui, timeout=600)
+        t = time.perf_counter()
+        try:
+            conn.request("POST", f"/api/query?project={SCALE_PROJECT}", body, {"Content-Type": "application/json"})
+            st = conn.getresponse().status
+        except (ConnectionResetError, BrokenPipeError, OSError):
+            st = 0
+        finally:
+            conn.close()
+        bad += st != 200
+        lat.append((time.perf_counter() - t) * 1000)
+        if time.time() > t_end and len(lat) >= 3:
+            break
+    return {"n": len(lat), "p50_ms": round(pct(lat, 50), 1), "p95_ms": round(pct(lat, 95), 1), "errors": bad}
+
+
+def scale_reads(data: Path, sample: dict) -> dict:
+    """The Phase-A read set against one large project: the four summary pages (the A2 subject), a SQL-workbench
+    list query and a trace open (both controls A2 does not touch). Pages at SCALE_WINDOW, which is a rollup
+    window after A2 and a raw scan before it."""
+    srv = Server(data)
+    time.sleep(3)
+    res: dict = {"idle_rss_mb": round(srv.rss_mb(), 1)}
+    base = f"/o/local/p/{SCALE_PROJECT}"
+    for key, path in [("page_services", f"{base}/services?window={SCALE_WINDOW}"),
+                      ("page_agents", f"{base}/agents?window={SCALE_WINDOW}"),
+                      ("page_errors", f"{base}/errors?window={SCALE_WINDOW}"),
+                      ("page_llms", f"{base}/llms?window={SCALE_WINDOW}")]:
+        res[key] = measure(srv, key, [path], budget_s=120.0, max_n=15)
+        print("  ", key, res[key], flush=True)
+    res["sql_list"] = measure_query(srv, WORKBENCH_SQL, SCALE_WINDOW, 100)
+    rng = random.Random(1)
+    pick = [rng.choice(sample["traces"]) for _ in range(60)]
+    res["open_trace"] = measure(srv, "open", [f"/api/traces/{t[1]}?project={SCALE_PROJECT}" for t in pick], budget_s=60.0, max_n=60)
+    res["rss_after_reads_mb"] = round(srv.rss_mb(), 1)
+    srv.stop()
+    return res
+
+
+def run_scale(args) -> None:
+    global SPREAD_DAYS
+    SPREAD_DAYS = args.spread_days
+    out_path = ROOT / "bench" / f"results-{args.label}.json"
+    results = json.loads(out_path.read_text()) if out_path.exists() else {}
+    results["machine"] = machine()
+    work = Path(args.work)
+    work.mkdir(parents=True, exist_ok=True)
+    for size in [int(x) for x in args.scale_sizes.split(",") if x]:
+        key = str(size)
+        r = results.setdefault(key, {})
+        d = work / f"{args.label}-scale-{size}"
+        shutil.rmtree(d, ignore_errors=True)
+        print(f"== {size:,} spans in one project '{SCALE_PROJECT}' over {SPREAD_DAYS} d: ingest (Ingestor)", flush=True)
+        r["ingest_direct"], sample = ingest_scale(d, size, args.seed)
+        r["db_bytes"] = dir_bytes(d)
+        print(r["ingest_direct"], r["db_bytes"] // 2**20, "MiB", flush=True)
+        print("   reads", flush=True)
+        r["reads"] = scale_reads(d, sample)
+        print(r["reads"], flush=True)
+        shutil.rmtree(d, ignore_errors=True)  # synthetic data never outlives a run
+        out_path.write_text(json.dumps(results, indent=1))
+    shutil.rmtree(work, ignore_errors=True) if not any(work.iterdir()) else None
+
+
+def scale_markdown(path: str) -> str:
+    res = json.loads(Path(path).read_text())
+    m = res["machine"]
+    lines = [f"Machine: {m['cpu']}, {m['threads']} threads, {m['ram_mb']} MiB RAM, kernel {m['kernel']}, Python {m['python']}.", ""]
+    sizes = sorted((k for k in res if k.isdigit()), key=int)
+    lines += ["| metric | " + " | ".join(f"{int(s):,} spans" for s in sizes) + " |", "|---|" + "---|" * len(sizes)]
+
+    def row(name, fn):
+        vals = []
+        for s in sizes:
+            try:
+                vals.append(str(fn(res[s])))
+            except (KeyError, TypeError, IndexError):
+                vals.append("-")
+        lines.append(f"| {name} | " + " | ".join(vals) + " |")
+
+    row("ingest spans/s", lambda r: f"{r['ingest_direct']['spans_per_s']:,}")
+    row("ingest seconds", lambda r: f"{r['ingest_direct']['seconds']:,}")
+    for k, label in [("page_services", "Services page p50 / p95 (ms)"), ("page_agents", "Agents page p50 / p95 (ms)"),
+                     ("page_errors", "Errors page p50 / p95 (ms)"), ("page_llms", "LLMs page p50 / p95 (ms)"),
+                     ("sql_list", "SQL-workbench list p50 / p95 (ms)"), ("open_trace", "open one trace p50 / p95 (ms)")]:
+        row(label, lambda r, k=k: f"{r['reads'][k]['p50_ms']:,} / {r['reads'][k]['p95_ms']:,}")
+    row("summary-page non-200s", lambda r: sum(r["reads"][k]["errors"] for k in ("page_services", "page_agents", "page_errors", "page_llms")))
+    row("DB size on disk (MiB)", lambda r: f"{r['db_bytes'] // 2**20:,}")
+    row("idle RSS (MiB)", lambda r: r["reads"]["idle_rss_mb"])
+    row("RSS after reads (MiB)", lambda r: r["reads"]["rss_after_reads_mb"])
+    return "\n".join(lines)
+
+
 def run(args) -> None:
     out_path = ROOT / "bench" / f"results-{args.label}.json"
     results = json.loads(out_path.read_text()) if out_path.exists() else {}
@@ -446,6 +612,14 @@ if __name__ == "__main__":
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--cleanup-timeout", type=float, default=900)
     ap.add_argument("--skip", default="", help="comma list: reads,cleanup")
+    ap.add_argument("--scale", action="store_true", help="Phase-A scale mode: one large project, summary pages + workbench + trace open")
+    ap.add_argument("--scale-sizes", default="10000000,50000000")
+    ap.add_argument("--spread-days", type=int, default=180, help="days the synthetic data is spread over (scale runs use 7 so the 24 h window holds real load)")
     ap.add_argument("--markdown", default="")
     a = ap.parse_args()
-    print(markdown(a.markdown)) if a.markdown else run(a)
+    if a.markdown:
+        print(scale_markdown(a.markdown) if a.scale else markdown(a.markdown))
+    elif a.scale:
+        run_scale(a)
+    else:
+        run(a)

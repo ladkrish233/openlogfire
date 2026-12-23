@@ -140,3 +140,7 @@
     if (s) { e.preventDefault(); s.focus(); }
   });
 })();
+// form[data-confirm]: ask before submitting (used by destructive buttons).
+document.addEventListener("submit", function (e) {
+  var f = e.target; if (f && f.dataset && f.dataset.confirm && !window.confirm(f.dataset.confirm)) e.preventDefault();
+}, true);

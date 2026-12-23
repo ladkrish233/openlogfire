@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}Managed variables - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage">
+<div class="ahead"><h1>Managed variables</h1><span class="grow"></span>{% if can_write %}<button type="button" class="primarybtn" data-toggle="#new-var"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New variable</button>{% endif %}</div>
+<p class="adesc">Variables let you manage dynamic configuration such as prompts, feature flags and other values, with versioning and rollout controls. Apps read one with <code>GET {{ base }}/api/variables/&lt;name&gt;?key=&lt;user id&gt;</code> and a read token.</p>
+{% if can_write %}<form method="post" action="{{ base }}/variables{{ tq }}" class="card panelform sloform" id="new-var" hidden><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name <input name="name" required maxlength="100" pattern="[A-Za-z0-9_.\-]+" placeholder="checkout.new_flow"></label>
+<label>Type <select name="kind">{% for k in kinds %}<option>{{ k }}</option>{% endfor %}</select></label>
+<label class="grow">Value <input name="value" placeholder='e.g. true, 0.2, "hello" or {"k": 1}'></label>
+<label class="grow">Description <input name="description" maxlength="500"></label>
+<button type="submit" class="primarybtn">Create</button></form>{% endif %}
+<form method="get" action="{{ base }}/variables{{ tq }}" class="atool">{% if scope.token %}<input type="hidden" name="token" value="{{ scope.token }}">{% endif %}<label class="asearch half"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input type="search" name="q" value="{{ q }}" data-slash placeholder="Find a variable" aria-label="Find a variable"><kbd class="slashkey">/</kbd></label></form>
+{% if rows %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Name</th><th>Type</th><th>Live value</th><th class="r">Versions</th><th>Rollout</th></tr></thead><tbody>
+{% for r in rows %}<tr><td><a href="{{ base }}/variables/{{ r.name|urlencode }}{{ tq }}"><b>{{ r.name }}</b></a>{% if r.description %}<div class="muted small">{{ r.description }}</div>{% endif %}</td><td><span class="pill">{{ r.kind }}</span></td><td class="mono small">{{ r.live_value|truncate(60, true) }} <span class="muted">v{{ r.live_version }}</span></td><td class="r">{{ r.n_versions }}</td><td>{% if r.rollout_pct %}v{{ r.candidate_version }} to {{ r.rollout_pct }}%{% else %}<span class="muted">-</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6"/></svg><h2>You don't have any managed variables yet</h2><p>Managed variables let you update prompts, flags and settings without redeploying.</p></div></div>{% endif %}
+</section>{% endblock %}

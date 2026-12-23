@@ -34,6 +34,7 @@ from .infra_routes import router as infra_router
 from .pgview_routes import router as pg_router
 from .share_routes import public as share_public, router as share_router
 from .annotate_routes import router as annotate_router
+from .variables_routes import router as variables_router
 from .gateway_routes import router as gateway_router
 from .sso import router as sso_router
 from .ui import router as ui_router, static as ui_static
@@ -199,6 +200,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
         app.include_router(infra_router, prefix=prefix)
         app.include_router(share_router, prefix=prefix)
         app.include_router(annotate_router, prefix=prefix)
+        app.include_router(variables_router, prefix=prefix)
         app.include_router(pg_router, prefix=prefix, dependencies=[Depends(_admins_only)])  # one server-wide DSN: never for plain viewers or read tokens
     app.mount("/static", ui_static, name="static")
 

@@ -367,3 +367,30 @@ def test_sql_assistant_extracts_one_select_and_is_member_only(srv, monkeypatch):
     assert srv.m.post(url, json={"question": ""}).status_code == 422
     monkeypatch.setattr(sqlai, "_complete", lambda *a: "sorry, no")
     assert srv.m.post(url, json={"question": "x"}).status_code == 422
+
+
+def test_managed_variables_versions_rollout_and_api(srv):
+    from traceviewer import variables
+    base = "/o/acme/p/app"
+    assert "any managed variables yet" in srv.v.get(f"{base}/variables").text
+    assert form(srv, srv.v, f"{base}/variables", name="flag", kind="boolean", value="true").status_code == 403  # viewers read only
+    assert form(srv, srv.m, f"{base}/variables", name="flag", kind="boolean", value="maybe").status_code == 422
+    assert form(srv, srv.m, f"{base}/variables", name="bad name!", kind="string", value="x").status_code == 422
+    r = form(srv, srv.m, f"{base}/variables", name="checkout.ratio", kind="number", value="0.2", description="share of new flow")
+    assert r.status_code == 303 and r.headers["location"].endswith("/variables/checkout.ratio")
+    assert form(srv, srv.m, f"{base}/variables", name="checkout.ratio", kind="number", value="1").status_code == 422  # duplicate
+    assert form(srv, srv.m, f"{base}/variables/checkout.ratio/versions", value="0.5").status_code == 303
+    api = lambda **p: srv.v.get(f"{base}/api/variables/checkout.ratio", params=p)
+    assert api().json() == {"name": "checkout.ratio", "kind": "number", "value": 0.2, "version": 1}
+    assert form(srv, srv.m, f"{base}/variables/checkout.ratio/rollout", version="2", pct="50").status_code == 303
+    seen = {api(key=f"user{i}").json()["version"] for i in range(40)}
+    assert seen == {1, 2} and api(key="user7").json() == api(key="user7").json()  # a key always lands on the same side
+    assert api().json()["version"] == 1  # no key: the live version
+    assert form(srv, srv.m, f"{base}/variables/checkout.ratio/rollout", version="9", pct="10").status_code == 422
+    assert form(srv, srv.m, f"{base}/variables/checkout.ratio/live", version="2").status_code == 303
+    assert api(key="anyone").json()["version"] == 2 and variables.get(srv.store, srv.pid, "checkout.ratio")["rollout_pct"] == 0
+    page = srv.v.get(f"{base}/variables/checkout.ratio").text
+    assert "v2" in page and "live</span>" in page and "share of new flow" in page
+    assert srv.v.get(f"{base}/api/variables/nope").status_code == 404
+    assert form(srv, srv.m, f"{base}/variables/checkout.ratio/delete").status_code == 403  # admins delete
+    assert form(srv, srv.a, f"{base}/variables/checkout.ratio/delete").status_code == 303 and srv.v.get(f"{base}/api/variables/checkout.ratio").status_code == 404

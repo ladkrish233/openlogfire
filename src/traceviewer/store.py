@@ -259,6 +259,27 @@ CREATE TABLE IF NOT EXISTS probes (
     created_at INTEGER NOT NULL,
     UNIQUE (project_id, name)
 );
+CREATE TABLE IF NOT EXISTS mvars (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    live_version INTEGER NOT NULL,
+    candidate_version INTEGER,
+    rollout_pct INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    UNIQUE (project_id, name)
+);
+CREATE TABLE IF NOT EXISTS mvar_versions (
+    id INTEGER PRIMARY KEY,
+    var_id INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    value TEXT NOT NULL,
+    author TEXT,
+    created_at INTEGER NOT NULL,
+    UNIQUE (var_id, version)
+);
 CREATE TABLE IF NOT EXISTS slos (
     id INTEGER PRIMARY KEY,
     project_id INTEGER NOT NULL,
@@ -1143,6 +1164,8 @@ class Store:
             c.execute("DELETE FROM dataset_items WHERE dataset_id IN (SELECT id FROM datasets WHERE project_id = ?)", (project_id,))
             c.execute("DELETE FROM datasets WHERE project_id = ?", (project_id,))
             c.execute("DELETE FROM dashboards WHERE project_id = ?", (project_id,))
+            c.execute("DELETE FROM mvar_versions WHERE var_id IN (SELECT id FROM mvars WHERE project_id = ?)", (project_id,))
+            c.execute("DELETE FROM mvars WHERE project_id = ?", (project_id,))
             for t in ("prompt_versions", "prompt_labels"):
                 c.execute(f"DELETE FROM {t} WHERE prompt_id IN (SELECT id FROM prompts WHERE project_id = ?)", (project_id,))
             for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos"):

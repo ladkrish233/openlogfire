@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from traceviewer import rollup
+from traceviewer import rollup, sqlquery
 from traceviewer.ingest import Ingestor, decode_request
 from traceviewer.jobs import BadJob, JobRunner
 from traceviewer.models import Span, TraceFilter
@@ -233,6 +233,107 @@ def test_metrics_reads_rollups_only_and_groups(store):
     assert sum(by["a"]["latency_hist"]) == 1
     (tot,) = store.metrics(1, T0 // 10**9 - 3600, T0 // 10**9 + 7200, (), 86400)
     assert tot["spans"] == 2
+
+
+def _eq_world(store):
+    """Three clean traces — one agent root + LLM child each, a single provider/model per trace and parent=None
+    roots — the shape where the v3 rollups are exact twins of the summary pages' raw SQL."""
+    store.upsert_spans(1, [
+        sp(1, 1, T0, semantic_kind="agent", name="invoke_agent alpha", attributes=json.dumps({"gen_ai.agent.name": "alpha"})),
+        sp(1, 2, T0, parent=1, semantic_kind="llm", name="chat", model="gpt-4o", tokens_in=10, tokens_out=5, cost=0.001,
+           attributes=json.dumps({"gen_ai.system": "openai"})),
+        sp(1, 3, T0, parent=1, semantic_kind="tool", name="exec"),
+        sp(2, 1, T0, semantic_kind="agent", name="invoke_agent alpha", attributes=json.dumps({"gen_ai.agent.name": "alpha"})),
+        sp(2, 2, T0, parent=1, semantic_kind="llm", name="chat", model="gpt-4o", tokens_in=10, tokens_out=5, cost=0.001, error=True,
+           attributes=json.dumps({"gen_ai.system": "openai", "exception.type": "ValueError", "exception.message": "boom"})),
+        sp(3, 1, T0, semantic_kind="agent", name="invoke_agent beta", attributes=json.dumps({"gen_ai.agent.name": "beta"})),
+        sp(3, 2, T0, parent=1, semantic_kind="llm", name="chat", model="claude-3", tokens_in=7, tokens_out=3, cost=0.002,
+           attributes=json.dumps({"gen_ai.system": "anthropic"})),
+    ])
+
+
+def test_rollup_summary_reads_equal_the_raw_page_queries(store):
+    """The rollup-backed summary reads (what the pages use for windows >= 24h) return the same rows as the
+    pages' raw SQL for the same spans. Floats are compared with tolerance; the documented rollup gaps (Errors
+    distinct-trace count, Services percentile sampling) are simply not compared."""
+    from traceviewer import explore_routes as er, slos
+    _eq_world(store)
+    lo_s, hi_s = T0 // 10**9 - 3600, T0 // 10**9 + 7200
+
+    def raw(sql):
+        r = sqlquery.run(store, 1, sql, "all", 1000, internal=True)
+        return [dict(zip(r["columns"], row)) for row in r["rows"]]
+
+    roll = {(r["model"], r["provider"]): r for r in store.summary_models(1, lo_s, hi_s)}
+    for m in raw(er.MODELS_SQL):
+        r = roll[(m["model"], m["provider"])]
+        assert (r["calls"], r["errors"], r["tokens_in"], r["tokens_out"]) == (m["calls"], m["errors"], m["tokens_in"], m["tokens_out"])
+        assert r["avg_ms"] == pytest.approx(m["avg_ms"]) and r["max_ms"] == pytest.approx(m["max_ms"])
+        assert r["dur_ms"] == pytest.approx(m["dur_ms"]) and r["cost"] == pytest.approx(m["cost"])
+    assert len(roll) == len(raw(er.MODELS_SQL))
+
+    rolla = {(r["agent"], r["provider"]): r for r in store.summary_agents(1, lo_s, hi_s, 86400)[0]}
+    for a in raw(er.AGENTS_SQL):
+        r = rolla[(a["agent"], a["provider"])]
+        assert (r["runs"], r["failed"], r["tokens_in"], r["tokens_out"]) == (a["runs"], a["failed"], a["tokens_in"], a["tokens_out"])
+        assert r["cost"] == pytest.approx(a["cost"]) and r["avg_ms"] == pytest.approx(a["avg_ms"])
+    assert len(rolla) == len(raw(er.AGENTS_SQL))
+
+    rolle = {(r["etype"], r["message"], r["service"]): r for r in store.summary_errors(1, lo_s, hi_s)}
+    for e in raw(er.ERRORS_SQL):
+        r = rolle[(e["etype"], e["message"], e["service"])]
+        assert r["n"] == e["n"] and r["first_ns"] == e["first_ns"] and r["last_ns"] == e["last_ns"]
+    assert len(rolle) == len(raw(er.ERRORS_SQL))
+
+    rolls = {r["service"]: r for r in store.summary_services(1, lo_s, hi_s, 86400)[0]}
+    for s in raw(er.SERVICES_AGG):
+        r = rolls[s["service"]]
+        assert (r["requests"], r["errors"]) == (s["requests"], s["errors"]) and r["avg_ms"] == pytest.approx(s["avg_ms"])
+    assert len(rolls) == len(raw(er.SERVICES_AGG))
+
+    # SLO windows: the rollup counts equal the raw window counts (availability and latency)
+    up = {"kind": "availability", "service": "", "window_days": 30, "threshold_ms": None, "target": 99, "name": "x", "id": 1}
+    fast = {"kind": "latency", "service": "", "window_days": 7, "threshold_ms": 500, "target": 90, "name": "y", "id": 2}
+    assert slos._window_counts(store, 1, up, lo_s, hi_s) == slos._counts(store, 1, up, "all") == (3, 1)
+    assert slos._window_counts(store, 1, fast, lo_s, hi_s) == slos._counts(store, 1, fast, "all") == (3, 3)
+
+
+def _dump_new_rollups(store, pid):
+    out: dict[str, list] = {}
+    for m in store.months(pid):
+        c = POOL.reader(store.path_of(pid, m))
+        for t in ("rollup_model", "rollup_agent", "rollup_error"):
+            out.setdefault(t, [])
+            out[t] += [tuple(r) for r in c.execute(f"SELECT * FROM {t} ORDER BY 1, 2, 3, 4")]
+    return out
+
+
+def test_new_rollup_tables_incremental_equal_rebuilt(store):
+    """The write path maintains rollup_model/agent/error by per-trace deltas; overlapping re-sends and a changed
+    span must leave them equal to a full rebuild (the same guarantee rollup_hourly already has)."""
+    rnd = random.Random(7)
+    spans = []
+    for i in range(1, 40):
+        t0 = T0 + rnd.randrange(0, 30) * DAY + rnd.randrange(0, 86400) * 10**9
+        spans.append(sp(i, 1, t0, semantic_kind="agent", name=f"invoke_agent agent{i % 3}",
+                        attributes=json.dumps({"gen_ai.agent.name": f"agent{i % 3}"})))
+        spans.append(sp(i, 2, t0 + 10**6, parent=1, semantic_kind="llm", name="chat", model=f"m{i % 2}",
+                        tokens_in=i, tokens_out=2 * i, cost=i / 100, error=i % 5 == 0,
+                        attributes=json.dumps({"gen_ai.system": f"p{i % 2}", "exception.type": f"E{i % 3}", "exception.message": f"msg{i % 4}"})))
+    for chunk in (spans[:30], spans[20:60], spans[50:]):  # overlapping re-sends
+        store.upsert_spans(1, chunk)
+    edited = [sp(5, 1, T0, semantic_kind="agent", name="invoke_agent moved", attributes=json.dumps({"gen_ai.agent.name": "moved"}), error=True)]
+    store.upsert_spans(1, edited)  # a changed span: the old key must give its run back
+    inc = _dump_new_rollups(store, 1)
+    store.rebuild_rollups(1)
+    rebuilt = _dump_new_rollups(store, 1)
+    assert inc["rollup_model"] and inc["rollup_agent"] and inc["rollup_error"]  # the tables are populated
+    # integer columns must match exactly; cost/dur_ms are sums, so compare them with a tolerance
+    def norm(rows):
+        return [tuple(round(v, 6) if isinstance(v, float) else v for v in r) for r in rows]
+    assert norm(inc["rollup_model"]) == norm(rebuilt["rollup_model"])
+    assert norm(inc["rollup_agent"]) == norm(rebuilt["rollup_agent"])
+    assert norm(inc["rollup_error"]) == norm(rebuilt["rollup_error"])
 
 
 # -- compression -------------------------------------------------------------------------------------

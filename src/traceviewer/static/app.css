@@ -755,3 +755,15 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .cvdel{position:absolute;top:-6px;opacity:0;border:1px solid var(--bd);background:var(--surface);border-radius:50%;width:20px;height:20px;line-height:16px;padding:0;font-size:13px;cursor:pointer;color:var(--muted)}
 .cvturn.user .cvdel{left:-6px}.cvturn.assistant .cvdel{right:-6px}.cvturn.editable:hover .cvdel,.cvdel:focus{opacity:1}.cvdel:hover{color:var(--danger);border-color:var(--danger)}
 .cvturn.editable .cvcol{position:relative}
+/* Annotation queues */
+.annlist{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}.card.annagent{flex-direction:row;align-items:center;gap:10px;text-decoration:none;color:var(--text)}.card.annagent:hover{border-color:var(--accent)}
+.annhead{margin-top:22px}.anncv{padding:14px;display:flex;flex-direction:column;gap:10px;margin-right:0}.anncv .msg.user{align-self:flex-end;max-width:80%}.anncv .msg.asst{max-width:85%}
+.anncv .bubble{border:1px solid var(--bd);border-radius:12px;padding:8px 12px;white-space:pre-wrap}.anncv .msg.user .bubble{background:var(--hover)}.anncv pre{white-space:pre-wrap;font-size:12px}
+.annform{display:flex;align-items:center;gap:10px;margin-top:14px;padding:12px;flex-wrap:wrap}.annform input[name=comment]{flex:1;min-width:200px}
+.annpass,.annfail{border:0;border-radius:6px;padding:6px 16px;color:#fff;cursor:pointer}.annpass{background:#1f9d55}.annfail{background:var(--danger)}
+.pill.ok{color:#1a8a4a;border-color:rgba(31,157,85,.5);background:rgba(31,157,85,.12)}
+/* SLOs */
+.sloform{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;padding:14px;margin-bottom:14px}.sloform label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.budget{display:inline-block;width:110px;height:6px;border-radius:3px;background:var(--hover,#eee);vertical-align:middle;margin-right:8px;overflow:hidden}.budget i{display:block;height:100%;background:#1f9d55}
+.pill.slo-healthy{color:#1a8a4a;border-color:rgba(31,157,85,.5)}.pill.slo-at-risk{color:#b45309;border-color:rgba(245,158,11,.6)}.pill.slo-burning,.pill.slo-breached{color:var(--danger);border-color:var(--danger)}
+.annform button.annpass,.annform button.annfail{border:0;color:#fff;font-weight:600}.annform button.annpass{background:#1f9d55}.annform button.annfail{background:var(--danger)}.annform button.annpass:hover,.annform button.annfail:hover{filter:brightness(.92)}

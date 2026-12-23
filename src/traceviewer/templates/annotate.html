@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block title %}Annotate {{ agent }} - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage annpage">
+<p class="muted" style="margin:0 0 6px"><a href="{{ base }}/annotations{{ tq }}">Annotation queues</a> / {{ agent }}</p>
+<div class="ahead"><h1>{{ agent }}</h1><span class="muted">Run {{ i + 1 }} of {{ n }} (last 7 days)</span><span class="grow"></span>
+{% if i > 0 %}<a class="docsbtn" href="{{ base }}/annotations/agent/{{ agent|urlencode }}{{ tq }}{{ '&' if tq else '?' }}i={{ i - 1 }}">Previous</a>{% endif %}
+{% if i + 1 < n %}<a class="docsbtn" href="{{ base }}/annotations/agent/{{ agent|urlencode }}{{ tq }}{{ '&' if tq else '?' }}i={{ i + 1 }}">Next</a>{% endif %}
+<a class="docsbtn" href="{{ base }}/traces/{{ run.trace_id }}{{ tq }}">Open trace</a></div>
+<p class="muted small">{{ run.start_ns|when }} · {{ (run.duration_ms or 0)|round(0)|int }} ms · {{ (run.cost or 0)|usd }}{% if run.errors %} · <span class="err">{{ run.errors }} error{{ 's' if run.errors != 1 }}</span>{% endif %}</p>
+<div class="tcard anncv">{% for c in cards %}{% if c.kind == "system" %}<details class="sys"><summary>System prompt</summary><pre>{{ c.text }}</pre></details>
+{% elif c.kind == "user" %}<div class="msg user"><div class="bubble">{{ c.text|trim }}</div></div>
+{% elif c.kind == "thinking" %}<details class="think"><summary>Thinking</summary><div class="bubble">{{ c.text or "(empty)" }}</div></details>
+{% elif c.kind == "tool" %}<details class="tcard{{ ' err' if c.err }}"><summary><b>{{ c.name }}</b> <span class="argp">{{ c.args|tojson|truncate(80, true) if c.args is not none else "" }}</span></summary><pre>{{ c.result|tojson if c.has_result else "" }}</pre></details>
+{% else %}<div class="msg asst"><div class="bubble">{{ c.text|trim }}</div></div>{% endif %}
+{% else %}<p class="empty">No conversation recorded for this run.</p>{% endfor %}</div>
+{% if can_write %}<form method="post" action="{{ base }}/annotations/agent/{{ agent|urlencode }}/rate{{ tq }}" class="card annform"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="trace_id" value="{{ run.trace_id }}"><input type="hidden" name="i" value="{{ i }}">
+<b>Was this run good?</b>{% if current %}<span class="muted small">Your verdict: <span class="pill {{ 'ok' if current.value else 'err' }}">{{ 'Pass' if current.value else 'Fail' }}</span></span>{% endif %}
+<input name="comment" maxlength="2000" placeholder="Comment (optional)" aria-label="Comment" value="{{ current.comment if current and current.comment else '' }}">
+<button type="submit" name="verdict" value="pass" class="annpass">Pass</button><button type="submit" name="verdict" value="fail" class="annfail">Fail</button></form>{% endif %}
+</section>{% endblock %}

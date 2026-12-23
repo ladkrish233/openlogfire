@@ -259,6 +259,18 @@ CREATE TABLE IF NOT EXISTS probes (
     created_at INTEGER NOT NULL,
     UNIQUE (project_id, name)
 );
+CREATE TABLE IF NOT EXISTS slos (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    service TEXT NOT NULL DEFAULT '',
+    target REAL NOT NULL,
+    threshold_ms REAL,
+    window_days INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (project_id, name)
+);
 CREATE TABLE IF NOT EXISTS log_records (
     project_id INTEGER NOT NULL,
     ts_ns INTEGER NOT NULL,
@@ -1043,6 +1055,21 @@ class Store:
                     out.append({**dict(r), "trace_id": r["trace_id"].hex(), "span_id": r["span_id"].hex() if r["span_id"] else None})
         return out
 
+    def recent_scores(self, project_id: int, name: str, limit: int = 100) -> list[dict]:
+        """Newest scores with this name across the project's shards (newest month first), at most ``limit``."""
+        out: list[dict] = []
+        for m in sorted(self.months(project_id), reverse=True):
+            conn = POOL.reader(self.path_of(project_id, m))
+            if conn is None:
+                continue
+            for r in conn.execute("SELECT id, trace_id, span_id, name, data_type, value, label, comment, source, author, created_at "
+                                  "FROM score WHERE name = ? ORDER BY created_at DESC, id DESC LIMIT ?", (name, limit - len(out))):
+                out.append({**dict(r), "trace_id": r["trace_id"].hex(), "span_id": r["span_id"].hex() if r["span_id"] else None})
+            if len(out) >= limit:
+                break
+        out.sort(key=lambda x: (-x["created_at"], -x["id"]))
+        return out[:limit]
+
     def delete_score(self, project_id: int, trace_id: bytes, score_id: int) -> bool:
         for m in self._trace_months(project_id, trace_id):
             path = self.path_of(project_id, m)
@@ -1118,7 +1145,7 @@ class Store:
             c.execute("DELETE FROM dashboards WHERE project_id = ?", (project_id,))
             for t in ("prompt_versions", "prompt_labels"):
                 c.execute(f"DELETE FROM {t} WHERE prompt_id IN (SELECT id FROM prompts WHERE project_id = ?)", (project_id,))
-            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records"):
+            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos"):
                 c.execute(f"DELETE FROM {t} WHERE project_id = ?", (project_id,))
 
     def cleanup(self, retention_days: int | None = None, max_bytes: int | None = None, now_ms: int | None = None,

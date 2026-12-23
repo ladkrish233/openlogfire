@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block title %}Annotation queues - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage">
+<div class="ahead"><h1>Annotation queues</h1><span class="grow"></span></div>
+<h2 class="sech">Quick annotate</h2><p class="adesc">Open an agent's recent runs without creating a queue.</p>
+{% if agents %}<div class="cards annlist">{% for a in agents %}<a class="card agent annagent" href="{{ base }}/annotations/agent/{{ a.agent|urlencode }}{{ tq }}"><span class="avatar" style="--h:{{ a.agent|hue }}">{{ (a.agent or "?")[:2]|upper }}</span><span><b>{{ a.agent }}</b><br><span class="muted small">{{ a.runs }} runs (7d)</span></span></a>{% endfor %}</div>
+{% else %}<div class="tcard"><div class="aempty plain"><h2>No agent runs in the last 7 days</h2><p>Agents appear here once they send runs.</p></div></div>{% endif %}
+<div class="ahead annhead"><h2 class="sech">Recent annotations</h2><span class="grow"></span>
+<form method="get" action="{{ base }}/annotations{{ tq }}">{% if scope.token %}<input type="hidden" name="token" value="{{ scope.token }}">{% endif %}<select name="verdict" data-autosubmit aria-label="Verdict"><option value="">All verdicts</option><option value="pass"{% if verdict == 'pass' %} selected{% endif %}>Pass</option><option value="fail"{% if verdict == 'fail' %} selected{% endif %}>Fail</option></select></form></div>
+{% if recent %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Verdict</th><th>Comment</th><th>Reviewer</th><th>Trace</th><th class="r">When</th></tr></thead><tbody>
+{% for r in recent %}<tr><td><span class="pill {{ 'ok' if r.value else 'err' }}">{{ 'Pass' if r.value else 'Fail' }}</span></td><td>{{ r.comment or "" }}</td><td class="muted">{{ r.author or "-" }}</td><td><a class="mono" href="{{ base }}/traces/{{ r.trace_id }}{{ tq }}">{{ r.trace_id[:12] }}</a></td><td class="r muted">{{ (r.created_at * 1000000000)|when }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><h2>No annotations yet</h2><p>Annotations appear here after a reviewer rates a run.</p></div></div>{% endif %}
+</section>{% endblock %}

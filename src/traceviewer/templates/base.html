@@ -61,9 +61,9 @@
 <details class="ngrp" open><summary class="ngroup"><span class="t">AI Runtime</span><svg class="ic chv" aria-hidden="true"><use href="#i-chev"/></svg></summary>
 {{ nav(b ~ '/prompts' ~ tq, 'Prompts', 'prompts', path.startswith(b ~ '/prompts')) }}</details>
 <details class="ngrp" open><summary class="ngroup"><span class="t">AI Evaluations</span><svg class="ic chv" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-{{ nav(b ~ '/datasets' ~ tq, 'Datasets & experiments', 'datasets', path.startswith(b ~ '/datasets') or path.startswith(b ~ '/experiments')) }}{{ nav(b ~ '/evals' ~ tq, 'Live monitoring', 'evals', path.startswith(b ~ '/evals')) }}</details>
+{{ nav(b ~ '/datasets' ~ tq, 'Datasets & experiments', 'datasets', path.startswith(b ~ '/datasets') or path.startswith(b ~ '/experiments')) }}{{ nav(b ~ '/evals' ~ tq, 'Live monitoring', 'evals', path.startswith(b ~ '/evals')) }}{{ nav(b ~ '/annotations' ~ tq, 'Annotation queues', 'prompts', path.startswith(b ~ '/annotations')) }}</details>
 <details class="ngrp" open><summary class="ngroup"><span class="t">Reliability</span><svg class="ic chv" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-{{ nav(b ~ '/infrastructure?tab=api' ~ tq|replace('?', '&'), 'API health', 'server', path.startswith(b ~ '/infrastructure') and request.query_params.get('tab') == 'api') }}{{ nav(b ~ '/alerts' ~ tq, 'Alerts', 'alerts', path.startswith(b ~ '/alerts')) }}</details></nav>{% endif %}
+{{ nav(b ~ '/infrastructure?tab=api' ~ tq|replace('?', '&'), 'API health', 'server', path.startswith(b ~ '/infrastructure') and request.query_params.get('tab') == 'api') }}{{ nav(b ~ '/slos' ~ tq, 'SLOs', 'evals', path.startswith(b ~ '/slos')) }}{{ nav(b ~ '/alerts' ~ tq, 'Alerts', 'alerts', path.startswith(b ~ '/alerts')) }}</details></nav>{% endif %}
 {% elif section is defined and org %}{% set sb = '/o/' ~ org.org_slug ~ '/settings/' %}
 <a class="nl back" href="/o/{{ org.org_slug }}/" title="Main menu"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg><span class="t">Main menu</span></a>
 <nav class="navs" aria-label="Settings"><div class="ngroup2"><span class="t">Org: {{ org.org_name }}</span></div>

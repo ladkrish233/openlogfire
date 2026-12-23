@@ -305,3 +305,58 @@ def test_services_and_error_tracking_pages(tmp_path):
     assert "ValueError" in c.get(f"{base}/issues?window=all").text  # Logfire's URL for the same page
     assert "ValueError" in err and "&lt;b&gt;bad&lt;/b&gt;" in err and "<b>bad</b>" not in err
     s.app.state.ingest.stop()
+
+
+def test_annotation_queue_rates_runs_one_verdict_per_reviewer(srv):
+    from tenancy_helpers import csrf_of
+    _agent_world(srv)
+    a = srv.login("a@x.io")
+    base = "/o/acme/p/app/annotations"
+    page = a.get(base).text
+    assert "Quick annotate" in page and "support-bot" in page and "2 runs (7d)" in page and "No annotations yet" in page and "&lt;script&gt;" in page
+    run = a.get(f"{base}/agent/support-bot")
+    assert run.status_code == 200 and "Run 1 of 2" in run.text and "Was this run good?" in run.text
+    tid = run.text.split('name="trace_id" value="')[1].split('"')[0]
+    post = lambda **d: a.post(f"{base}/agent/support-bot/rate", data={"csrf": csrf_of(a.get("/account").text), "trace_id": tid, "i": "0", **d})
+    r = post(verdict="fail", comment="wrong answer")
+    assert r.status_code == 303 and r.headers["location"].endswith("i=1")
+    assert post(verdict="pass").status_code == 303  # changing my mind replaces the verdict
+    scores = [s for s in srv.store.list_scores(srv.pid, bytes.fromhex(tid)) if s["name"] == "annotation"]
+    assert len(scores) == 1 and scores[0]["value"] in (1, True)
+    listed = a.get(base).text
+    assert "No annotations yet" not in listed and "Pass</span>" in listed
+    assert "Pass</span>" not in a.get(base, params={"verdict": "fail"}).text
+    assert post(verdict="maybe").status_code == 422
+    assert a.get(f"{base}/agent/nobody").status_code == 404
+    assert "Run 2 of 2" in a.get(f"{base}/agent/support-bot", params={"i": 99}).text  # past the end: the last run
+
+
+def test_slos_compute_budget_and_burn_and_alert_once(srv, monkeypatch):
+    from tenancy_helpers import csrf_of
+    from traceviewer import infra, slos
+    # 10 requests in the last hour on "api": 2 failed, 3 slower than 100 ms
+    T = time.time_ns()
+    spans = []
+    for i in range(10):
+        start = T - (500 + i) * 10**6
+        spans.append(sp(500 + i, trace=500 + i, name="GET /x", now=T, service_name="api", error=i < 2, end_ns=start + (200 if i in (7, 8, 9) else 50) * 10**6))
+    srv.store.upsert_spans(srv.pid, spans)
+    a = srv.login("a@x.io")
+    assert "No SLOs yet" in a.get("/o/acme/p/app/slos").text
+    form = lambda path, **d: a.post(path, data={"csrf": csrf_of(a.get("/account").text), **d})
+    assert form("/o/acme/p/app/slos", name="api up", kind="availability", target="99", service="api", window_days="30").status_code == 303
+    assert form("/o/acme/p/app/slos", name="api fast", kind="latency", target="90", threshold_ms="100", service="api", window_days="7").status_code == 303
+    assert form("/o/acme/p/app/slos", name="bad", kind="latency", target="90", window_days="7").status_code == 422  # latency needs a threshold
+    assert form("/o/acme/p/app/slos", name="bad2", kind="availability", target="100", window_days="7").status_code == 422
+    by = {s["name"]: slos.status(srv.store, srv.pid, s) for s in slos.list_all(srv.store, srv.pid)}
+    up, fast = by["api up"], by["api fast"]
+    assert (up["total"], up["bad"]) == (10, 2) and round(up["sli"]) == 80 and up["budget_left"] < 0 and up["state"] == "breached"
+    assert (fast["total"], fast["bad"]) == (10, 3) and fast["budget_left"] < 0 and round(fast["burn_1h"], 1) == 3.0
+    page = a.get("/o/acme/p/app/slos").text
+    assert "api up" in page and "breached" in page and "80.00%" in page
+    sent = []
+    monkeypatch.setattr(infra.alerts, "_enqueue", lambda store, pid, rid, event, payload, now, hook_id=None: sent.append(event) or [1])
+    assert slos.sweep(srv.store, time.time()) == 2 and set(sent) == {"slo.budget_spent"}
+    assert slos.sweep(srv.store, time.time() + 60) == 0  # cooldown: not again right away
+    sid = by["api up"]["id"]
+    assert form(f"/o/acme/p/app/slos/{sid}/delete").status_code == 303 and form(f"/o/acme/p/app/slos/{sid}/delete").status_code == 404

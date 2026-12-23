@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% block title %}SLOs - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage">
+<div class="ahead"><h1>SLOs</h1><span class="grow"></span>{% if can_admin %}<button type="button" class="primarybtn" data-toggle="#new-slo"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New SLO</button>{% endif %}</div>
+<p class="adesc">Availability or latency targets for your requests. You get the error budget left, the burn rate over the last hour, and an alert on your notification channels when the budget burns fast or runs out.</p>
+{% if can_admin %}<form method="post" action="{{ base }}/slos{{ tq }}" class="card panelform sloform" id="new-slo" hidden><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name <input name="name" required maxlength="100" placeholder="Checkout availability"></label>
+<label>Type <select name="kind"><option value="availability">Availability (requests without an error)</option><option value="latency">Latency (requests at or under a threshold)</option></select></label>
+<label>Target % <input name="target" required inputmode="decimal" value="99.5" size="6"></label>
+<label>Latency threshold ms <input name="threshold_ms" inputmode="decimal" placeholder="for latency SLOs" size="8"></label>
+<label>Service <input name="service" placeholder="all services" maxlength="200"></label>
+<label>Window <select name="window_days"><option value="30">30 days</option><option value="7">7 days</option></select></label>
+<button type="submit" class="primarybtn">Create SLO</button></form>{% endif %}
+{% if rows %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>SLO</th><th>Status</th><th class="r">Good</th><th class="r">Target</th><th>Error budget left</th><th class="r">Burn (1h)</th><th class="r">Requests</th><th></th></tr></thead><tbody>
+{% for s in rows %}<tr><td><b>{{ s.name }}</b><div class="muted small">{{ s.kind }}{% if s.kind == 'latency' %} &le; {{ s.threshold_ms|round(0)|int }} ms{% endif %} · {{ s.service or 'all services' }} · {{ s.window_days }} days</div></td>
+<td><span class="pill slo-{{ s.state|replace(' ', '-') }}">{{ s.state }}</span></td>
+<td class="r">{{ "%.2f%%"|format(s.sli) if s.sli is not none else "-" }}</td><td class="r">{{ s.target }}%</td>
+<td><div class="budget"><i style="width:{{ [[s.budget_left, 0]|max, 100]|min }}%"></i></div><span class="small {{ 'err' if s.budget_left < 0 }}">{{ "%.0f"|format(s.budget_left) }}%</span></td>
+<td class="r{{ ' err' if s.burn_1h >= fast }}">{{ "%.1f"|format(s.burn_1h) }}x</td><td class="r">{{ s.total }}</td>
+<td class="r">{% if can_admin %}<form method="post" action="{{ base }}/slos/{{ s.id }}/delete{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="linkbtn" title="Delete SLO">Delete</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.5V8l2.5 1.5"/></svg><h2>No SLOs yet</h2><p>Define availability or latency targets, get burn-rate alerts, and track error-budget consumption.</p>{% if can_admin %}<button type="button" class="primarybtn" data-toggle="#new-slo">New SLO</button>{% endif %}</div></div>{% endif %}
+</section>{% endblock %}

@@ -6,7 +6,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from . import dockerwatch, infra
+from . import dockerwatch, infra, slos
 from .api import get_store
 from .auth import Scope, need, read_form, resolve_scope, ui_scope
 from .store import Store
@@ -77,3 +77,30 @@ async def remove_probe(request: Request, probe_id: int, store: Store = Depends(g
     if not infra.delete_probe(store, scope.project_id, probe_id):
         raise HTTPException(404, "probe not found")
     return _go(scope, "api")
+
+
+@router.get("/slos", response_class=HTMLResponse)
+def slos_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    rows = [slos.status(store, scope.project_id, s) for s in slos.list_all(store, scope.project_id)]
+    return templates.TemplateResponse(request, "slos.html", {"theme": _theme(theme), "rows": rows, "can_admin": role_at_least(scope.role, "admin"),
+                                                             "fast": slos.FAST_BURN})
+
+
+@router.post("/slos")
+async def add_slo(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "admin")
+    d = await read_form(request)
+    try:
+        slos.create(store, scope.project_id, d)
+    except slos.SloError as e:
+        raise HTTPException(e.status, str(e)) from None
+    return RedirectResponse(f"{scope.base}/slos{scope.tq}", 303)
+
+
+@router.post("/slos/{slo_id}/delete")
+async def delete_slo(request: Request, slo_id: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "admin")
+    await read_form(request)
+    if not slos.delete(store, scope.project_id, slo_id):
+        raise HTTPException(404, "SLO not found")
+    return RedirectResponse(f"{scope.base}/slos{scope.tq}", 303)

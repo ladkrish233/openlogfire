@@ -166,7 +166,9 @@ def open_writer(path: str) -> sqlite3.Connection:
 def upgrade(conn: sqlite3.Connection) -> None:
     """Create or upgrade the shard schema in the caller's transaction. Idempotent. A version 1 shard gets the new
     tables, the user_id column and one backfill pass over its spans (identity, tool rollup); a version 2 shard
-    gets the v3 rollup columns (dur_ms, error_traces) and their backfills."""
+    gets the v3 rollup columns (dur_ms, error_traces), their backfills, and the rollup_model/agent/error tables
+    filled from the existing span rows — so the >=24h summary pages show pre-upgrade data without a manual
+    rebuild-rollups."""
     for stmt in _statements(SCHEMA):
         conn.execute(stmt)
     if not any(r[1] == "user_id" for r in conn.execute("PRAGMA table_info(trace_summary)")):
@@ -178,6 +180,11 @@ def upgrade(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE rollup_hourly ADD COLUMN error_traces INTEGER NOT NULL DEFAULT 0")
         rollup.backfill_dur_ms(conn)
         rollup.rebuild_error_traces(conn)
+        # the three new summary tables are created empty by SCHEMA above; fill them from the existing
+        # span rows so the >=24h pages show pre-upgrade data without a manual rebuild-rollups
+        rollup.rebuild_model(conn)
+        rollup.rebuild_agent(conn)
+        rollup.rebuild_error(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_ts_user ON trace_summary (user_id, start_ns DESC) WHERE user_id IS NOT NULL")
 
 

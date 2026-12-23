@@ -19,7 +19,7 @@ from traceviewer import rollup, sqlquery
 from traceviewer.ingest import Ingestor, decode_request
 from traceviewer.jobs import BadJob, JobRunner
 from traceviewer.models import Span, TraceFilter
-from traceviewer.partition import POOL, month_of_ns
+from traceviewer.partition import POOL, SHARD_VERSION, month_of_ns
 from traceviewer.spanstore import SpanStore
 from traceviewer.store import Store, pack_content, unpack_content
 
@@ -334,6 +334,62 @@ def test_new_rollup_tables_incremental_equal_rebuilt(store):
     assert norm(inc["rollup_model"]) == norm(rebuilt["rollup_model"])
     assert norm(inc["rollup_agent"]) == norm(rebuilt["rollup_agent"])
     assert norm(inc["rollup_error"]) == norm(rebuilt["rollup_error"])
+
+
+def _snapshot_rollups(path: str) -> dict[str, list]:
+    """The five rollup tables of one shard, read straight from the file (columns named explicitly so the
+    v2->v3 ALTER TABLE column reordering cannot make the two snapshots disagree on shape)."""
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    rh = "hour, service, model, user_id, tag, spans, traces, errors, tokens_in, tokens_out, cost, dur_ms, error_traces, " + \
+         ", ".join(f"h{i}" for i in range(rollup.N_BUCKETS))
+    out = {"rollup_hourly": [tuple(r) for r in con.execute(f"SELECT {rh} FROM rollup_hourly ORDER BY hour, service, model, user_id, tag")]}
+    for t in ("rollup_model", "rollup_agent", "rollup_error"):
+        out[t] = [tuple(r) for r in con.execute(f"SELECT * FROM {t} ORDER BY 1, 2, 3, 4")]
+    con.close()
+    return out
+
+
+def test_v2_shard_upgrade_backfills_the_new_rollups(tmp_path):
+    """A shard written before v3 (no dur_ms/error_traces, no rollup_model/agent/error) is upgraded when the
+    viewer opens it, and the backfill reproduces exactly what the write path had computed — so the >=24h summary
+    pages show the pre-upgrade data without a manual rebuild-rollups. This is the shard-upgrade half of the
+    equivalence bar: upgraded rollups == the rollups a fresh write path produces for the same spans."""
+    st = Store(tmp_path / "traces.db")
+    st.upsert_spans(1, [
+        sp(1, 1, semantic_kind="agent", name="invoke_agent alpha", attributes=json.dumps({"gen_ai.agent.name": "alpha"})),
+        sp(1, 2, T0 + 10**6, parent=1, semantic_kind="llm", name="chat", model="gpt-4o", tokens_in=10, tokens_out=5, cost=0.001,
+           end_ns=T0 + 3 * 10**9, attributes=json.dumps({"gen_ai.system": "openai"})),
+        sp(2, 1, semantic_kind="agent", name="invoke_agent beta", attributes=json.dumps({"gen_ai.agent.name": "beta"})),
+        sp(2, 2, T0 + 10**6, parent=1, semantic_kind="llm", name="chat", model="claude-3", error=True, tokens_in=7, tokens_out=3, cost=0.002,
+           end_ns=T0 + 4 * 10**9, attributes=json.dumps({"gen_ai.system": "anthropic", "exception.type": "ValueError", "exception.message": "boom"})),
+    ])
+    path = st.partitions(1)[0]["path"]
+    st.close()
+    before = _snapshot_rollups(path)
+    assert before["rollup_model"] and before["rollup_agent"] and before["rollup_error"]  # the write path populated them
+    # rewind the shard to v2: drop the three tables and the two v3 columns, as if it had been written pre-v3
+    con = sqlite3.connect(path)
+    for stmt in ("DROP TABLE rollup_model", "DROP TABLE rollup_agent", "DROP TABLE rollup_error",
+                 "ALTER TABLE rollup_hourly DROP COLUMN dur_ms", "ALTER TABLE rollup_hourly DROP COLUMN error_traces",
+                 "PRAGMA user_version = 2"):
+        con.execute(stmt)
+    con.commit()
+    con.close()
+    st = Store(tmp_path / "traces.db")  # opening upgrades every shard
+    assert sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0] == SHARD_VERSION
+    after = _snapshot_rollups(path)
+
+    def norm(rows):
+        return [tuple(round(v, 6) if isinstance(v, float) else v for v in r) for r in rows]
+
+    assert norm(after["rollup_hourly"]) == norm(before["rollup_hourly"])
+    assert norm(after["rollup_model"]) == norm(before["rollup_model"])
+    assert norm(after["rollup_agent"]) == norm(before["rollup_agent"])
+    assert norm(after["rollup_error"]) == norm(before["rollup_error"])
+    # and the summary reads the pages use now return the data instead of nothing
+    lo, hi = T0 // 10**9 - 3600, T0 // 10**9 + 7200
+    assert st.summary_models(1, lo, hi) and st.summary_agents(1, lo, hi, 86400)[0] and st.summary_errors(1, lo, hi)
+    st.close()
 
 
 # -- compression -------------------------------------------------------------------------------------

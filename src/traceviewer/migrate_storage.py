@@ -126,6 +126,10 @@ def _catalog_additions(conn: sqlite3.Connection) -> None:
         if not _has_col(conn, "projects", col):
             with contextlib.suppress(sqlite3.OperationalError):  # a concurrent opener added it first
                 conn.execute(f"ALTER TABLE projects ADD COLUMN {col} INTEGER")
+    # backfill project_retention from the legacy projects columns, once (INSERT OR IGNORE: idempotent on the PK)
+    conn.execute("""INSERT OR IGNORE INTO project_retention (project_id, days, error_days)
+                    SELECT id, retention_days, retention_error_days FROM projects
+                    WHERE retention_days IS NOT NULL OR retention_error_days IS NOT NULL""")
     conn.execute("INSERT OR IGNORE INTO organizations (id, name, slug) VALUES (?, 'local', 'local')", (DEFAULT_ORG_ID,))
     conn.execute("INSERT OR IGNORE INTO projects (id, org_id, name, slug, created_at) VALUES (?, ?, 'default', 'default', ?)",
                  (DEFAULT_PROJECT_ID, DEFAULT_ORG_ID, int(time.time())))

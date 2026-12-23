@@ -64,6 +64,12 @@ CREATE TABLE IF NOT EXISTS projects (
     retention_error_days INTEGER,
     UNIQUE (org_id, slug)
 );
+CREATE TABLE IF NOT EXISTS project_retention (
+    project_id INTEGER PRIMARY KEY,
+    days INTEGER,
+    error_days INTEGER,
+    max_bytes INTEGER
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS tokens (
     id INTEGER PRIMARY KEY,
     project_id INTEGER NOT NULL REFERENCES projects(id),
@@ -1185,9 +1191,25 @@ class Store:
         return n
 
     # -- retention -------------------------------------------------------------------------------
-    def set_project_retention(self, project_id: int, days: int | None, error_days: int | None = None) -> None:
+    def set_project_retention(self, project_id: int, days: int | None, error_days: int | None = None,
+                              max_bytes: int | None = None) -> None:
+        """Set a project's retention. Writes the project_retention table (source of truth) and keeps the
+        legacy projects columns in sync so an older build (or a rollback) still reads the same values."""
         with self.catalog() as c:
             c.execute("UPDATE projects SET retention_days = ?, retention_error_days = ? WHERE id = ?", (days, error_days, project_id))
+            c.execute("""INSERT INTO project_retention (project_id, days, error_days, max_bytes) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(project_id) DO UPDATE SET days = excluded.days, error_days = excluded.error_days,
+                        max_bytes = excluded.max_bytes""", (project_id, days, error_days, max_bytes))
+
+    def project_retention(self, project_id: int) -> tuple[int | None, int | None, int | None]:
+        """(days, error_days, max_bytes) configured for a project; None means 'use the server default'.
+        The project_retention table is the source of truth; the legacy projects columns are the fallback."""
+        with self.catalog() as c:
+            row = c.execute("SELECT days, error_days, max_bytes FROM project_retention WHERE project_id = ?", (project_id,)).fetchone()
+            if row is not None:
+                return row[0], row[1], row[2]
+            legacy = c.execute("SELECT retention_days, retention_error_days FROM projects WHERE id = ?", (project_id,)).fetchone()
+            return (None, None, None) if legacy is None else (legacy[0], legacy[1], None)
 
     def drop_project_data(self, project_id: int) -> None:
         """Remove every shard of a project (the project was deleted)."""
@@ -1203,7 +1225,7 @@ class Store:
             c.execute("DELETE FROM mvars WHERE project_id = ?", (project_id,))
             for t in ("prompt_versions", "prompt_labels"):
                 c.execute(f"DELETE FROM {t} WHERE prompt_id IN (SELECT id FROM prompts WHERE project_id = ?)", (project_id,))
-            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos", "rum_events", "frontend_apps", "sandbox_runs", "sandbox_projects"):
+            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos", "rum_events", "frontend_apps", "sandbox_runs", "sandbox_projects", "project_retention"):
                 c.execute(f"DELETE FROM {t} WHERE project_id = ?", (project_id,))
 
     def cleanup(self, retention_days: int | None = None, max_bytes: int | None = None, now_ms: int | None = None,
@@ -1223,24 +1245,34 @@ class Store:
 
         A shard whose whole month is older than the cutoff is dropped as a file (fast, no row work). Row-level
         deletes happen only for a month the cutoff falls inside, or when error traces outlive normal ones, and
-        run in short transactions (the writer is never locked for long). Per-project settings override the
-        arguments. ``max_bytes`` then drops the oldest shards not written for ``min_idle_s`` seconds (a shard
-        that is being written is trimmed row by row instead) until the total fits."""
+        run in short transactions (the writer is never locked for long). Per-project settings come from the
+        project_retention table (the legacy projects columns are the fallback), then the arguments as the
+        server default. A per-project ``max_bytes`` is enforced after the day-based pass; the server-wide
+        ``max_bytes`` then drops the oldest shards not written for ``min_idle_s`` seconds (a shard that is
+        being written is trimmed row by row instead) until the total fits."""
         now = (now_ms if now_ms is not None else _now_ms()) * 10**6
         removed = 0
         self._reconcile()
         with self.catalog() as c:
-            projects = {r[0]: (r[1], r[2]) for r in c.execute("SELECT id, retention_days, retention_error_days FROM projects")}
+            tbl = {r[0]: (r[1], r[2], r[3]) for r in c.execute("SELECT project_id, days, error_days, max_bytes FROM project_retention")}
+            col = {r[0]: (r[1], r[2]) for r in c.execute("SELECT id, retention_days, retention_error_days FROM projects")}
+        caps = {}
         for pid in {p["project_id"] for p in self.partitions()}:
-            days, err_days = projects.get(pid, (None, None))
+            t, lg = tbl.get(pid), col.get(pid, (None, None))
+            days, err_days, cap = t if t is not None else (lg[0], lg[1], None)
             days = days if days is not None else retention_days
             err_days = err_days if err_days is not None else retention_error_days
+            if cap is not None:
+                caps[pid] = cap
             if days is None:
                 continue
             cut_n = now - days * DAY_NS
             cut_e = now - max(err_days if err_days is not None else days, days) * DAY_NS
             for m in sorted(self.months(pid)):
                 removed += self._retain_shard(pid, m, cut_n, cut_e, min_idle_s)
+        # per-project byte caps (issue #27 step A): whole old shards first, then trim the oldest live shard
+        for pid, cap in caps.items():
+            removed += self._enforce_max_bytes(cap, min_idle_s, pid)
         if max_bytes is not None:
             removed += self._enforce_max_bytes(max_bytes, min_idle_s)
         return removed
@@ -1324,28 +1356,44 @@ class Store:
             total += self._used(conn) if conn is not None else p["bytes"]
         return total
 
-    def _enforce_max_bytes(self, max_bytes: int, min_idle_s: float) -> int:
+    def _project_bytes(self, pid: int, used: bool = False) -> int:
+        """Bytes of one project's shards: on disk (files and WAL), or only live pages (``used``)."""
+        total = 0
+        for p in self.partitions(pid):
+            conn = POOL.reader(p["path"]) if used else None
+            total += self._used(conn) if conn is not None else p["bytes"]
+        return total
+
+    def _enforce_max_bytes(self, max_bytes: int, min_idle_s: float, pid: int | None = None) -> int:
         """Drop the oldest shards that are not live (live = current or previous month AND written within
-        ``min_idle_s``) until the total fits. If only live shards remain, trim the oldest traces of the oldest."""
+        ``min_idle_s``) until the total fits. If only live shards remain, trim the oldest traces of the oldest.
+        With ``pid``, only that project's shards count toward the cap and are trimmed."""
         removed = 0
         live_from = add_months(month_of_ns(time.time_ns()), -1)
-        while self._total_bytes() > max_bytes:
-            parts = sorted(self.partitions(), key=lambda p: (p["month"], p["project_id"]))
-            if not parts:
+
+        def parts():
+            return self.partitions(pid) if pid is not None else self.partitions()
+
+        def total(used=False):
+            return self._project_bytes(pid, used) if pid is not None else self._total_bytes(used)
+
+        while total() > max_bytes:
+            ps = sorted(parts(), key=lambda p: (p["month"], p["project_id"]))
+            if not ps:
                 break
-            victim = next((p for p in parts if p["month"] < live_from or self._idle(p["path"], min_idle_s)), None)
+            victim = next((p for p in ps if p["month"] < live_from or self._idle(p["path"], min_idle_s)), None)
             if victim is not None:
                 removed += self._drop_shard(victim["project_id"], victim["month"])
                 continue
-            if self._total_bytes(used=True) <= max_bytes:
+            if total(used=True) <= max_bytes:
                 break  # trimmed rows free pages inside the files; they are reused, the files stop growing
-            p = parts[0]
+            p = ps[0]
             conn = POOL.reader(p["path"])
             n_traces = conn.execute("SELECT COUNT(*) FROM trace_summary").fetchone()[0] if conn is not None else 0
             if n_traces == 0:
                 removed += self._drop_shard(p["project_id"], p["month"])
                 continue
-            budget = max(self._used(conn) - (self._total_bytes(used=True) - max_bytes), 0)
+            budget = max(self._used(conn) - (total(used=True) - max_bytes), 0)
             removed += self._delete_rows(p["project_id"], p["month"], "1", (), vacuum=False,
                                          chunk=max(1, min(200, n_traces // 20)), budget_bytes=budget)
         return removed

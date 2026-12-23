@@ -15,6 +15,7 @@ from .jobs import BadJob
 
 logger = logging.getLogger(__name__)
 EVAL_RETRY_S = 300  # an eval whose last run failed waits this long (a dead judge endpoint must not make a job every tick)
+RETENTION_INTERVAL_S = 3600  # the scheduler enforces per-project retention at most once per hour (issue #27 step A)
 
 
 class Scheduler:
@@ -22,6 +23,7 @@ class Scheduler:
         self.store, self.get_jobs, self.interval_s = store, get_jobs, interval_s
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._next_retention = 0.0  # due on the first tick, then at most hourly
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._loop, name="scheduler", daemon=True)
@@ -38,7 +40,8 @@ class Scheduler:
 
     def tick(self, now: float | None = None) -> None:
         now = now if now is not None else time.time()
-        for name, step in (("alerts", lambda: alerts.evaluate(self.store, now)), ("deliveries", lambda: alerts.process_deliveries(self.store, now)),
+        for name, step in (("retention", lambda: self._maybe_retention(now)),
+                           ("alerts", lambda: alerts.evaluate(self.store, now)), ("deliveries", lambda: alerts.process_deliveries(self.store, now)),
                            ("evals", lambda: self.sweep_evals(now)),
                            ("gateway health", lambda: gateway.sweep_health(self.store, now)),
                            ("api probes", lambda: infra.sweep_probes(self.store, now)), ("docker", lambda: infra.sweep_docker(self.store, now)), ("slos", lambda: slos.sweep(self.store, now))):
@@ -46,6 +49,15 @@ class Scheduler:
                 step()
             except Exception:
                 logger.exception("scheduler step %s failed", name)
+
+    def _maybe_retention(self, now: float) -> None:
+        """Enforce per-project retention at most once per hour. ``store.cleanup()`` with no arguments reads
+        the project_retention table (the legacy columns are the fallback); it is idempotent and cheap when
+        nothing is expired, so the hourly ``start_cleanup_loop`` and this step can both run safely."""
+        if now < self._next_retention:
+            return
+        self._next_retention = now + RETENTION_INTERVAL_S
+        self.store.cleanup()
 
     def sweep_evals(self, now: float) -> int:
         """Submit a 'new traces' run for each enabled eval with no active run and no recent failure. Returns submitted."""

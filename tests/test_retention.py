@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from traceviewer.models import Span
+from traceviewer.scheduler import Scheduler
 from traceviewer.store import Store
 
 DAY = 86_400 * 10**9
@@ -119,3 +120,32 @@ def test_deleting_a_project_removes_its_retention_row(store):
     store.drop_project_data(5)
     with store.catalog() as c:
         assert c.execute("SELECT COUNT(*) FROM project_retention WHERE project_id = 5").fetchone()[0] == 0
+
+
+# -- the scheduler enforces retention on its tick -----------------------------------------------------
+
+def test_scheduler_tick_enforces_per_project_retention(store):
+    # T0 (2023-11) is far older than any 60-day window, so the scheduler's retention step must drop it
+    store.upsert_spans(1, [sp(1, 1, T0)])
+    store.set_project_retention(1, 60)
+    assert store.list_traces(1)  # present before the scheduler runs
+    Scheduler(store, lambda: None).tick()
+    assert store.list_traces(1) == []  # the retention step enforced the per-project limit
+
+
+def test_scheduler_retention_step_runs_at_most_hourly(store):
+    ran = []
+    real = store.cleanup
+
+    def counting(*a, **k):
+        ran.append(1)
+        return real(*a, **k)
+
+    store.cleanup = counting
+    s = Scheduler(store, lambda: None)
+    s.tick(0)      # first tick: retention is due
+    s.tick(30)     # 30 s later: not due again
+    s.tick(60)
+    assert len(ran) == 1
+    s.tick(3600)   # an hour later: due again
+    assert len(ran) == 2

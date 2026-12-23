@@ -202,6 +202,38 @@ page, an API, and enforcement by the scheduler's cleanup logic (whole old shards
    - viewer role gets 403 on the API and cannot submit the settings form; admin can;
    - the scheduler's retention step runs cleanup (fake clock).
 
+### A1 — status: done (branch `scale`, 2026-12-23)
+
+Implemented in five commits, full suite green after each (876 baseline → **897 passed / 7 skipped /
+1 deselected**; 21 new tests):
+
+- `8c488eb` **store**: `project_retention` catalog table is the source of truth (legacy columns
+  stay in sync as a rollback fallback); `set_project_retention` writes both; `_cleanup` reads the
+  table and enforces a per-project `max_bytes` (oldest idle shards first, then trim the oldest live
+  shard); `drop_project_data` clears the row so a reused project id cannot inherit a stale cap.
+  Legacy column values backfill into the table on open — in `_catalog_additions` (idempotent
+  `INSERT OR IGNORE`), not `_ensure_columns`, which is for ALTER TABLE columns. 7 store tests
+  (`tests/test_retention.py`).
+- `a0bedce` **scheduler**: `Scheduler.tick` runs `store.cleanup()` at most hourly (a
+  `_next_retention` timestamp rather than a tick counter — cleaner under the fake-clock tests);
+  the hourly `start_cleanup_loop` stays (cleanup is idempotent). 2 tests.
+- `f4133aa` **cli**: `openlogfire project retention --max-bytes`; validation mirrors the days rule
+  (at least 1) and an omitted cap resets it — the store call is a full replace, same as the CLI
+  already was. 3 tests.
+- `c3a1756` **api**: `GET/POST /api/retention`. The project comes from the URL scope (like every
+  other api.py endpoint — not "project id in the body" as first planned); `need(scope, "admin")`
+  means viewer/member/read-token get 403, a write token 401, session writes need X-CSRF-Token,
+  bad values 422, form posts 415. 7 tests.
+- `4513a93` **ui**: `/o/{org}/settings/retention` — project selector, current limits vs server
+  defaults, shard count and bytes in use, admin-only form (blank field = server default). The page
+  is readable by any member (like the projects page) and works in local mode; nav link added to
+  the settings sidebar. 2 tests, plus a throwaway-viewer smoke test on :8766 (stopped by exact
+  PID, probe dir deleted).
+
+Deviations from the plan above, all deliberate: the backfill lives in `_catalog_additions`; the
+API is URL-scoped instead of taking a project id in the body; the settings page is member-readable
+with an admin-only form rather than a read-only note for other roles. A2 and A3 are not started.
+
 ### A2 — Summary pages read the hourly rollups for windows ≥ 24 h
 
 Rewire Services, Agents, Errors, LLMs (and SLOs — see scope note) to rollup tables for the

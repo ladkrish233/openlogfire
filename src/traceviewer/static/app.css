@@ -723,3 +723,29 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 #hist.hist .brush{bottom:auto}#hist .brush.full{background:transparent;border-color:transparent}
 #hist .brush .grip{position:absolute;top:18%;bottom:18%;width:6px;border-radius:3px;background:var(--line2,#d4d4d8);border:1px solid var(--bd,#c4c4c8);pointer-events:auto;cursor:ew-resize}
 #hist .brush .grip.l{left:-4px}#hist .brush .grip.r{right:-4px}#hist .brush .grip:hover{background:var(--accent)}
+
+/* Playground v2: icons in the toolbar, split Send, Browse all, and the four conversation styles */
+.pgbar .pgmenu>summary .ic,.pgbar .pgact .ic{width:13px;height:13px;flex:none}
+.pgbar .pgmenu>summary{list-style:none;cursor:pointer}.pgbar .pgmenu>summary::-webkit-details-marker{display:none}
+#pg-style .menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 8px;border-radius:6px;cursor:pointer}#pg-style .menu button:hover{background:var(--hover)}#pg-style .menu button[aria-pressed=true]{font-weight:600;color:var(--accent)}
+.splitsend{display:inline-flex;align-items:stretch}.splitsend>button.primary{border-radius:8px 0 0 8px;display:inline-flex;align-items:center;gap:6px}.splitsend .ic{width:13px;height:13px}
+.splitsend .sendmenu{position:relative}.splitsend .sendmenu>summary{display:flex;align-items:center;height:100%;padding:0 8px;background:var(--accent);color:#fff;border-radius:0 8px 8px 0;border-left:1px solid rgba(255,255,255,.35);cursor:pointer;list-style:none}.splitsend .sendmenu>summary::-webkit-details-marker{display:none}
+.splitsend .sendmenu .menu{right:0;left:auto;min-width:170px}.splitsend .sendmenu .menu button{border:0;background:none;width:100%;text-align:left;padding:6px 8px}
+.exhead{display:flex;align-items:center;margin-bottom:8px}.exhead .exlabel{margin:0}.exmore{margin-top:10px}.exmore[hidden]{display:none}
+.excard .extags{grid-column:2;display:flex;gap:6px;flex-wrap:wrap}.excard .extag{display:inline-flex;align-items:center;gap:4px}.excard .extag .ic{width:10px;height:10px}
+.pg:not(:has(#hint)) .pgcomp textarea{border-style:dashed}
+.pg:not(:has(#hint)) .thread{padding-bottom:6px}
+
+/* conversation styles (homages, not affiliated) */
+.pg[data-cstyle=claude] .thread{background:#f6f1e9;border-radius:12px;padding:16px;font-family:ui-serif,Georgia,"Times New Roman",serif;color:#2b2926}
+.pg[data-cstyle=claude] .cvturn.assistant .cvbub{background:none;border:0;padding:0;font-size:15px;line-height:1.6}.pg[data-cstyle=claude] .cvturn.assistant .cvav{background:#d97757;color:#fff}
+.pg[data-cstyle=claude] .cvturn.user .cvbub{background:#ece4d6;border:0;border-radius:12px}
+.pg[data-cstyle=codex] .thread{background:#0e0e10;color:#e6e6e6;border-radius:8px;padding:14px;font-family:ui-monospace,"SF Mono","JetBrains Mono",monospace;font-size:13px}
+.pg[data-cstyle=codex] .cvav{display:none}.pg[data-cstyle=codex] .cvbub{background:none!important;border:0;border-left:2px solid #3a3a3f;border-radius:0;padding:2px 10px}.pg[data-cstyle=codex] .cvturn.user{flex-direction:row}.pg[data-cstyle=codex] .cvturn.user .cvcol{align-items:flex-start}.pg[data-cstyle=codex] .cvturn.user .cvbub{border-left-color:#10a37f}
+.pg[data-cstyle=codex] .cvlabel,.pg[data-cstyle=codex] .cvmeta{color:#8b8b92}
+.pg[data-cstyle=gemini] .thread{background:#fff;border-radius:16px;padding:16px;font-family:"Google Sans",var(--font,system-ui),sans-serif;color:#1f1f1f}
+.pg[data-cstyle=gemini] .cvturn.assistant .cvbub{background:none;border:0;padding:0;font-size:15px;line-height:1.6}.pg[data-cstyle=gemini] .cvturn.assistant .cvav{background:linear-gradient(135deg,#4285f4,#9b72cb 60%,#d96570);color:#fff}
+.pg[data-cstyle=gemini] .cvturn.user .cvbub{background:#e8f0fe;border:0;border-radius:20px;color:#1f1f1f}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .pg[data-cstyle=claude] .thread{background:#262624;color:#ece9e3}:root:not([data-theme=light]) .pg[data-cstyle=claude] .cvturn.user .cvbub{background:#3a3835}:root:not([data-theme=light]) .pg[data-cstyle=gemini] .thread{background:#131314;color:#e3e3e3}:root:not([data-theme=light]) .pg[data-cstyle=gemini] .cvturn.user .cvbub{background:#2a3550;color:#e3e3e3}}
+.exhead .linkbtn{border:0;background:none;color:var(--accent);padding:0;height:auto;font-size:12px;cursor:pointer}.exhead .linkbtn:hover{text-decoration:underline;background:none}
+.splitsend .sendmenu>summary{min-width:26px;justify-content:center}

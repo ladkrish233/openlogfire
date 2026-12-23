@@ -5,10 +5,16 @@
   var thread = $("thread"), err = $("err"), stat = $("stat"), history = [];
   var EX = {
     helpful: { sys: "You are a helpful assistant. Answer briefly.", msg: "Explain what an OpenTelemetry trace is in two sentences." },
-    tools: { sys: "Use the tools when they help.", msg: "What is the weather in Paris?", tools: '[{"type":"function","function":{"name":"get_weather","description":"Current weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]' },
-    agent: { sys: "Use the tools to answer. After a tool result arrives, answer in one sentence.", msg: "Is it raining in Paris right now?", tools: '[{"type":"function","function":{"name":"get_weather","description":"Current weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]' },
+    tools: { sys: "Use the tools when they help.", msg: "What is the weather in Paris?", tools: '[{"type":"function","function":{"name":"get_weather","description":"Current weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}},{"type":"function","function":{"name":"get_time","description":"Current local time for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]' },
+    agent: { sys: "Use the tools to answer. After a tool result arrives, answer in one sentence.", msg: "Is it raining in Paris right now?", tools: '[{"type":"function","function":{"name":"get_weather","description":"Current weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}},{"type":"function","function":{"name":"get_time","description":"Current local time for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]' },
     reason: { sys: "Think step by step, then give the final answer on its own line.", msg: "A bat and a ball cost $1.10 together. The bat costs $1.00 more than the ball. How much is the ball?" },
     rag: { sys: "Answer only from the context below. If the answer is not there, say you do not know.\n\nContext: OpenLogFire stores traces in SQLite, one file per project and month.", msg: "Which database does OpenLogFire use, and what is the CEO's name?" },
+    summarize: { sys: "Summarize the text in exactly three short bullet points.", msg: "OpenTelemetry is a vendor-neutral set of APIs and SDKs for traces, metrics and logs. It lets an application describe what it is doing once and send that description to any backend, so teams can change tools without changing their code." },
+    translate: { sys: "Translate the user's text into French. Keep the tone. Reply with the translation only.", msg: "Thanks for waiting, we found the problem and it is fixed now." },
+    classify: { sys: "Classify the customer's message as positive, neutral or negative. Answer with one word.", msg: "The app is fine but support took three days to answer me." },
+    sql: { sys: "You write SQLite. Table orders(id, customer, total, created_at). Reply with one SQL query and nothing else.", msg: "Total revenue per customer in the last 30 days, biggest first." },
+    review: { sys: "You are a careful code reviewer. List at most three concrete problems, most serious first.", msg: "def avg(xs):\n    return sum(xs) / len(xs)" },
+    names: { sys: "You name products. Give five short, distinct names with a six-word reason each.", msg: "A tool that shows what your AI agents did, step by step." },
     extract: { sys: "Extract the person's details.", msg: "Maria Lopez, 34, lives in Madrid.", schema: '{"type":"object","properties":{"name":{"type":"string"},"age":{"type":"integer"},"city":{"type":"string"}},"required":["name","age","city"],"additionalProperties":false}' }
   };
   function show(m) { err.hidden = !m; err.textContent = m || ""; }
@@ -20,7 +26,7 @@
     if (label) { var lb = document.createElement("div"); lb.className = "cvlabel"; lb.textContent = label; col.appendChild(lb); }
     var b = document.createElement("div"); b.className = "cvbub"; b.textContent = text; col.appendChild(b);
     if (meta) { var m = document.createElement("div"); m.className = "cvmeta"; var t = document.createElement("span"); t.textContent = "\u23F1 " + meta.text; m.appendChild(t); if (meta.trace) { var a = document.createElement("a"); a.href = base + "/traces/" + meta.trace + tq; a.textContent = "View trace"; m.appendChild(a); } col.appendChild(m); }
-    var hint = $("hint"); if (hint) hint.remove(); var exw = $("exwrap"); if (exw) exw.remove(); (into || thread).appendChild(d); d.scrollIntoView({ block: "nearest" });
+    var hint = $("hint"); if (hint) hint.remove(); var exw = $("exwrap"); if (exw) exw.remove(); $("msg").placeholder = "Add message"; (into || thread).appendChild(d); d.scrollIntoView({ block: "nearest" });
   }
   Array.prototype.forEach.call(document.querySelectorAll("[data-tab]"), function (a) {
     a.addEventListener("click", function (e) {
@@ -80,17 +86,6 @@
   function pastPrompts() { try { return JSON.parse(localStorage.getItem(HK) || "[]"); } catch (e) { return []; } }
   function rememberPrompt(text) {
     try { var h = pastPrompts().filter(function (x) { return x.msg !== text; }); h.unshift({ msg: text, sys: $("t-sys").value, tools: $("t-tools").value, schema: $("t-schema").value, model: $("model").value }); localStorage.setItem(HK, JSON.stringify(h.slice(0, 20))); } catch (e) { /* convenience only */ }
-    if ($("provider")) {
-    var all = {}; ["model", "model2"].forEach(function (id) { all[id] = Array.prototype.slice.call($(id).options); });
-    $("provider").addEventListener("change", function () {
-      var want = $("provider").value;
-      ["model", "model2"].forEach(function (id) {
-        var sel = $(id), keep = sel.value; sel.textContent = "";
-        all[id].filter(function (o) { return !want || o.getAttribute("data-p") === want; }).forEach(function (o) { sel.appendChild(o); });
-        if (Array.prototype.some.call(sel.options, function (o) { return o.value === keep; })) sel.value = keep;
-      });
-    });
-  }
   drawHistory();
   }
   function drawHistory() {
@@ -119,8 +114,32 @@
     var on = $("model2").hidden; $("model2").hidden = !on; $("pg-compare").setAttribute("aria-pressed", on);
     if (on && $("model2").selectedIndex === $("model").selectedIndex && $("model2").options.length > 1) $("model2").selectedIndex = ($("model").selectedIndex + 1) % $("model2").options.length;
   });
+  var more = $("ex-all");
+  if (more) more.addEventListener("click", function () {
+    var m = $("ex-more"), open = m.hidden; m.hidden = !open; more.setAttribute("aria-expanded", String(open)); more.textContent = open ? "Show fewer" : "Browse all";
+  });
+  var STYLES = ["logfire", "claude", "codex", "gemini"];
+  function setStyle(s) {
+    if (STYLES.indexOf(s) < 0) s = "logfire";
+    root.dataset.cstyle = s;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-style]"), function (b) { b.setAttribute("aria-pressed", String(b.dataset.style === s)); });
+    try { localStorage.setItem("olf.pgstyle", s); } catch (x) {}
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-style]"), function (b) { b.addEventListener("click", function () { setStyle(b.dataset.style); var d = b.closest("details"); if (d) d.open = false; }); });
+  try { setStyle(localStorage.getItem("olf.pgstyle") || "logfire"); } catch (x) { setStyle("logfire"); }
+  if ($("provider")) {
+    var all = {}; ["model", "model2"].forEach(function (id) { all[id] = Array.prototype.slice.call($(id).options); });
+    $("provider").addEventListener("change", function () {
+      var want = $("provider").value;
+      ["model", "model2"].forEach(function (id) {
+        var sel = $(id), keep = sel.value; sel.textContent = "";
+        all[id].filter(function (o) { return !want || o.getAttribute("data-p") === want; }).forEach(function (o) { sel.appendChild(o); });
+        if (Array.prototype.some.call(sel.options, function (o) { return o.value === keep; })) sel.value = keep;
+      });
+    });
+  }
   drawHistory();
   $("send").addEventListener("click", send);
   $("msg").addEventListener("keydown", function (e) { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); send(); } });
-  $("clear").addEventListener("click", function () { history = []; thread.textContent = ""; var p = document.createElement("p"); p.id = "hint"; p.className = "muted"; p.textContent = "Start chatting, pick a sample, or build the conversation by hand."; thread.appendChild(p); show(""); });
+  $("clear").addEventListener("click", function () { history = []; thread.textContent = ""; var p = document.createElement("p"); p.id = "hint"; p.className = "muted"; p.textContent = "Start chatting, pick a sample, or build the conversation by hand."; thread.appendChild(p); $("msg").placeholder = "Write the first message..."; show(""); var cd = $("clear").closest("details"); if (cd) cd.open = false; });
 })();

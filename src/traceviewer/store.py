@@ -1230,7 +1230,7 @@ class Store:
                 a[0] += r[1]; a[1] += r[2]; a[2] += r[3]
                 for i in range(rollup.N_BUCKETS):
                     a[3 + i] += r[4 + i]
-            for r in conn.execute("SELECT service, hour - hour % ? AS b, SUM(traces), SUM(error_traces), SUM(dur_ms) "
+            for r in conn.execute("SELECT service, hour / ? AS b, SUM(traces), SUM(error_traces), SUM(dur_ms) "
                                   "FROM rollup_hourly WHERE hour >= ? AND hour < ? GROUP BY service, b", (interval_s, lo_s, hi_s)):
                 t = buck.setdefault((r[0], r[1]), [0, 0, 0.0])
                 t[0] += r[2]; t[1] += r[3]; t[2] += r[4]
@@ -1261,7 +1261,7 @@ class Store:
                 a[5] += r[7]
                 a[6] = max(a[6] or 0, r[8])
                 a[7] = max(a[7] or "", r[9] or "")
-            for r in conn.execute("SELECT agent, hour - hour % ? AS b, SUM(runs) FROM rollup_agent WHERE hour >= ? AND hour < ? "
+            for r in conn.execute("SELECT agent, hour / ? AS b, SUM(runs) FROM rollup_agent WHERE hour >= ? AND hour < ? "
                                   "GROUP BY agent, b", (interval_s, lo_s, hi_s)):
                 usage.setdefault(r[0], []).append((r[1], r[2]))
         rows = [{"agent": k[0], "provider": k[1], "model": v[7], "runs": v[0], "failed": v[1], "cost": v[2],

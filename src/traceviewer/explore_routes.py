@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup
 
-from . import dashboards, dockerwatch, logs as logs_mod, metrics, sqlai, sqlquery
+from . import dashboards, dockerwatch, logs as logs_mod, metrics, rollup, sqlai, sqlquery
 from .integrations_catalog import BY_KEY, CATALOG, TAGS, collector_config, dashboard_panels
 from .gateway import GatewayError
 from .gateway_routes import get_gateway
@@ -61,6 +61,9 @@ def sql_page(request: Request, theme: str = "", q: str = "", scope: Scope = Depe
 # -- Agents and LLMs overviews: fixed queries over the same sandbox ---------------------------------------------------
 WINDOW_SECS = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400}
 WINDOW_LABELS = {"1h": "Last hour", "6h": "Last 6 hours", "24h": "Last day", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", "all": "All time"}
+# Windows at least a day long read the hourly rollups instead of scanning span rows; the short windows (and
+# Live) stay on the exact raw path.
+ROLLUP_WINDOWS = {"24h", "7d", "30d", "90d", "all"}
 AGENTS_SQL = """SELECT a.agent AS agent, count(*) AS runs, sum(t.error_count > 0) AS failed, sum(t.cost) AS cost, sum(t.tokens_in) AS tokens_in,
   sum(t.tokens_out) AS tokens_out, round(avg(t.duration_ms), 1) AS avg_ms, max(t.start_ns) AS last_ns, a.provider AS provider, max(a.model) AS model
 FROM (SELECT trace_id, coalesce(json_extract(attributes, '$."gen_ai.agent.name"'), replace(span_name, 'invoke_agent ', '')) AS agent,
@@ -77,6 +80,14 @@ _SORTS = {"runs": "runs", "cost": "cost", "recent": "last_ns", "name": "agent"}
 
 def _win(w: str) -> str:
     return w if w in sqlquery.WINDOWS else "24h"
+
+
+def _rollup_window(window: str) -> tuple[int, int]:
+    """(lo_s, hi_s) in seconds for a rollup-backed summary read; "all" reaches back to the beginning. The
+    rollup tables bucket by hour, so these windows are approximate at the edges (the raw path is exact)."""
+    hi_s = int(time.time())
+    secs = WINDOW_SECS.get(window)
+    return (hi_s - secs, hi_s) if secs else (0, hi_s)
 
 
 def _rows(store: Store, scope: Scope, sql: str, window: str) -> list[dict]:
@@ -103,16 +114,20 @@ def dashboard_view(request: Request, dash_id: int, theme: str = "", store: Store
 def agents_page(request: Request, theme: str = "", window: str = "7d", sort: str = "runs", q: str = "", group: str = "none",
                 dir: str = "desc", view: str = "grid", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window, sort = _win(window), sort if sort in _SORTS else "runs"
-    rows = _rows(store, scope, AGENTS_SQL, window)
+    bsec = BUCKET_SECS.get(window, 3600 if window == "24h" else 86400)
+    if window in ROLLUP_WINDOWS:  # a day or more: read the hourly agent rollup instead of scanning spans
+        lo_s, hi_s = _rollup_window(window)
+        rows, usage = store.summary_agents(scope.project_id, lo_s, hi_s, bsec)
+    else:
+        rows = _rows(store, scope, AGENTS_SQL, window)
+        usage: dict[str, list[int]] = {}
+        for x in _rows(store, scope, AGENT_USAGE_SQL.format(bsec=bsec), window):
+            usage.setdefault(x["agent"], []).append(x["n"])
     needle = q.strip().lower()[:100]
     rows = [r for r in rows if not needle or needle in str(r["agent"]).lower()]
     rows.sort(key=lambda r: (str(r["agent"]).lower() if sort == "name" else -(r[_SORTS[sort]] or 0)))
     if dir == "asc":
         rows.reverse()
-    bsec = BUCKET_SECS.get(window, 3600 if window == "24h" else 86400)
-    usage: dict[str, list[int]] = {}
-    for x in _rows(store, scope, AGENT_USAGE_SQL.format(bsec=bsec), window):
-        usage.setdefault(x["agent"], []).append(x["n"])
     for r in rows:
         r["usage"] = _spark(usage.get(r["agent"], []))
         r["initials"] = "".join(w[0] for w in re.split(r"[\s_\-.]+", str(r["agent"]).strip())[:2] if w).upper() or "A"
@@ -209,13 +224,27 @@ def _chart(points: list[tuple[int, float]], kind: str, w: int = 960, h: int = 19
 def services_page(request: Request, theme: str = "", window: str = "24h", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
     needle = q.strip().lower()[:100]
-    rows = _rows(store, scope, SERVICES_AGG, window)
-    lat: dict[str, list[float]] = {}
-    for r in _rows(store, scope, SERVICES_SAMPLE + " LIMIT 1000", window):
-        lat.setdefault(r["service"], []).append(r["d"] or 0)
     bsec = BUCKET_SECS.get(window, 86400)
-    buckets = _rows(store, scope, f"SELECT service_name AS service, cast(start_ns / {bsec * 10**9} AS INTEGER) AS b, count(*) AS n, "
-                    f"sum(coalesce((SELECT max(c.is_exception) FROM records c WHERE c.trace_id = records.trace_id), 0)) AS errs, avg(duration_ms) AS ms {ROOTS} GROUP BY service_name, b ORDER BY b", window)
+    if window in ROLLUP_WINDOWS:  # a day or more: read the hourly service rollup instead of scanning spans
+        lo_s, hi_s = _rollup_window(window)
+        rows, buckets = store.summary_services(scope.project_id, lo_s, hi_s, bsec)
+        ghist = [0] * rollup.N_BUCKETS
+        for r in rows:
+            for i, c in enumerate(r["latency_hist"]):
+                ghist[i] += c
+        global_p95 = rollup._quantile(ghist, 0.95)  # bucket edge, not the exact percentile of a sample
+    else:
+        rows = _rows(store, scope, SERVICES_AGG, window)
+        lat: dict[str, list[float]] = {}
+        for r in _rows(store, scope, SERVICES_SAMPLE + " LIMIT 1000", window):
+            lat.setdefault(r["service"], []).append(r["d"] or 0)
+        buckets = _rows(store, scope, f"SELECT service_name AS service, cast(start_ns / {bsec * 10**9} AS INTEGER) AS b, count(*) AS n, "
+                        f"sum(coalesce((SELECT max(c.is_exception) FROM records c WHERE c.trace_id = records.trace_id), 0)) AS errs, avg(duration_ms) AS ms {ROOTS} GROUP BY service_name, b ORDER BY b", window)
+        for r in rows:
+            v = lat.get(r["service"], [])
+            r["p95"], r["p99"] = _pct(v, 0.95), _pct(v, 0.99)
+        every = [x for v in lat.values() for x in v]
+        global_p95 = _pct(every, 0.95)
     per: dict[str, list[dict]] = {}
     total: dict[int, list[float]] = {}
     for x in buckets:
@@ -223,16 +252,13 @@ def services_page(request: Request, theme: str = "", window: str = "24h", q: str
         t = total.setdefault(x["b"], [0, 0, 0.0])
         t[0] += x["n"]; t[1] += x["errs"] or 0; t[2] += (x["ms"] or 0) * x["n"]
     for r in rows:
-        v = lat.get(r["service"], [])
-        r["p95"], r["p99"] = _pct(v, 0.95), _pct(v, 0.99)
         r["thr"] = _spark([x["n"] for x in per.get(r["service"], [])])
         r["errs_spark"] = _spark([(x["errs"] or 0) / x["n"] for x in per.get(r["service"], [])])
         r["rate"] = 100 * (r["errors"] or 0) / r["requests"] if r["requests"] else 0
     rows = [r for r in rows if not needle or needle in str(r["service"]).lower()]
     rows.sort(key=lambda r: -(r["requests"] or 0))
-    every = [x for v in lat.values() for x in v]
     req, errs = sum(r["requests"] for r in rows), sum(r["errors"] or 0 for r in rows)
-    stats = {"services": len(rows), "requests": req, "error_rate": 100 * errs / req if req else 0, "errors": errs, "p95": _pct(every, 0.95)}
+    stats = {"services": len(rows), "requests": req, "error_rate": 100 * errs / req if req else 0, "errors": errs, "p95": global_p95}
     series = sorted((b * bsec, t) for b, t in total.items())
     charts = {"requests": _chart([(t, v[0]) for t, v in series], "requests"), "errors": _chart([(t, v[1]) for t, v in series], "errors"),
               "latency": _chart([(t, v[2] / v[0]) for t, v in series if v[0]], "latency")}
@@ -244,7 +270,12 @@ def services_page(request: Request, theme: str = "", window: str = "24h", q: str
 def errors_page(request: Request, theme: str = "", window: str = "24h", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
     needle = q.strip().lower()[:100]
-    rows = [r for r in _rows(store, scope, ERRORS_SQL, window) if not needle or needle in f"{r['etype']} {r['message']} {r['service']}".lower()]
+    if window in ROLLUP_WINDOWS:  # a day or more: read the hourly error rollup instead of scanning spans
+        lo_s, hi_s = _rollup_window(window)
+        rows = store.summary_errors(scope.project_id, lo_s, hi_s)
+    else:
+        rows = _rows(store, scope, ERRORS_SQL, window)
+    rows = [r for r in rows if not needle or needle in f"{r['etype']} {r['message']} {r['service']}".lower()]
     return templates.TemplateResponse(request, "errors.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS})
 
 
@@ -267,7 +298,12 @@ def llms_page(request: Request, theme: str = "", window: str = "24h", tab: str =
               store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
     needle = q.strip().lower()[:100]
-    models = [m for m in _rows(store, scope, MODELS_SQL, window) if not needle or needle in f"{m['model']} {m['provider']}".lower()]
+    if window in ROLLUP_WINDOWS:  # a day or more: read the hourly model rollup instead of scanning spans
+        lo_s, hi_s = _rollup_window(window)
+        models = store.summary_models(scope.project_id, lo_s, hi_s)
+    else:
+        models = _rows(store, scope, MODELS_SQL, window)
+    models = [m for m in models if not needle or needle in f"{m['model']} {m['provider']}".lower()]
     models.sort(key=lambda r: -(r["calls"] or 0))
     providers: dict[str, dict] = {}
     for m in models:

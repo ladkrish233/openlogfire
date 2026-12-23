@@ -854,8 +854,30 @@ class Store:
                     conn.executemany(_UPSERT_CONTENT, content)
                 conn.executemany(_REFRESH_SUMMARY, [(t, t, t, t) for t in traces])
                 olds = [_span_from_row(old[k]) for k in by_key if k in old]
+                # trace-level rollups: each touched trace's old spans vs its new state (this batch plus the
+                # old spans it did not overwrite), so re-sends never double count. A trace lives in one shard
+                # (the router keeps it there), so these deltas are whole-trace.
+                old_by_trace: dict[bytes, list[Span]] = {}
+                for k, r in old.items():
+                    old_by_trace.setdefault(k[0], []).append(_span_from_row(r))
+                new_by_trace: dict[bytes, list[Span]] = {}
+                for s in spans:
+                    new_by_trace.setdefault(s.trace_id, []).append(s)
+                edeltas: list = []
+                adeltas: list = []
+                for t in traces:
+                    o = old_by_trace.get(t, [])
+                    n = new_by_trace[t] + [s for s in o if (t, s.span_id) not in by_key]
+                    edeltas.append(rollup.trace_error_delta(o, n))
+                    adeltas.append(rollup.agent_trace_deltas(o, n))
+                rollup.apply_error_trace_delta(conn, edeltas)  # before apply_delta: its prune must see the new flags
                 rollup.apply_delta(conn, (rollup.span_contribution(s) for s in spans), (rollup.span_contribution(o) for o in olds))
                 rollup.apply_tool_delta(conn, spans, olds)
+                rollup.apply_agent_delta(conn, adeltas)
+                rollup.apply_model_delta(conn, (c for s in spans if (c := rollup.model_contribution(s))),
+                                         (c for s in olds if (c := rollup.model_contribution(s))))
+                rollup.apply_error_delta(conn, (c for s in spans if (c := rollup.error_contribution(s))),
+                                         (c for s in olds if (c := rollup.error_contribution(s))))
                 if identity.mentions(spans):  # user / tags of the whole trace: stored spans plus this batch
                     for t in traces:
                         mine = [s for s in spans if s.trace_id == t] + [_span_from_row(r) for k, r in old.items() if k[0] == t and k not in by_key]

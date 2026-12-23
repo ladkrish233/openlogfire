@@ -20,7 +20,8 @@ from pathlib import Path
 
 from . import rollup
 
-SHARD_VERSION = 2  # 1 = spans, summaries, hourly rollups; 2 = + trace_summary.user_id, trace_tag, score, rollup_tool
+SHARD_VERSION = 3  # 1 = spans, summaries, hourly rollups; 2 = + trace_summary.user_id, trace_tag, score, rollup_tool;
+# 3 = + rollup_hourly.dur_ms/.error_traces, rollup_model, rollup_agent, rollup_error
 MAX_WRITERS_OPEN = 64  # LRU cap on cached write connections (file descriptors)
 MAX_READERS_PER_THREAD = 12
 
@@ -104,7 +105,7 @@ CREATE TABLE IF NOT EXISTS score (
 );
 CREATE INDEX IF NOT EXISTS idx_score_trace ON score (trace_id);
 CREATE INDEX IF NOT EXISTS idx_score_name ON score (name, value);
-""" + rollup.DDL + rollup.TOOL_DDL
+""" + rollup.DDL + rollup.TOOL_DDL + rollup.MODEL_DDL + rollup.AGENT_DDL + rollup.ERROR_DDL
 
 
 def month_of_ns(ns: int) -> str:
@@ -164,13 +165,19 @@ def open_writer(path: str) -> sqlite3.Connection:
 
 def upgrade(conn: sqlite3.Connection) -> None:
     """Create or upgrade the shard schema in the caller's transaction. Idempotent. A version 1 shard gets the new
-    tables, the user_id column and one backfill pass over its spans (identity, tool rollup)."""
+    tables, the user_id column and one backfill pass over its spans (identity, tool rollup); a version 2 shard
+    gets the v3 rollup columns (dur_ms, error_traces) and their backfills."""
     for stmt in _statements(SCHEMA):
         conn.execute(stmt)
     if not any(r[1] == "user_id" for r in conn.execute("PRAGMA table_info(trace_summary)")):
         conn.execute("ALTER TABLE trace_summary ADD COLUMN user_id TEXT")
         rollup.backfill_identity(conn)
         rollup.rebuild_tools(conn)
+    if not any(r[1] == "dur_ms" for r in conn.execute("PRAGMA table_info(rollup_hourly)")):
+        conn.execute("ALTER TABLE rollup_hourly ADD COLUMN dur_ms REAL NOT NULL DEFAULT 0")
+        conn.execute("ALTER TABLE rollup_hourly ADD COLUMN error_traces INTEGER NOT NULL DEFAULT 0")
+        rollup.backfill_dur_ms(conn)
+        rollup.rebuild_error_traces(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_ts_user ON trace_summary (user_id, start_ns DESC) WHERE user_id IS NOT NULL")
 
 

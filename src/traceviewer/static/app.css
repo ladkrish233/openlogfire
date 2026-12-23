@@ -749,3 +749,9 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .pg[data-cstyle=claude] .thread{background:#262624;color:#ece9e3}:root:not([data-theme=light]) .pg[data-cstyle=claude] .cvturn.user .cvbub{background:#3a3835}:root:not([data-theme=light]) .pg[data-cstyle=gemini] .thread{background:#131314;color:#e3e3e3}:root:not([data-theme=light]) .pg[data-cstyle=gemini] .cvturn.user .cvbub{background:#2a3550;color:#e3e3e3}}
 .exhead .linkbtn{border:0;background:none;color:var(--accent);padding:0;height:auto;font-size:12px;cursor:pointer}.exhead .linkbtn:hover{text-decoration:underline;background:none}
 .splitsend .sendmenu>summary{min-width:26px;justify-content:center}
+/* editable conversation */
+.cvturn.editable{position:relative}.cvturn.editable .cvbub{cursor:text;outline:none}.cvturn.editable .cvbub:focus{box-shadow:0 0 0 2px var(--accent)}
+.cvturn.editable .cvav{cursor:pointer}.cvturn.editable .cvav:hover{filter:brightness(.9)}
+.cvdel{position:absolute;top:-6px;opacity:0;border:1px solid var(--bd);background:var(--surface);border-radius:50%;width:20px;height:20px;line-height:16px;padding:0;font-size:13px;cursor:pointer;color:var(--muted)}
+.cvturn.user .cvdel{left:-6px}.cvturn.assistant .cvdel{right:-6px}.cvturn.editable:hover .cvdel,.cvdel:focus{opacity:1}.cvdel:hover{color:var(--danger);border-color:var(--danger)}
+.cvturn.editable .cvcol{position:relative}

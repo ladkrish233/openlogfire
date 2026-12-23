@@ -19,15 +19,40 @@
   };
   function show(m) { err.hidden = !m; err.textContent = m || ""; }
   var PERSON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="5.5" r="2.5" fill="transparent" stroke="currentColor" stroke-width="1.4"/><path d="M3 13.5c.6-2.6 2.6-3.8 5-3.8s4.4 1.2 5 3.8" fill="transparent" stroke="currentColor" stroke-width="1.4"/></svg>';
-  function bubble(role, text, meta, label, into) {  // same markup as the span panel's Model Run conversation
+  function bubble(role, text, meta, label, into, entry) {  // same markup as the span panel's Model Run conversation
     var d = document.createElement("div"); d.className = "cvturn " + role;
     var av = document.createElement("span"); av.className = "cvav"; av.title = role; if (role === "assistant") av.textContent = "\u2728"; else av.innerHTML = PERSON; d.appendChild(av);
     var col = document.createElement("div"); col.className = "cvcol"; d.appendChild(col);
     if (label) { var lb = document.createElement("div"); lb.className = "cvlabel"; lb.textContent = label; col.appendChild(lb); }
     var b = document.createElement("div"); b.className = "cvbub"; b.textContent = text; col.appendChild(b);
     if (meta) { var m = document.createElement("div"); m.className = "cvmeta"; var t = document.createElement("span"); t.textContent = "\u23F1 " + meta.text; m.appendChild(t); if (meta.trace) { var a = document.createElement("a"); a.href = base + "/traces/" + meta.trace + tq; a.textContent = "View trace"; m.appendChild(a); } col.appendChild(m); }
+    if (entry) editable(d, b, av, entry);
     var hint = $("hint"); if (hint) hint.remove(); var exw = $("exwrap"); if (exw) exw.remove(); $("msg").placeholder = "Add message"; (into || thread).appendChild(d); d.scrollIntoView({ block: "nearest" });
   }
+  // Messages in the thread are the request: edit text in place, click the avatar to swap user/assistant, x to delete (as in Logfire).
+  function editable(d, b, av, entry) {
+    d.classList.add("editable");
+    b.contentEditable = "plaintext-only"; if (b.contentEditable !== "plaintext-only") b.contentEditable = "true";
+    b.spellcheck = false; b.title = "Click to edit";
+    b.addEventListener("input", function () { entry.content = b.textContent; });
+    av.setAttribute("role", "button"); av.tabIndex = 0; av.title = "Switch role (now " + entry.role + ")";
+    var flip = function () {
+      entry.role = entry.role === "user" ? "assistant" : "user";
+      d.className = "cvturn editable " + entry.role; av.title = "Switch role (now " + entry.role + ")";
+      if (entry.role === "assistant") av.textContent = "\u2728"; else av.innerHTML = PERSON;
+    };
+    av.addEventListener("click", flip); av.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+    var del = document.createElement("button"); del.type = "button"; del.className = "cvdel"; del.textContent = "\u00D7"; del.title = "Delete message"; del.setAttribute("aria-label", "Delete message");
+    del.addEventListener("click", function () { var i = history.indexOf(entry); if (i >= 0) history.splice(i, 1); d.remove(); });
+    b.parentNode.appendChild(del);  // next to the bubble, not the far edge of the row
+  }
+  function addOnly(role) {  // build the conversation by hand: append without sending
+    var text = $("msg").value.trim(); if (!text) { show("Write the message first."); return; }
+    show(""); var e = { role: role, content: text }; history.push(e); bubble(role, text, null, "", null, e); $("msg").value = "";
+    var d = $("add-user").closest("details"); if (d) d.open = false;
+  }
+  $("add-user").addEventListener("click", function () { addOnly("user"); });
+  $("add-assistant").addEventListener("click", function () { addOnly("assistant"); });
   Array.prototype.forEach.call(document.querySelectorAll("[data-tab]"), function (a) {
     a.addEventListener("click", function (e) {
       e.preventDefault();
@@ -44,18 +69,19 @@
   });
   function json(id, what) { var v = $(id).value.trim(); if (!v) return null; try { return JSON.parse(v); } catch (e) { throw new Error(what + " must be valid JSON"); } }
   function send() {
-    var text = $("msg").value.trim(); if (!text) return; show("");
+    var text = $("msg").value.trim(), resend = !text && history.length && history[history.length - 1].role === "user";
+    if (!text && !resend) return; show("");
     var body;
     try {
       var msgs = []; var sys = $("t-sys").value.trim(); if (sys) msgs.push({ role: "system", content: sys });
-      msgs = msgs.concat(history, [{ role: "user", content: text }]);
+      msgs = msgs.concat(history.map(function (h) { return { role: h.role, content: h.content }; }), resend ? [] : [{ role: "user", content: text }]);
       body = { model: $("model").value, messages: msgs };
       var t = parseFloat($("temp").value); if (!isNaN(t)) body.temperature = t;
       var mt = parseInt($("maxt").value, 10); if (mt > 0) body.max_tokens = mt;
       var tools = json("t-tools", "Tools"); if (tools) body.tools = tools;
       var schema = json("t-schema", "Structured output"); if (schema) body.response_format = { type: "json_schema", json_schema: { name: "output", schema: schema, strict: true } };
     } catch (e) { show(e.message); return; }
-    rememberPrompt(text); bubble("user", text); history.push({ role: "user", content: text }); $("msg").value = ""; stat.textContent = "Running..."; $("send").disabled = true;
+    if (!resend) { rememberPrompt(text); var ue = { role: "user", content: text }; history.push(ue); bubble("user", text, null, "", null, ue); } $("msg").value = ""; stat.textContent = "Running..."; $("send").disabled = true;
     var t0 = performance.now(), trace = null;
     var cmp = !$("model2").hidden && $("model2").value ? $("model2").value : "", row = null;
     if (cmp) {  // Compare: the same request also goes to the second model; both replies sit side by side
@@ -73,13 +99,13 @@
       .then(function (r) { trace = r.headers.get("x-openlogfire-trace-id"); return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (x) {
         $("send").disabled = false; stat.textContent = "";
-        if (!x.ok) { show((x.j.error && x.j.error.message) || x.j.detail || "The request failed."); history.pop(); return; }
+        if (!x.ok) { show((x.j.error && x.j.error.message) || x.j.detail || "The request failed."); return; }
         var m = (x.j.choices && x.j.choices[0] && x.j.choices[0].message) || {}, u = x.j.usage || {};
         var out = m.content || ""; if (m.tool_calls) out += (out ? "\n" : "") + JSON.stringify(m.tool_calls, null, 2);
-        history.push({ role: "assistant", content: m.content || "" });
-        bubble("assistant", out || "(empty reply)", { text: Math.round(performance.now() - t0) + " ms" + (u.prompt_tokens != null ? " - " + u.prompt_tokens + " in / " + u.completion_tokens + " out tokens" : ""), trace: trace }, cmp ? $("model").value : "", row);
+        var ae = { role: "assistant", content: m.content || "" }; history.push(ae);
+        bubble("assistant", out || "(empty reply)", { text: Math.round(performance.now() - t0) + " ms" + (u.prompt_tokens != null ? " - " + u.prompt_tokens + " in / " + u.completion_tokens + " out tokens" : ""), trace: trace }, cmp ? $("model").value : "", row, cmp ? null : ae);
       })
-      .catch(function () { $("send").disabled = false; stat.textContent = ""; show("Could not reach the server."); history.pop(); });
+      .catch(function () { $("send").disabled = false; stat.textContent = ""; show("Could not reach the server."); });
   }
   // header actions: Samples (jump to the examples), History (last prompts, kept in this browser), Export (JSON / cURL)
   var HK = "olf.pg.history";

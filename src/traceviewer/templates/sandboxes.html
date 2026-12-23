@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% block title %}Agent Sandboxes - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage sbxpage">
+<div class="ahead"><h1>Agent Sandboxes</h1><span class="pill">Beta</span><span class="grow"></span>
+{% if on and can_admin %}<form method="post" action="{{ base }}/sandboxes/enable{{ tq }}" class="inline" data-confirm="Turn off Agent Sandboxes for this project?"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="0"><button type="submit" class="linkbtn">Turn off</button></form>{% endif %}</div>
+{% if not on %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3L2 8l3 5M11 3l3 5-3 5"/></svg>
+<h2>Give your agent room to run</h2><p>Run Python in isolated sandboxes, from this page or your own app. Each run gets a fresh container with no network, a read-only filesystem, no Linux capabilities, an unprivileged user, memory and CPU limits, and a {{ timeout }} second limit.</p>
+{% if not configured %}<p class="muted">Sandboxes are off on this server. The operator turns them on by setting <code>{{ env }}=python:3.12-slim</code> (any image with Python) and restarting; the server needs the <code>docker</code> command.</p>
+{% elif can_admin %}<form method="post" action="{{ base }}/sandboxes/enable{{ tq }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="primarybtn">Enable Agent Sandboxes</button></form>
+{% else %}<p class="muted">Ask an admin to enable Agent Sandboxes for this project.</p>{% endif %}</div></div>
+{% else %}
+<div class="card sbxcard" id="sbx" data-url="{{ base }}/api/sandbox/run{{ tq }}"><div class="ed-head"><span class="muted small">Python ({{ image }})</span><span class="grow"></span>{% if can_write %}<button type="button" class="primarybtn" id="sbx-run">Run <kbd>Ctrl+Enter</kbd></button>{% endif %}</div>
+<textarea id="sbx-code" rows="10" spellcheck="false" aria-label="Python code">import platform, sys
+print("hello from", platform.python_version())
+print(sum(range(10)))</textarea>
+<div class="sbxout"><div class="muted small" id="sbx-stat" role="status"></div><pre id="sbx-stdout" class="mono" hidden></pre><pre id="sbx-stderr" class="mono err" hidden></pre></div></div>
+<h2 class="sech" style="margin-top:20px">Recent runs</h2>
+{% if runs %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Code</th><th>Result</th><th class="r">Time</th><th>By</th><th class="r">When</th></tr></thead><tbody>
+{% for r in runs %}<tr><td><pre class="mono small varval">{{ r.code|truncate(160, true) }}</pre></td><td>{% if r.timed_out %}<span class="pill err">timed out</span>{% elif r.exit_code == 0 %}<span class="pill ok">exit 0</span>{% else %}<span class="pill err">exit {{ r.exit_code }}</span>{% endif %}</td><td class="r">{{ r.ms }} ms</td><td class="muted">{{ r.author or "-" }}</td><td class="r muted">{{ (r.created_at * 1000000000)|when }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="muted">No runs yet.</p>{% endif %}
+{% endif %}
+</section><script src="/static/sandbox.js?v={{ asset_v }}"></script>{% endblock %}

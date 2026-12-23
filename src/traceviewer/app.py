@@ -38,6 +38,7 @@ from .annotate_routes import router as annotate_router
 from .variables_routes import router as variables_router
 from .frontend_routes import router as frontend_router
 from .fleet_routes import router as fleet_router
+from .sandbox_routes import router as sandbox_router
 from .gateway_routes import router as gateway_router
 from .sso import router as sso_router
 from .ui import router as ui_router, static as ui_static
@@ -234,6 +235,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
         app.include_router(variables_router, prefix=prefix)
         app.include_router(frontend_router, prefix=prefix)
         app.include_router(fleet_router, prefix=prefix)
+        app.include_router(sandbox_router, prefix=prefix)
         app.include_router(pg_router, prefix=prefix, dependencies=[Depends(_admins_only)])  # one server-wide DSN: never for plain viewers or read tokens
     app.mount("/static", ui_static, name="static")
 

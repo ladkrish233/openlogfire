@@ -456,3 +456,41 @@ def test_fleet_lists_sdk_clients_collectors_and_issues(srv):
     assert "otelcol-contrib" in cols and ">120<" in cols and ">3<" in cols
     over = srv.v.get(f"{base}/fleet").text
     assert "SDK clients" in over and "dropping or failing to send spans" in over and "mixed SDK versions" in over
+
+
+def test_sandbox_is_locked_down_gated_twice_and_times_out(srv, monkeypatch):
+    import subprocess
+    from traceviewer import sandbox
+    cmd = sandbox.docker_cmd("olf-sbx-x", "python:3.12-slim")
+    for flag in ("--network", "none", "--read-only", "--cap-drop", "ALL", "no-new-privileges", "65534:65534", "--pids-limit", "--memory", "--rm"):
+        assert flag in cmd
+    assert cmd[-3:] == ["python", "-I", "-"]  # code arrives on stdin, never as an argument
+    base = "/o/acme/p/app"
+    url = f"{base}/api/sandbox/run"
+    monkeypatch.delenv(sandbox.IMAGE_ENV, raising=False)
+    assert "Sandboxes are off on this server" in srv.a.get(f"{base}/sandboxes").text
+    assert srv.m.post(url, json={"code": "print(1)"}).status_code == 409  # not configured
+    assert form(srv, srv.a, f"{base}/sandboxes/enable").status_code == 409
+    monkeypatch.setenv(sandbox.IMAGE_ENV, "python:3.12-slim")
+    assert srv.m.post(url, json={"code": "print(1)"}).status_code == 409  # configured, not enabled for the project
+    assert form(srv, srv.m, f"{base}/sandboxes/enable").status_code == 403  # admins enable
+    assert form(srv, srv.a, f"{base}/sandboxes/enable").status_code == 303
+    calls = []
+
+    def fake(args, **kw):
+        calls.append(args)
+        if args[:2] in (["docker", "kill"], ["docker", "rm"]):
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+        if b"sleep" in kw["input"]:
+            raise subprocess.TimeoutExpired(args, kw["timeout"], output=b"partial")
+        return subprocess.CompletedProcess(args, 0, b"x" * (sandbox.MAX_OUTPUT + 10), b"")
+    r = sandbox.run(srv.store, srv.pid, "print('x' * 99999)", "me", runner=fake)
+    assert r["exit_code"] == 0 and r["stdout"].endswith("(output cut)") and not r["timed_out"]
+    t = sandbox.run(srv.store, srv.pid, "import time; time.sleep(60)", "me", runner=fake)
+    assert t["timed_out"] and t["exit_code"] is None and calls[-2][:2] == ["docker", "kill"] and calls[-1][:3] == ["docker", "rm", "-f"] and calls[-2][2] == calls[-3][calls[-3].index("--name") + 1]
+    assert srv.v.post(url, json={"code": "print(1)"}).status_code == 403  # viewers cannot run code
+    with pytest.raises(sandbox.SandboxError):
+        sandbox.run(srv.store, srv.pid, "  ", runner=fake)
+    page = srv.a.get(f"{base}/sandboxes").text
+    assert "Recent runs" in page and "timed out" in page and "exit 0" in page
+    assert form(srv, srv.a, f"{base}/sandboxes/enable", on="0").status_code == 303 and not sandbox.enabled(srv.store, srv.pid)

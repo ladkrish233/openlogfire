@@ -512,6 +512,68 @@ def test_deactivated_user_cannot_use_existing_session(world):
     assert c.get("/o/acme/p/alpha/").status_code == 303
 
 
+# -- retention API: per-project settings, admin only (issue #27 step A) --------------------------------------
+
+def test_retention_api_owner_sets_and_reads(world):
+    c = world.login("alice@a.test")
+    base = "/o/acme/p/alpha/api/retention"
+    assert c.get(base).json() == {"days": None, "error_days": None, "max_bytes": None}
+    r = c.post(base, json={"days": 7, "error_days": 30, "max_bytes": 2048})
+    assert r.status_code == 200 and r.json() == {"days": 7, "error_days": 30, "max_bytes": 2048}
+    assert c.get(base).json() == {"days": 7, "error_days": 30, "max_bytes": 2048}
+    assert world.store.project_retention(world.pa) == (7, 30, 2048)
+
+
+def test_retention_api_replaces_every_field(world):
+    # same semantics as the CLI: omitted (or null) fields go back to the server default
+    c = world.login("alice@a.test")
+    base = "/o/acme/p/alpha/api/retention"
+    c.post(base, json={"days": 7, "error_days": 30, "max_bytes": 2048})
+    r = c.post(base, json={"days": 14})
+    assert r.json() == {"days": 14, "error_days": None, "max_bytes": None}
+    assert c.get(base).json() == {"days": 14, "error_days": None, "max_bytes": None}
+
+
+def test_retention_api_rejects_bad_values(world):
+    c = world.login("alice@a.test")
+    base = "/o/acme/p/alpha/api/retention"
+    assert c.post(base, json={"days": 0}).status_code == 422
+    assert c.post(base, json={"max_bytes": -1}).status_code == 422
+    assert c.post(base, json={"days": "7"}).status_code == 422
+    assert c.post(base, json={"days": True}).status_code == 422  # a bool is not an int here
+    assert c.post(base, data={"days": "7"}).status_code == 415   # form posts stay out (json_body)
+    assert c.get(base).json() == {"days": None, "error_days": None, "max_bytes": None}
+
+
+def test_retention_api_needs_admin(srv):
+    _roles_world(srv)
+    base = "/o/acme/p/alpha/api/retention"
+    for email in ("viewer@a.test", "member@a.test"):
+        c = srv.login(email)
+        assert c.get(base).status_code == 403
+        assert c.post(base, json={"days": 7}).status_code == 403
+    assert srv.login("admin@a.test").get(base).status_code == 200
+    assert srv.login("admin@a.test").post(base, json={"days": 7}).status_code == 200
+    assert srv.login("owner@a.test").post(base, json={"days": 14}).status_code == 200
+
+
+def test_retention_api_tokens_cannot_touch_it(world):
+    _, ra = world.acc.create_token(world.pa, "read", "r")
+    _, wa = world.acc.create_token(world.pa, "write", "w")
+    anon = world.client()
+    base = "/o/acme/p/alpha/api/retention"
+    assert anon.get(f"{base}?token={ra}").status_code == 403   # read token: role None never passes need()
+    assert anon.get(base, headers={"authorization": f"Bearer {wa}"}).status_code == 401  # write token is not a read scope
+
+
+def test_retention_api_session_write_needs_csrf(world):
+    c = world.login("alice@a.test", api_csrf=False)
+    base = "/o/acme/p/alpha/api/retention"
+    assert c.post(base, json={"days": 7}).status_code == 403
+    tok = csrf_of(c.get("/account").text)
+    assert c.post(base, json={"days": 7}, headers={"X-CSRF-Token": tok}).status_code == 200
+
+
 # -- local mode --------------------------------------------------------------------------------------------------
 
 @pytest.fixture

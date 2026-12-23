@@ -85,3 +85,11 @@ def test_span_content_on_demand(client):
     url = f"/api/traces/{tid(1).hex()}/spans/{sid(2).hex()}/content"
     assert client.get(url).json() == {"span_id": sid(2).hex(), "content": '{"msg":"hi"}'}
     assert client.get(f"/api/traces/{tid(1).hex()}/spans/{sid(3).hex()}/content").status_code == 404
+
+
+def test_retention_local_mode(client):
+    # local mode: the caller is the owner, no token or CSRF needed
+    assert client.get("/api/retention").json() == {"days": None, "error_days": None, "max_bytes": None}
+    r = client.post("/api/retention", json={"days": 7, "max_bytes": 1024})
+    assert r.status_code == 200 and r.json() == {"days": 7, "error_days": None, "max_bytes": 1024}
+    assert client.get("/api/retention").json() == {"days": 7, "error_days": None, "max_bytes": 1024}

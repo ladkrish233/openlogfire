@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from . import dashboards, datasets
-from .auth import Scope, need, resolve_scope, writer_scope
+from .auth import Scope, get_auth, need, resolve_scope, writer_scope
 from .models import SessionSummary, Span, TraceFilter, TraceSummary
 from .store import Store
 
@@ -500,3 +500,34 @@ def job_result(job_id: str, scope: Scope = Depends(resolve_scope), jobs=Depends(
     if r is None:
         raise HTTPException(409 if j["status"] in ("queued", "running") else 404, f"no result (status {j['status']})")
     return FileResponse(r[0], filename=r[1], media_type=_MEDIA.get(r[1].rsplit(".", 1)[-1], "application/x-ndjson"))
+
+
+# -- retention: per-project data-retention settings (issue #27 step A) --------------------------------------
+@router.get("/retention")
+def get_retention(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> dict:
+    """The project's retention settings; ``null`` means the server default (RETENTION_DAYS etc.). Admin only."""
+    need(scope, "admin")
+    days, error_days, max_bytes = store.project_retention(scope.project_id)
+    return {"days": days, "error_days": error_days, "max_bytes": max_bytes}
+
+
+@router.post("/retention")
+async def set_retention(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> dict:
+    """Set the project's retention. Every field is replaced (same semantics as the CLI): a positive int sets
+    it, ``null`` or an omitted field goes back to the server default. Admin only; session-cookie writes
+    carry X-CSRF-Token like the other JSON writes."""
+    need(scope, "admin")
+    if scope.user is not None:
+        get_auth(request).require_api_csrf(request)
+    body = await json_body(request)
+    values = {}
+    for name in ("days", "error_days", "max_bytes"):
+        v = body.get(name)
+        if v is None:
+            values[name] = None
+        elif isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            raise HTTPException(422, f"{name} must be a positive integer or null")
+        else:
+            values[name] = v
+    store.set_project_retention(scope.project_id, values["days"], values["error_days"], values["max_bytes"])
+    return values

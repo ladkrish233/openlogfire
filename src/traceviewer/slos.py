@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import time
 
-from . import infra, sqlquery
+from . import infra, rollup, sqlquery
 from .store import Store
 
 KINDS = ("availability", "latency")
@@ -74,10 +74,28 @@ def _counts(store: Store, project_id: int, slo: dict, window: str) -> tuple[int,
     return int(total or 0), int(nbad or 0)
 
 
+def _latency_bad(hist: list[int], threshold_ms: float) -> int:
+    """Root spans over the threshold, read from the latency histogram: every bucket whose upper edge is above the
+    threshold counts in full. Exact when the threshold sits on an edge, conservative (over-counts) otherwise —
+    the rollup only keeps bucket totals, not individual durations."""
+    edges = rollup.LATENCY_EDGES_MS
+    return sum(c for i, c in enumerate(hist) if (edges[i] if i < len(edges) else float("inf")) > threshold_ms)
+
+
+def _window_counts(store: Store, project_id: int, slo: dict, lo_s: int, hi_s: int) -> tuple[int, int]:
+    """(total, bad) over [lo_s, hi_s) from the hourly rollups — the SLO window is always 7 or 30 days, so it never
+    scans span rows. Availability: bad = error traces. Latency: bad = root spans in buckets above the threshold."""
+    traces, errors, hist = store.slo_counts(project_id, lo_s, hi_s, slo["service"] or None)
+    if slo["kind"] == "availability":
+        return traces, errors
+    return traces, _latency_bad(hist, float(slo["threshold_ms"]))
+
+
 def status(store: Store, project_id: int, slo: dict) -> dict:
     """SLI (percent good), error budget left (percent, can go negative), 1-hour burn rate, and a one-word state."""
-    total, bad = _counts(store, project_id, slo, f"{slo['window_days']}d")
-    t1, b1 = _counts(store, project_id, slo, "1h")
+    hi_s = int(time.time())
+    total, bad = _window_counts(store, project_id, slo, hi_s - slo["window_days"] * 86400, hi_s)
+    t1, b1 = _counts(store, project_id, slo, "1h")  # the burn rate stays on the exact raw path
     budget = 1 - slo["target"] / 100
     sli = 100 * (1 - bad / total) if total else None
     left = 100 * (1 - (bad / total) / budget) if total else 100.0

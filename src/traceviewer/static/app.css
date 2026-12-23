@@ -771,3 +771,4 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 /* Frontend */
 .vr{font-size:11px;text-transform:capitalize}.vr.good{color:#1a8a4a}.vr.needs-improvement{color:#b45309}.vr.poor{color:var(--danger)}
 .steps{text-align:left;display:inline-block;margin:10px 0 0;color:var(--muted);font-size:13px}
+.pill.fh-live{color:#1a8a4a;border-color:rgba(31,157,85,.5)}.pill.fh-idle{color:#b45309;border-color:rgba(245,158,11,.6)}.pill.fh-silent{color:var(--muted)}

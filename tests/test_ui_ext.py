@@ -431,3 +431,28 @@ def test_frontend_app_token_ingest_origins_and_tabs(srv):
     assert srv.v.get("/static/olf-browser.js").status_code == 200
     assert form(srv, srv.a, f"{base}/frontend/apps/{app['id']}/delete").status_code == 303
     assert c.post(url, content="[]", headers={"origin": "https://shop.example.com"}).status_code == 401  # token gone with the app
+
+
+def test_fleet_lists_sdk_clients_collectors_and_issues(srv):
+    import json as _j
+    import time as _t
+    from traceviewer import metrics
+    from traceviewer.models import Span
+    base = "/o/acme/p/app"
+    assert "Connect your first Collector or application" in srv.v.get(f"{base}/fleet").text
+    now = _t.time_ns()
+
+    def sp(n, service, ver, err=False, host="box1"):
+        res = {"service.name": service, "telemetry.sdk.name": "opentelemetry", "telemetry.sdk.language": "python", "telemetry.sdk.version": "1.30.0",
+               "telemetry.distro.name": "logfire", "telemetry.distro.version": ver, "host.name": host}
+        return Span(trace_id=n.to_bytes(16, "big"), span_id=n.to_bytes(8, "big"), name="op", kind=1, start_ns=now - n * 10**6, end_ns=now - n * 10**6 + 10**6,
+                    status=0, service_name=service, attributes="{}", resource=_j.dumps(res), received_at=1, error=err)
+    srv.store.upsert_spans(srv.pid, [sp(1, "api", "4.1.0"), sp(2, "api", "4.2.0", host="box2"), sp(3, "worker", "4.2.0", err=True), sp(4, "worker", "4.2.0")])
+    metrics.store_points(srv.db, srv.pid, [("otelcol_receiver_accepted_spans", "", "otelcol-contrib", now, 120.0, 1, "{}"),
+                                           ("otelcol_receiver_refused_spans", "", "otelcol-contrib", now, 3.0, 1, "{}")])
+    sdks = srv.v.get(f"{base}/fleet", params={"tab": "sdks"}).text
+    assert "logfire 4.1.0" in sdks and "logfire 4.2.0" in sdks and "mixed SDK versions" in sdks and "50% of spans are errors" in sdks and "box2" in sdks and ">live<" in sdks
+    cols = srv.v.get(f"{base}/fleet", params={"tab": "collectors"}).text
+    assert "otelcol-contrib" in cols and ">120<" in cols and ">3<" in cols
+    over = srv.v.get(f"{base}/fleet").text
+    assert "SDK clients" in over and "dropping or failing to send spans" in over and "mixed SDK versions" in over

@@ -301,6 +301,47 @@ all (item 4).
    for the new tables (extend `test_incremental_rollups_equal_rebuilt`), and shard-upgrade backfill
    produces the same rollups as a fresh write path.
 
+### A2 — status: done (branch `scale`, 2026-12-23)
+
+Implemented in six commits plus this record, full suite green after each (897 baseline → **900 passed /
+7 skipped / 1 deselected**; 3 new tests):
+
+- `fb3dc18` **rollup**: shard schema v3 — `rollup_hourly` gains `dur_ms` (root-span duration sum) and
+  `error_traces` (trace-level has-error flag at the root's key); three new tables `rollup_model` (exact
+  twin of the LLMs page query), `rollup_agent` (trace-level twin of the Agents page) and `rollup_error`
+  (twin of the Errors grouping, capped at 50k groups per shard). The write path maintains every table by
+  the difference between a touched trace's old and new spans, so re-sends never double count;
+  `partition.upgrade` adds the v3 columns to older shards and `rebuild` recomputes all five tables.
+- `bc7b622` **store**: `summary_services/agents/errors/llms` and `slo_counts` read the v3 rollup tables
+  with `metrics()`'s month pruning — never the span rows. The row dicts match the pages' fixed SQL.
+- `9132087` **pages**: Services/Agents/Errors/LLMs branch on the window — ≥24 h reads the rollups, 1 h/6 h
+  and Live stay on the exact raw path. The templates and every page test are unchanged and green. Also
+  fixes the rollup bucket index (`hour / interval`) so the shared chart math lines up with the raw path's.
+- `0eff692` **slos**: SLO windows (7 d/30 d) compute from the rollups — availability reads `error_traces`
+  and the root count, latency reads the histogram (bad = whole buckets whose upper edge is above the
+  threshold; exact when the threshold sits on an edge). The 1 h burn rate stays on the exact raw path.
+- `eb58039` **tests**: equivalence guarantees — for clean data the rollup-backed summary reads return the
+  same rows as the pages' raw SQL, and `rollup_model/agent/error` are maintained by per-trace deltas and
+  equal a full rebuild after overlapping re-sends and a changed span.
+- `374dbfe` **fix**: the v2 → v3 shard upgrade now fills `rollup_model/agent/error` from the existing span
+  rows. Before, `SCHEMA` created them empty, so the ≥24 h Agents/Errors/LLMs pages showed nothing for
+  pre-upgrade data until someone ran `rebuild-rollups` by hand. Adds the shard-upgrade half of the
+  equivalence bar (rewind a written shard to v2, reopen, the five rollup tables match the write path).
+  Found by a repro while writing the planned upgrade test; the test fails without the fix and passes with it.
+
+Deviations from the plan above, all deliberate: the Services p95/p99 are histogram bucket edges rather than
+exact percentiles of the 1000-span sample (the rollup keeps bucket totals, not individual durations); the
+Errors page shows an em dash for the distinct-trace count (not kept in the rollup) and links a sample error
+trace per service; the Agents sparkline counts traces per bucket instead of agent spans; and latency
+percentiles are bucket edges, not exact.
+
+Known gaps left as-is and documented rather than fixed: retention (`_delete_rows`) removes span rows but does
+not touch the rollup tables, so trimming traces from a live shard (the `max_bytes` path) leaves the rollups
+counting the removed spans until a `rebuild-rollups` — a pre-existing gap the new tables inherit; a trace
+split across two month shards counts its `error_traces` flag once per shard (noted in the plan above); and
+the rollups bucket by hour, so a window edge that falls mid-hour can differ from the raw path's exact-ns
+edge by less than one bucket. A3 is not started.
+
 ### A3 — Benchmark at 10M and 50M spans
 
 - Extend `bench/bench_storage.py` (committed generator, synthetic data deleted after each run —

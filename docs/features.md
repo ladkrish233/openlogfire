@@ -15,11 +15,14 @@ items), **admin** deletes a dataset. A read token never writes. UI POSTs carry a
 | tool call counts | shard: table `rollup_tool(hour, tool, calls, errors)` | dashboard reads rollups only; adjusted by delta like `rollup_hourly`, rebuilt by `rebuild-rollups` |
 | datasets and items | catalog: `datasets`, `dataset_items` | small, project-wide, must outlive retention; an item *copies* its input/output and only references the trace |
 
-Shard schema version is `PRAGMA user_version = 2`. A version 1 shard is upgraded when the viewer opens the data
+Shard schema version is `PRAGMA user_version = 3`. A version 1 shard is upgraded when the viewer opens the data
 directory (`Store.__init__`): new tables, `ALTER TABLE trace_summary ADD COLUMN user_id`, then one pass over the shard's
-spans to fill `user_id`, `trace_tag` and `rollup_tool` for old traces. That pass reads every span of the shard once
-(seconds per million spans); it runs in one transaction and rolls back on error. The catalog tables are
-`CREATE TABLE IF NOT EXISTS`, applied on every open, so the catalog stays at version 2.
+spans to fill `user_id`, `trace_tag` and `rollup_tool` for old traces. A version 2 shard gets the v3 rollup columns
+(`rollup_hourly.dur_ms` and `.error_traces`) and the `rollup_model` / `rollup_agent` / `rollup_error` tables, each
+backfilled from the shard's existing spans so the summary pages show the old data without a manual
+`rebuild-rollups`. Those passes read every span of the shard once (seconds per million spans); they run in one
+transaction and roll back on error. The catalog tables are `CREATE TABLE IF NOT EXISTS`, applied on every open, so
+the catalog stays at version 2.
 
 ## 1. Agent runs and All traces
 

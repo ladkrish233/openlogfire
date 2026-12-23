@@ -304,8 +304,10 @@ def playground_page(request: Request, theme: str = "", scope: Scope = Depends(ui
 
 
 def _ingest_url(request: Request) -> str:
-    h = request.url.hostname or "127.0.0.1"
-    return f"{request.url.scheme}://{h}:{4318}"
+    """Where apps send OTLP: this host, on the configured ingest port (OTLP_LISTEN_ADDR, 4318 by default)."""
+    addr = getattr(getattr(request.app.state, "config", None), "otlp_listen_addr", "") or ":4318"
+    port = addr.rsplit(":", 1)[-1] if ":" in addr else "4318"
+    return f"{request.url.scheme}://{request.url.hostname or '127.0.0.1'}:{port}"
 
 
 def _receiving(store: Store, project_id: int) -> set[str]:

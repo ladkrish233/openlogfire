@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from urllib.parse import urlencode
@@ -25,7 +26,7 @@ from .config import Config, load_config
 from .ingest import DecodeError, Ingestor, TooLarge, decode_request, inflate
 from .store import Store
 from .tenancy import Conflict
-from . import logs as logs_mod, metrics, security
+from . import logs as logs_mod, metrics, rum, security
 from .scheduler import Scheduler
 from . import audit, crypto, gateway_models
 from .experiment_routes import router as experiment_router
@@ -35,6 +36,7 @@ from .pgview_routes import router as pg_router
 from .share_routes import public as share_public, router as share_router
 from .annotate_routes import router as annotate_router
 from .variables_routes import router as variables_router
+from .frontend_routes import router as frontend_router
 from .gateway_routes import router as gateway_router
 from .sso import router as sso_router
 from .ui import router as ui_router, static as ui_static
@@ -89,6 +91,34 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
         return await _accept_and_drop(request, "metrics")
 
     router.add_api_route("/v1/metrics", _metrics, methods=["POST"])
+
+    def _cors(origin: str | None) -> dict:
+        return {"Access-Control-Allow-Origin": origin or "*", "Access-Control-Allow-Methods": "POST, OPTIONS",
+                "Access-Control-Allow-Headers": "content-type", "Access-Control-Max-Age": "600", "Vary": "Origin"}
+
+    async def _browser(request: Request) -> Response:
+        """Events from the Frontend browser script. The token is public and can only write browser events for its app."""
+        origin = request.headers.get("origin")
+        if request.method == "OPTIONS":
+            return Response(status_code=204, headers=_cors(origin))
+        app_row = await run_in_threadpool(rum.app_for_token, ingest.db_path, request.query_params.get("token", ""))
+        if app_row is None:
+            return Response("unknown browser token", status_code=401, headers=_cors(origin))
+        if not rum.origin_allowed(app_row, origin):
+            return Response("origin not allowed for this application", status_code=403, headers=_cors(origin))
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > 64_000:
+                return Response("request too large", status_code=413, headers=_cors(origin))
+        try:
+            rows = rum.clean(json.loads(bytes(body) or b"[]"))
+        except (ValueError, rum.RumError):
+            return Response("body must be a JSON list of events", status_code=400, headers=_cors(origin))
+        await run_in_threadpool(rum.store_events, ingest.db_path, app_row, rows)
+        return Response(status_code=204, headers=_cors(origin))
+
+    router.add_api_route("/v1/browser", _browser, methods=["POST", "OPTIONS"])
     async def _logs(request: Request) -> Response:
         return await _accept_and_drop(request, "logs")
 
@@ -201,6 +231,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
         app.include_router(share_router, prefix=prefix)
         app.include_router(annotate_router, prefix=prefix)
         app.include_router(variables_router, prefix=prefix)
+        app.include_router(frontend_router, prefix=prefix)
         app.include_router(pg_router, prefix=prefix, dependencies=[Depends(_admins_only)])  # one server-wide DSN: never for plain viewers or read tokens
     app.mount("/static", ui_static, name="static")
 

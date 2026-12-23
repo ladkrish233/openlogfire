@@ -394,3 +394,40 @@ def test_managed_variables_versions_rollout_and_api(srv):
     assert srv.v.get(f"{base}/api/variables/nope").status_code == 404
     assert form(srv, srv.m, f"{base}/variables/checkout.ratio/delete").status_code == 403  # admins delete
     assert form(srv, srv.a, f"{base}/variables/checkout.ratio/delete").status_code == 303 and srv.v.get(f"{base}/api/variables/checkout.ratio").status_code == 404
+
+
+def test_frontend_app_token_ingest_origins_and_tabs(srv):
+    import json as _j
+    from traceviewer import rum
+    base = "/o/acme/p/app"
+    assert "No frontend applications yet" in srv.v.get(f"{base}/frontend").text
+    assert form(srv, srv.m, f"{base}/frontend/apps", name="shop").status_code == 403  # admins create apps
+    assert form(srv, srv.a, f"{base}/frontend/apps", name="shop", origins="ftp://x").status_code == 422
+    assert form(srv, srv.a, f"{base}/frontend/apps", name="shop", origins="https://shop.example.com").status_code == 303
+    app = rum.list_apps(srv.store, srv.pid)[0]
+    c = srv.client()
+    url = f"/v1/browser?token={app['token']}"
+    events = [{"kind": "page", "name": "Home", "value": 1200, "url": "https://shop.example.com/?q=secret", "session": "s1"},
+              {"kind": "vital", "name": "LCP", "value": 1800, "url": "https://shop.example.com/", "session": "s1"},
+              {"kind": "vital", "name": "LCP", "value": 5200, "url": "https://shop.example.com/cart", "session": "s2"},
+              {"kind": "vital", "name": "BOGUS", "value": 1},
+              {"kind": "error", "name": "TypeError: x is undefined", "url": "https://shop.example.com/cart", "session": "s2", "attrs": {"stack": "at f (a.js:1)"}},
+              {"kind": "request", "name": "https://api.example.com/items", "value": 300, "url": "https://shop.example.com/", "session": "s1", "attrs": {"method": "GET", "status": "500"}},
+              {"kind": "nope"}, "junk"]
+    pre = c.options(url, headers={"origin": "https://shop.example.com", "access-control-request-method": "POST"})
+    assert pre.status_code == 204 and pre.headers["access-control-allow-origin"] == "https://shop.example.com"
+    assert c.post(url, content=_j.dumps(events), headers={"origin": "https://evil.example", "content-type": "text/plain"}).status_code == 403
+    assert c.post("/v1/browser?token=olf_pub_wrong", content="[]", headers={"origin": "https://shop.example.com"}).status_code == 401
+    assert c.post(url, content="{not json", headers={"origin": "https://shop.example.com"}).status_code == 400
+    assert c.post(url, content=_j.dumps(events), headers={"origin": "https://shop.example.com", "content-type": "text/plain"}).status_code == 204
+    over = srv.v.get(f"{base}/frontend").text
+    assert "Page loads" in over and ">1<" in over and "web-shop" not in over and "secret" not in over
+    vit = srv.v.get(f"{base}/frontend", params={"tab": "vitals"}).text
+    assert "LCP p75" in vit and "5.20 s" in vit and "poor" in vit  # p75 of [1800, 5200] is 5200
+    assert "TypeError: x is undefined" in srv.v.get(f"{base}/frontend", params={"tab": "errors"}).text
+    req = srv.v.get(f"{base}/frontend", params={"tab": "requests"}).text
+    assert "GET api.example.com/items" in req and "100%" in req
+    assert app["token"] in srv.a.get(f"{base}/frontend").text and "olf-browser.js" in srv.a.get(f"{base}/frontend").text
+    assert srv.v.get("/static/olf-browser.js").status_code == 200
+    assert form(srv, srv.a, f"{base}/frontend/apps/{app['id']}/delete").status_code == 303
+    assert c.post(url, content="[]", headers={"origin": "https://shop.example.com"}).status_code == 401  # token gone with the app

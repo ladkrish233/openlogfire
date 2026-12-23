@@ -1,0 +1,42 @@
+{% extends "base.html" %}{% block title %}Frontend - {{ scope.project_name }}{% endblock %}
+{% macro ms(v) %}{% if v is none %}-{% elif v >= 1000 %}{{ "%.2f"|format(v / 1000) }} s{% else %}{{ v|round(0)|int }} ms{% endif %}{% endmacro %}
+{% macro vital(name, v) %}{% if v is none %}-{% elif name == "CLS" %}{{ "%.3f"|format(v) }}{% else %}{{ ms(v) }}{% endif %}{% endmacro %}
+{% block body %}<section class="pane agentspage">
+{% set q = (tq ~ ('&' if tq else '?')) %}
+<div class="ahead"><h1>Frontend</h1><span class="pill">Beta</span><span class="grow"></span>
+{% if apps %}<form method="get" action="{{ base }}/frontend{{ tq }}" class="inline">{% if scope.token %}<input type="hidden" name="token" value="{{ scope.token }}">{% endif %}<input type="hidden" name="tab" value="{{ tab }}">
+<select name="app" data-autosubmit aria-label="Application"><option value="0">All applications</option>{% for a in apps %}<option value="{{ a.id }}"{% if a.id == app %} selected{% endif %}>{{ a.name }}</option>{% endfor %}</select>
+<select name="window" data-autosubmit aria-label="Time range">{% for k, l in window_labels.items() %}<option value="{{ k }}"{% if window == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></form>{% endif %}
+{% if can_admin %}<button type="button" class="primarybtn" data-toggle="#new-app">Create application</button>{% endif %}</div>
+{% if can_admin %}<form method="post" action="{{ base }}/frontend/apps{{ tq }}" class="card panelform sloform" id="new-app" hidden><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name <input name="name" required maxlength="100" placeholder="web-shop"></label>
+<label class="grow">Allowed origins <input name="origins" placeholder="https://shop.example.com (empty = any site may use the token)"></label>
+<button type="submit" class="primarybtn">Create</button></form>{% endif %}
+{% if not apps %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6h12"/></svg>
+<h2>No frontend applications yet</h2><p>Create an application, then add its restricted token and the browser script to start sending telemetry.</p>
+<ol class="steps"><li>Create a frontend application for the browser app your users load.</li><li>Add the browser script with its restricted public token.</li><li>Reload the app to send page loads, Core Web Vitals, requests and errors.</li></ol></div></div>
+{% else %}
+<nav class="utabs" aria-label="Frontend">{% for t, l in [("overview", "Overview"), ("vitals", "Web Vitals"), ("requests", "Requests"), ("errors", "Errors")] %}<a href="{{ base }}/frontend{{ q }}tab={{ t }}&amp;app={{ app }}&amp;window={{ window }}"{% if tab == t %} aria-current="page" class="on"{% endif %}>{{ l }}</a>{% endfor %}</nav>
+{% if tab == "overview" %}
+<div class="statrow four"><div class="card stat"><span class="muted">Page loads</span><b>{{ d.pages }}</b></div><div class="card stat"><span class="muted">Sessions</span><b>{{ d.sessions }}</b></div>
+<div class="card stat"><span class="muted">Errors</span><b class="{{ 'err' if d.errors }}">{{ d.errors }}</b></div>{% set l = d.vitals|selectattr("name", "equalto", "LCP")|first %}<div class="card stat"><span class="muted">LCP p75</span><b>{{ vital("LCP", l.p75) }}</b><small class="vr {{ l.rating|replace(' ', '-') }}">{{ l.rating }}</small></div></div>
+{% if d.page_rows %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Page</th><th class="r">Loads</th><th class="r">Load p75</th><th class="r">LCP p75</th><th class="r">CLS p75</th></tr></thead><tbody>
+{% for p in d.page_rows %}<tr><td class="mono">{{ p.path }}</td><td class="r">{{ p.loads }}</td><td class="r">{{ ms(p.load_p75) }}</td><td class="r">{{ vital("LCP", p.LCP) }}</td><td class="r">{{ vital("CLS", p.CLS) }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% elif tab == "vitals" %}
+<div class="statrow" style="grid-template-columns:repeat(5,1fr)">{% for v in d.vitals %}<div class="card stat"><span class="muted">{{ v.name }} p75</span><b>{{ vital(v.name, v.p75) }}</b><small class="vr {{ v.rating|replace(' ', '-') }}">{{ v.rating or "no data" }}</small><small class="muted">{{ v.n }} samples · good &le; {{ vital(v.name, vitals[v.name][0]) }}</small></div>{% endfor %}</div>
+{% elif tab == "requests" %}
+{% if d.req_rows %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Request</th><th class="r">Calls</th><th class="r">Failed</th><th class="r">p75</th></tr></thead><tbody>
+{% for r in d.req_rows %}<tr><td class="mono">{{ r.key }}</td><td class="r">{{ r.n }}</td><td class="r{{ ' err' if r.fail_pct }}">{{ "%.0f"|format(r.fail_pct) }}%</td><td class="r">{{ ms(r.p75) }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><h2>No requests in this range</h2><p>fetch() calls made by your pages appear here.</p></div></div>{% endif %}
+{% else %}
+{% if d.err_rows %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Error</th><th class="r">Count</th><th class="r">Pages</th></tr></thead><tbody>
+{% for e in d.err_rows %}<tr><td><b>{{ e.message }}</b>{% if e.stack %}<details><summary class="muted small">Stack</summary><pre class="mono small varval">{{ e.stack }}</pre></details>{% endif %}</td><td class="r err">{{ e.n }}</td><td class="r">{{ e.pages }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><h2>No errors in this range</h2><p>Uncaught JavaScript errors and unhandled promise rejections appear here.</p></div></div>{% endif %}
+{% endif %}
+<h2 class="sech" style="margin-top:22px">Applications</h2>
+<div class="tcard"><table class="grid llmtable"><thead><tr><th>Application</th><th>Snippet (paste into your pages)</th><th></th></tr></thead><tbody>
+{% for a in apps %}<tr><td><b>{{ a.name }}</b><div class="muted small">{{ a.origins or "any origin" }}</div></td><td><pre class="mono small varval">&lt;script src="{{ script }}" data-endpoint="{{ endpoint }}" data-token="{{ a.token }}" defer&gt;&lt;/script&gt;</pre></td>
+<td class="r">{% if can_admin %}<form method="post" action="{{ base }}/frontend/apps/{{ a.id }}/delete{{ tq }}" class="inline" data-confirm="Delete this application and its data?"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="linkbtn">Delete</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted small">The token is public: it can only send browser events for its application. Set allowed origins so other sites cannot use it.</p>
+{% endif %}
+</section>{% endblock %}

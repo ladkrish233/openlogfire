@@ -15,6 +15,29 @@
 <label>Name<input name="name" maxlength="100" required placeholder="my-agent"></label><button class="primary" type="submit">Create project</button></form>{% endif %}
 {% if local %}<p class="muted small">Local mode: no login. A project is also created automatically when a client sends the <code>X-OpenLogfire-Project</code> header.</p>{% endif %}
 
+{% elif section == 'retention' %}
+<h1>Retention</h1>
+{% if not projects %}<p class="muted">Create a project first.</p>{% else %}
+<form method="get" class="row-form"><label>Project<select name="project" data-autosubmit>{% for p in projects %}<option value="{{ p.slug }}"{% if project and p.slug == project.slug %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label><noscript><button>Go</button></noscript></form>
+{% if project and info %}
+<p class="muted small">This project: {{ info.shards }} shard{{ '' if info.shards == 1 else 's' }}, {{ info.used }} on disk.</p>
+<table class="grid"><thead><tr><th></th><th>This project</th><th>Server default</th></tr></thead><tbody>
+<tr><td>Keep traces</td><td>{{ info.days or 'server default' }}</td><td>{{ defaults.days or 'no limit' }}</td></tr>
+<tr><td>Keep error traces</td><td>{{ info.error_days or 'server default' }}</td><td>{{ defaults.error_days or ('same as days' if defaults.days else 'no limit') }}</td></tr>
+<tr><td>Max size</td><td>{{ info.max_bytes or 'no cap' }}</td><td>{{ defaults.max_bytes or 'no limit' }}</td></tr>
+</tbody></table>
+{% if can_admin %}
+<h2>Set limits</h2>
+<form method="post" action="{{ b }}retention" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="project" value="{{ project.slug }}">
+<label>Days<input type="number" name="days" min="1" placeholder="{{ defaults_raw.days or 'blank = default' }}"></label>
+<label>Error days<input type="number" name="error_days" min="1" placeholder="{{ defaults_raw.error_days or 'blank = default' }}"></label>
+<label>Max bytes<input type="number" name="max_bytes" min="1" placeholder="{{ defaults_raw.max_bytes or 'blank = default' }}"></label>
+<button class="primary" type="submit">Save</button></form>
+<p class="muted small">Blank fields use the server default (RETENTION_DAYS, RETENTION_ERROR_DAYS, MAX_BYTES). Cleanup runs hourly: whole old shards are dropped first, then the oldest traces of the oldest live shard are trimmed to fit a byte cap.</p>
+{% endif %}
+{% endif %}{% endif %}
+
 {% elif section == 'tokens' %}
 <h1>Tokens</h1>
 {% if not project %}<p class="muted">Create a project first.</p>{% else %}

@@ -268,6 +268,84 @@ async def token_revoke(request: Request, token_id: int, org: OrgCtx = Depends(re
     return _go(request, f"/o/{org.org_slug}/settings/tokens?project={quote(p['slug'])}")
 
 
+# -- retention: per-project data-retention settings (issue #27 step A) --------------------------------------
+def _human_bytes(n: int) -> str:
+    v = float(n)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if v < 1024:
+            return f"{v:.0f} {unit}" if unit == "B" else f"{v:.1f} {unit}"
+        v /= 1024
+    return f"{v:.1f} TiB"
+
+
+def _retention_ctx(a: Auth, org: OrgCtx, slug: str | None, request: Request) -> dict:
+    ps = a.accounts.projects(org.org_id)
+    proj = next((p for p in ps if p["slug"] == slug), None) if slug else (ps[0] if ps else None)
+    if slug and proj is None:
+        raise HTTPException(404, "not found")
+    info = None
+    if proj:
+        from .api import get_store_for
+
+        store = get_store_for(request.app)
+        parts = store.partitions(proj["id"])
+        days, error_days, max_bytes = store.project_retention(proj["id"])
+        info = {"shards": len(parts), "used": _human_bytes(sum(p["bytes"] for p in parts)),
+                "days": f"{days} days" if days else None,
+                "error_days": f"{error_days} days" if error_days else None,
+                "max_bytes": _human_bytes(max_bytes) if max_bytes else None}
+    cfg = a.config
+    return {"projects": [dict(p) for p in ps], "project": dict(proj) if proj else None, "info": info,
+            "defaults": {"days": f"{cfg.retention_days} days" if cfg.retention_days else None,
+                         "error_days": f"{cfg.retention_error_days} days" if cfg.retention_error_days else None,
+                         "max_bytes": _human_bytes(cfg.max_bytes) if cfg.max_bytes else None},
+            "defaults_raw": {"days": cfg.retention_days, "error_days": cfg.retention_error_days, "max_bytes": cfg.max_bytes},
+            "flash": pop_flash(request)}
+
+
+@router.get("/o/{org}/settings/retention", response_class=HTMLResponse)
+def retention_page(request: Request, project: str | None = None, org: OrgCtx = Depends(resolve_org)):
+    # readable by any member (like the projects page), and it works in local mode too
+    a = get_auth(request)
+    return _settings(request, org, "retention", _retention_ctx(a, org, project, request))
+
+
+def _retention_values(data: dict[str, str]) -> tuple[int | None, int | None, int | None]:
+    """Form values -> (days, error_days, max_bytes); a blank field means 'server default'."""
+    out = []
+    for name in ("days", "error_days", "max_bytes"):
+        v = data.get(name, "").strip()
+        if not v:
+            out.append(None)
+            continue
+        try:
+            n = int(v)
+        except ValueError:
+            raise Conflict(f"{name.replace('_', ' ')} must be a whole number") from None
+        if n < 1:
+            raise Conflict(f"{name.replace('_', ' ')} must be at least 1")
+        out.append(n)
+    return tuple(out)
+
+
+@router.post("/o/{org}/settings/retention")
+async def retention_save(request: Request, org: OrgCtx = Depends(resolve_org)):
+    a = get_auth(request)
+    need(org, "admin")
+    data = await read_form(request)
+    p = a.accounts.project(org.org_id, data.get("project", ""))
+    if p is None:
+        raise HTTPException(404, "not found")
+    try:
+        days, error_days, max_bytes = _retention_values(data)
+    except Conflict as e:
+        return _settings(request, org, "retention", _retention_ctx(a, org, p["slug"], request), str(e), 400)
+    from .api import get_store_for
+
+    get_store_for(request.app).set_project_retention(p["id"], days, error_days, max_bytes)
+    return _go(request, f"/o/{org.org_slug}/settings/retention?project={quote(p['slug'])}")
+
+
 def _members_ctx(a: Auth, org: OrgCtx, request: Request) -> dict:
     return {"members": [dict(m) for m in a.accounts.members(org.org_id)], "flash": pop_flash(request)}
 

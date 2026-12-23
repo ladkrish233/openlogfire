@@ -226,3 +226,32 @@ def test_project_retention_invalid_zero_leaves_values(tmp_path, monkeypatch):
         ).fetchone()
     assert tuple(row2) == (7, 30)
     acc.close()
+
+
+def test_project_retention_max_bytes(tmp_path, monkeypatch):
+    db = str(tmp_path / "t.db")
+    _setup_org_project(db, monkeypatch)
+    out = project_retention(db, "my-org/support-bot", 7, 30, 2048)
+    assert "cap 2048 bytes" in out
+    acc = Accounts(db)
+    with acc._store.catalog() as c:
+        pid = c.execute("SELECT id FROM projects WHERE slug = ?", ("support-bot",)).fetchone()[0]
+    assert acc._store.project_retention(pid) == (7, 30, 2048)
+    # setting retention again without --max-bytes clears the cap (set_project_retention replaces all values)
+    project_retention(db, "my-org/support-bot", 7, 30)
+    assert acc._store.project_retention(pid) == (7, 30, None)
+    acc.close()
+
+
+def test_project_retention_bad_max_bytes_leaves_values(tmp_path, monkeypatch):
+    db = str(tmp_path / "t.db")
+    _setup_org_project(db, monkeypatch)
+    project_retention(db, "my-org/support-bot", 7, 30, 2048)
+    acc = Accounts(db)
+    with pytest.raises(Conflict) as exc:
+        project_retention(db, "my-org/support-bot", 7, 30, 0)
+    assert "at least 1" in str(exc.value)
+    with acc._store.catalog() as c:
+        pid = c.execute("SELECT id FROM projects WHERE slug = ?", ("support-bot",)).fetchone()[0]
+    assert acc._store.project_retention(pid) == (7, 30, 2048)
+    acc.close()

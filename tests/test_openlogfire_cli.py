@@ -130,6 +130,14 @@ def test_project_retention_zero_days(monkeypatch, capsys):
     assert "at least 1" in capsys.readouterr().err
 
 
+def test_project_retention_max_bytes(monkeypatch, capsys):
+    _setup(monkeypatch, capsys)
+    assert cli.main(["project", "retention", "my-org/support-bot", "--days", "7", "--max-bytes", "2048"]) == 0
+    out = capsys.readouterr().out
+    assert "retention 7 days, errors default days" in out
+    assert "cap 2048 bytes" in out
+
+
 def test_storage_commands_pass_through(monkeypatch):
     import traceviewer.__main__ as tvmain
 

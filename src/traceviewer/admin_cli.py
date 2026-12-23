@@ -64,15 +64,21 @@ def token_create(db_path: str, project: str, read: bool, name: str) -> str:
         acc.close()
 
 
-def project_retention(db_path: str, project: str, days: int | None, error_days: int | None) -> str:
-    """Per-project retention overrides (stored in the catalog); omitted values fall back to RETENTION_DAYS / RETENTION_ERROR_DAYS."""
+def project_retention(db_path: str, project: str, days: int | None, error_days: int | None, max_bytes: int | None = None) -> str:
+    """Per-project retention overrides (stored in the catalog); omitted values fall back to RETENTION_DAYS / RETENTION_ERROR_DAYS.
+    max_bytes caps the project's on-disk size (oldest shards dropped first); None means no per-project cap."""
     acc = Accounts(db_path)
     try:
         p = _project(acc, project)
         if days is not None and days < 1 or error_days is not None and error_days < 1:
             raise Conflict("days must be at least 1")
-        acc._store.set_project_retention(p["id"], days, error_days)
-        return f"project {project}: retention {days if days is not None else 'default'} days, errors {error_days if error_days is not None else 'default'} days"
+        if max_bytes is not None and max_bytes < 1:
+            raise Conflict("max_bytes must be at least 1")
+        acc._store.set_project_retention(p["id"], days, error_days, max_bytes)
+        msg = f"project {project}: retention {days if days is not None else 'default'} days, errors {error_days if error_days is not None else 'default'} days"
+        if max_bytes is not None:
+            msg += f", cap {max_bytes} bytes"
+        return msg
     finally:
         acc.close()
 

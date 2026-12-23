@@ -26,7 +26,7 @@ def _tenancy(cmd: str, args) -> int:
         if cmd == "admin":
             print(admin_cli.admin_create(db, args.email, args.org))
         elif cmd == "project" and args.sub == "retention":
-            print(admin_cli.project_retention(db, args.project, args.days, args.error_days))
+            print(admin_cli.project_retention(db, args.project, args.days, args.error_days, args.max_bytes))
         elif cmd == "project":
             print(admin_cli.project_create(db, args.org, args.name))
         else:
@@ -50,10 +50,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     pc = pj.add_parser("create", help="create a project in an organization")
     pc.add_argument("name")
     pc.add_argument("--org", default="local", help="organization slug (default: local)")
-    pr = pj.add_parser("retention", help="keep a project's data for N days (errors for M days)")
+    pr = pj.add_parser("retention", help="keep a project's data for N days (errors for M days), under a byte cap")
     pr.add_argument("project", help="<org-slug>/<project-slug>")
     pr.add_argument("--days", type=int)
     pr.add_argument("--error-days", type=int, help="keep error traces at least this long (>= --days)")
+    pr.add_argument("--max-bytes", type=int, help="cap the project's on-disk size in bytes (oldest shards dropped first)")
     tk = sub.add_parser("token", help="API tokens").add_subparsers(dest="sub", required=True)
     tc = tk.add_parser("create", help="print a new write (default) or read token")
     tc.add_argument("--project", required=True, help="<org-slug>/<project-slug>")

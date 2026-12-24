@@ -305,3 +305,40 @@ def test_agent_only_filters_traces_and_service_spans_like_is_agent_span(tmp_path
         assert len(st.list_traces(1)) == 3
         got = {s.span_id for s in st.service_spans(1, "agent-runner")}
         assert got == {s.span_id for s in spans if is_agent_span(s)}
+
+
+def test_cleanup_rebuilds_rollups_so_reads_match_spans(tmp_path):
+    """Retention deletes spans; the rollup tables must be rebuilt so rollup-backed reads don't count deleted spans."""
+    from traceviewer import rollup
+    from traceviewer.partition import POOL
+    now = 10**12  # 10^12 ms = September 2001; use a fixed time so the test is deterministic
+    with Store(tmp_path / "t.db") as store:
+        # Two traces in the same month: one 6 days old (past 5-day cutoff), one 1 day old (stays)
+        old_ns = (now - 6 * 86400 * 1000) * 10**6  # 6 days ago
+        new_ns = (now - 1 * 86400 * 1000) * 10**6  # 1 day ago
+        store.upsert_spans(1, [
+            make_span(trace_id=_tid(1), span_id=_sid(1), start_ns=old_ns, end_ns=old_ns + 1000,
+                      service_name="old-service", semantic_kind="llm", model="gpt-4", error=True,
+                      tokens_in=100, tokens_out=50, cost=0.01),
+            make_span(trace_id=_tid(2), span_id=_sid(2), start_ns=new_ns, end_ns=new_ns + 1000,
+                      service_name="new-service", semantic_kind="llm", model="gpt-4", error=False,
+                      tokens_in=200, tokens_out=100, cost=0.02),
+        ])
+        # Verify rollups are populated before cleanup
+        month = store.months(1)[0]
+        conn = POOL.reader(store.path_of(1, month))
+        before_hourly = tuple(conn.execute("SELECT SUM(spans), SUM(traces), SUM(errors) FROM rollup_hourly").fetchone())
+        assert before_hourly == (2, 2, 1)  # 2 spans, 2 traces, 1 error
+        # Run cleanup with 5-day retention: the 6-day-old trace should be deleted
+        removed = store.cleanup(retention_days=5, now_ms=now, min_idle_s=0)
+        assert removed == 1
+        # Verify the old trace is gone
+        assert store.get_trace(1, _tid(1)) == []
+        assert len(store.get_trace(1, _tid(2))) == 1
+        # Verify rollups were rebuilt: now should be 1 span, 1 trace, 0 errors
+        conn = POOL.reader(store.path_of(1, month))
+        after_hourly = tuple(conn.execute("SELECT SUM(spans), SUM(traces), SUM(errors) FROM rollup_hourly").fetchone())
+        assert after_hourly == (1, 1, 0)
+        # Also verify rollup_model was rebuilt (the old trace had an LLM span)
+        after_model = tuple(conn.execute("SELECT SUM(calls), SUM(tokens_in), SUM(tokens_out) FROM rollup_model").fetchone())
+        assert after_model == (1, 200, 100)  # only the new trace's LLM span remains

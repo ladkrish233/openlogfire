@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block title %}MCP - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage">
+{% set q = (tq ~ ('&' if tq else '?')) %}
+<div class="ahead"><div><h1>MCP</h1><p class="adesc" style="margin:2px 0 0">Let coding agents query this project's traces, logs and metrics while they work: find the exception, read the trace, fix the code.</p></div><span class="grow"></span>
+<a class="docsbtn" href="https://modelcontextprotocol.io" target="_blank" rel="noopener noreferrer">Docs</a></div>
+<nav class="utabs" aria-label="MCP">{% for t, l in [("setup", "Setup"), ("skills", "Skills"), ("sessions", "Dev Sessions")] %}<a href="{{ base }}/mcp/setup{{ q }}tab={{ t }}"{% if tab == t %} aria-current="page" class="on"{% endif %}>{{ l }}</a>{% endfor %}</nav>
+{% if tab == "setup" %}
+<div class="card polsec"><h2 class="sech">1. Choose your client</h2>
+<div class="fwgrid mcpclients">{% for c in clients %}<a class="fwbtn{{ ' on' if c == client }}" href="{{ base }}/mcp/setup{{ q }}tab=setup&amp;client={{ c|urlencode }}">{{ c }}</a>{% endfor %}</div></div>
+<div class="card polsec"><h2 class="sech">2. Create a read token</h2><p class="muted small">The server answers with this project's data to anyone holding a read token for it, and nothing else: every tool is read-only.
+{% if can_admin %}<a href="{{ base }}/settings{{ tq }}">Create a read token</a> in project settings.{% else %}Ask a project admin for a read token.{% endif %}</p></div>
+<div class="card polsec"><h2 class="sech">3. Add the server to {{ client }}</h2>
+<div class="cfgblk"><button type="button" class="pgact" data-copy="mcpsnip">Copy</button><pre id="mcpsnip">{{ snippet }}</pre></div>
+<p class="muted small">Server URL: <code>{{ url }}</code> &middot; transport: Streamable HTTP. Replace <code>&lt;read token&gt;</code> with the token.</p></div>
+<div class="card polsec"><h2 class="sech">Tools</h2><table class="grid"><tbody>{% for t in tools %}<tr><td class="mono"><b>{{ t.name }}</b></td><td class="small">{{ t.description }}</td></tr>{% endfor %}</tbody></table>
+<p class="muted small">Try: <i>"Find the newest exception in checkout-api and fix it"</i>, or <i>"Which agent costs the most this week, and why?"</i></p></div>
+{% elif tab == "skills" %}
+<div class="card polsec"><div class="chhead"><div><h2 class="sech">openlogfire skill</h2><p class="muted small">A skill file tells your agent when to reach for the MCP tools and how to debug with them. Put it in <code>.claude/skills/openlogfire/SKILL.md</code> (Claude Code) or your agent's rules folder.</p></div>
+<a class="primarybtn btnlink" href="{{ base }}/mcp/SKILL.md{{ tq }}">Download SKILL.md</a></div>
+<div class="cfgblk"><button type="button" class="pgact" data-copy="skillmd">Copy</button><pre id="skillmd">{{ skill }}</pre></div></div>
+{% else %}
+{% if sessions %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Client</th><th>Session</th><th class="r">Tool calls</th><th>Last tool</th><th>Started</th><th>Last active</th></tr></thead><tbody>
+{% for s in sessions %}<tr><td><b>{{ s.client }}</b> <span class="muted small">{{ s.client_version }}</span></td><td class="mono small">{{ s.session[:12] }}</td><td class="r">{{ s.calls }}</td><td class="mono small">{{ s.last_tool or "-" }}</td><td class="muted small">{{ (s.started_at * 1000000000)|when }}</td><td class="muted small">{{ (s.last_at * 1000000000)|when }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><h2>No dev sessions yet</h2><p>When a coding agent connects to the MCP server, its session and tool calls show up here.</p></div></div>{% endif %}
+{% endif %}
+</section><script src="/static/integrations.js?v={{ asset_v }}"></script>{% endblock %}

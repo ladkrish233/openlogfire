@@ -503,3 +503,42 @@ def test_integrations_catalog_install_alerts_and_detect(srv):
         len(alerts.list_rules(srv.store, srv.pid)) == sum(len(alert_rules(i)) for i in CATALOG)  # idempotent
     setup = a.get("/o/acme/p/app/integrations/fastapi/setup").text
     assert "instrument_fastapi" in setup and "What Install adds" in setup
+
+
+def test_mcp_server_initialize_tools_and_read_token_scope(srv):
+    """MCP over Streamable HTTP: initialize returns a session id, tools/list lists the read-only tools, tools/call runs them
+    against the token's project only, notifications get 202, bad input gets JSON-RPC errors; Dev Sessions records the client."""
+    _agent_world(srv)
+    c = srv.client()
+    h = {"authorization": f"Bearer {srv.read}", "content-type": "application/json"}
+    assert c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code in (401, 303, 404)  # no token, no data
+    init = c.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "clientInfo": {"name": "claude-code", "version": "2.1"}}})
+    assert init.status_code == 200 and init.json()["result"]["protocolVersion"] == "2025-06-18" and init.json()["result"]["capabilities"]["tools"] is not None
+    sid = init.headers["mcp-session-id"]
+    h2 = {**h, "mcp-session-id": sid}
+    assert c.post("/mcp", headers=h2, json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
+    tools = c.post("/mcp", headers=h2, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).json()["result"]["tools"]
+    assert {t["name"] for t in tools} >= {"query", "schema", "find_exceptions", "get_trace", "list_agents", "trace_link"}
+    call = lambda name, **a: c.post("/mcp", headers=h2, json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": name, "arguments": a}}).json()
+    q = call("query", sql="SELECT span_name FROM records ORDER BY span_name", window="all")
+    text = q["result"]["content"][0]["text"]
+    assert "support-bot" in text and "theirs" not in text  # pinned to the token's project
+    assert call("query", sql="DELETE FROM records")["result"]["isError"] is True
+    agents = call("list_agents", window="all")["result"]["content"][0]["text"]
+    assert "support-bot" in agents
+    tid = format(101, "032x")
+    assert "chat gpt-4o" in call("get_trace", trace_id=tid)["result"]["content"][0]["text"]
+    assert call("get_trace", trace_id="nope")["error"]["code"] == -32602
+    assert call("trace_link", trace_id=tid)["result"]["content"][0]["text"].endswith(f"/o/acme/p/app/traces/{tid}")
+    assert call("nosuch")["error"]["code"] == -32602
+    assert c.post("/mcp", headers=h2, json={"jsonrpc": "2.0", "id": 9, "method": "resources/list"}).json()["error"]["code"] == -32601
+    assert c.post("/mcp", headers=h2, content="{bad").json()["error"]["code"] == -32700
+    assert c.get("/mcp", headers=h).status_code == 405
+    a = srv.login("a@x.io")
+    sess = a.get("/o/acme/p/app/mcp/setup", params={"tab": "sessions"}).text
+    assert "claude-code" in sess and ">7<" in sess, sess[sess.find("<table"):][:600]  # seven tools/call requests above
+    setup = a.get("/o/acme/p/app/mcp/setup", params={"client": "Cursor"}).text
+    assert "mcpServers" in setup and "/mcp" in setup and "Dev Sessions" in setup
+    assert "claude mcp add --transport http openlogfire" in a.get("/o/acme/p/app/mcp/setup").text
+    assert "name: openlogfire" in a.get("/o/acme/p/app/mcp/SKILL.md").text
+    assert "/mcp/setup" in a.get("/o/acme/p/app/agents").text  # top bar link

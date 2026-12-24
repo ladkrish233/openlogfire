@@ -300,6 +300,17 @@ CREATE TABLE IF NOT EXISTS rum_events (
     attrs TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS rum_events_by_time ON rum_events (project_id, ts_ns);
+CREATE TABLE IF NOT EXISTS mcp_sessions (
+    project_id INTEGER NOT NULL,
+    session TEXT NOT NULL,
+    client TEXT NOT NULL,
+    client_version TEXT NOT NULL DEFAULT '',
+    started_at INTEGER NOT NULL,
+    last_at INTEGER NOT NULL,
+    calls INTEGER NOT NULL DEFAULT 0,
+    last_tool TEXT,
+    PRIMARY KEY (project_id, session)
+);
 CREATE TABLE IF NOT EXISTS fleet_policies (
     id INTEGER PRIMARY KEY,
     project_id INTEGER NOT NULL,
@@ -1463,7 +1474,7 @@ class Store:
             c.execute("DELETE FROM fleet_policy_fetches WHERE policy_id IN (SELECT id FROM fleet_policies WHERE project_id = ?)", (project_id,))
             for t in ("prompt_versions", "prompt_labels"):
                 c.execute(f"DELETE FROM {t} WHERE prompt_id IN (SELECT id FROM prompts WHERE project_id = ?)", (project_id,))
-            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos", "rum_events", "frontend_apps", "sandbox_runs", "sandbox_projects", "agent_icons", "agent_optimizations", "replay_sessions", "replay_events", "fleet_policies", "mvar_types", "project_retention"):
+            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos", "rum_events", "frontend_apps", "sandbox_runs", "sandbox_projects", "agent_icons", "agent_optimizations", "replay_sessions", "replay_events", "fleet_policies", "mcp_sessions", "mvar_types", "project_retention"):
                 c.execute(f"DELETE FROM {t} WHERE project_id = ?", (project_id,))
 
     def cleanup(self, retention_days: int | None = None, max_bytes: int | None = None, now_ms: int | None = None,

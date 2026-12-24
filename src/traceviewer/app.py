@@ -36,6 +36,7 @@ from .pgview_routes import router as pg_router
 from .share_routes import public as share_public, router as share_router
 from .annotate_routes import router as annotate_router
 from .variables_routes import router as variables_router
+from .mcp_routes import router as mcp_router
 from .frontend_routes import router as frontend_router
 from .fleet_routes import router as fleet_router
 from .sandbox_routes import router as sandbox_router
@@ -298,6 +299,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
         app.include_router(variables_router, prefix=prefix)
         app.include_router(frontend_router, prefix=prefix)
         app.include_router(fleet_router, prefix=prefix)
+        app.include_router(mcp_router, prefix=prefix)
         app.include_router(sandbox_router, prefix=prefix)
         app.include_router(pg_router, prefix=prefix, dependencies=[Depends(_admins_only)])  # one server-wide DSN: never for plain viewers or read tokens
     app.mount("/static", ui_static, name="static")

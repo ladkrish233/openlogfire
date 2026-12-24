@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup
 
-from . import agents_detail, alerts as alerts_mod, dashboards, dockerwatch, logs as logs_mod, metrics, rollup, sqlai, sqlquery
+from . import agents_detail, alerts as alerts_mod, dashboards, issues as issues_mod, dockerwatch, logs as logs_mod, metrics, rollup, sqlai, sqlquery
 from .integrations_catalog import BY_KEY, CATALOG, TAGS, alert_rules, collector_config, dashboard_panels
 from .gateway import GatewayError
 from .gateway_routes import get_gateway
@@ -355,16 +355,54 @@ def services_page(request: Request, theme: str = "", window: str = "7d", q: str 
 
 @router.get("/issues", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/errors", response_class=HTMLResponse)
-def errors_page(request: Request, theme: str = "", window: str = "24h", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+def errors_page(request: Request, theme: str = "", window: str = "24h", q: str = "", view: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
     needle = q.strip().lower()[:100]
+    enabled = bool(issues_mod.settings(store, scope.project_id)["enabled_at"])
+    view = view if view in (*issues_mod.STATES, "all") else ("open" if enabled else "all")
+    common = {"theme": _theme(theme), "window": window, "q": q, "window_labels": WINDOW_LABELS, "enabled": enabled, "view": view,
+              "can_admin": role_at_least(scope.role, "admin"), "counts": issues_mod.counts(store, scope.project_id) if enabled else {}}
+    if enabled and view != "all":
+        return templates.TemplateResponse(request, "errors.html", {**common, "issues": issues_mod.list_issues(store, scope.project_id, view, q.strip()[:100]), "rows": []})
     if window in ROLLUP_WINDOWS:  # a day or more: read the hourly error rollup instead of scanning spans
         lo_s, hi_s = _rollup_window(window)
         rows = store.summary_errors(scope.project_id, lo_s, hi_s)
     else:
         rows = _rows(store, scope, ERRORS_SQL, window)
     rows = [r for r in rows if not needle or needle in f"{r['etype']} {r['message']} {r['service']}".lower()]
-    return templates.TemplateResponse(request, "errors.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS})
+    return templates.TemplateResponse(request, "errors.html", {**common, "rows": rows, "issues": []})
+
+
+@router.post("/errors/issues/{action}")
+async def issues_toggle(request: Request, action: str, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "admin")
+    await read_form(request)
+    if action not in ("enable", "disable"):
+        raise HTTPException(404, "unknown action")
+    await run_in_threadpool(issues_mod.enable, store, scope.project_id, action == "enable")
+    return RedirectResponse(f"{scope.base}/errors{scope.tq}", 303)
+
+
+@router.post("/errors/issues/{issue_id}/state")
+async def issue_state(request: Request, issue_id: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "member")
+    d = await read_form(request)
+    if d.get("state") not in issues_mod.STATES:
+        raise HTTPException(422, "state must be open, resolved or ignored")
+    if not issues_mod.set_state(store, scope.project_id, issue_id, d["state"], scope.user["email"] if scope.user else "local"):
+        raise HTTPException(404, "issue not found")
+    back = d.get("back", "")
+    return RedirectResponse(back if back.startswith(scope.base + "/errors") else f"{scope.base}/errors{scope.tq}", 303)
+
+
+@router.get("/errors/issues/{issue_id}", response_class=HTMLResponse)
+def issue_page(request: Request, issue_id: int, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    it = issues_mod.get(store, scope.project_id, issue_id)
+    if it is None:
+        raise HTTPException(404, "issue not found")
+    days = sorted(it["daily"].items())
+    top = max((n for _, n in days), default=1)
+    return templates.TemplateResponse(request, "issue.html", {"theme": _theme(theme), "it": it, "days": days, "top": top})
 
 
 def _short(n) -> str:

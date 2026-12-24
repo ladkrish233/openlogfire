@@ -300,6 +300,30 @@ CREATE TABLE IF NOT EXISTS rum_events (
     attrs TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS rum_events_by_time ON rum_events (project_id, ts_ns);
+CREATE TABLE IF NOT EXISTS issue_settings (
+    project_id INTEGER PRIMARY KEY,
+    enabled_at INTEGER,
+    last_sweep_ns INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS issues (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    etype TEXT NOT NULL,
+    message TEXT NOT NULL,
+    service TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'open',
+    regressed INTEGER NOT NULL DEFAULT 0,
+    first_ns INTEGER NOT NULL,
+    last_ns INTEGER NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    stack TEXT NOT NULL DEFAULT '',
+    traces TEXT NOT NULL DEFAULT '[]',
+    daily TEXT NOT NULL DEFAULT '{}',
+    state_changed_at INTEGER,
+    state_changed_by TEXT,
+    UNIQUE (project_id, fingerprint)
+);
 CREATE TABLE IF NOT EXISTS mcp_sessions (
     project_id INTEGER NOT NULL,
     session TEXT NOT NULL,
@@ -1474,7 +1498,7 @@ class Store:
             c.execute("DELETE FROM fleet_policy_fetches WHERE policy_id IN (SELECT id FROM fleet_policies WHERE project_id = ?)", (project_id,))
             for t in ("prompt_versions", "prompt_labels"):
                 c.execute(f"DELETE FROM {t} WHERE prompt_id IN (SELECT id FROM prompts WHERE project_id = ?)", (project_id,))
-            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos", "rum_events", "frontend_apps", "sandbox_runs", "sandbox_projects", "agent_icons", "agent_optimizations", "replay_sessions", "replay_events", "fleet_policies", "mcp_sessions", "mvar_types", "project_retention"):
+            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos", "rum_events", "frontend_apps", "sandbox_runs", "sandbox_projects", "agent_icons", "agent_optimizations", "replay_sessions", "replay_events", "fleet_policies", "mcp_sessions", "issue_settings", "issues", "mvar_types", "project_retention"):
                 c.execute(f"DELETE FROM {t} WHERE project_id = ?", (project_id,))
 
     def cleanup(self, retention_days: int | None = None, max_bytes: int | None = None, now_ms: int | None = None,

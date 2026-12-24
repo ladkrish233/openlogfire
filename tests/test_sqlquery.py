@@ -542,3 +542,40 @@ def test_mcp_server_initialize_tools_and_read_token_scope(srv):
     assert "claude mcp add --transport http openlogfire" in a.get("/o/acme/p/app/mcp/setup").text
     assert "name: openlogfire" in a.get("/o/acme/p/app/mcp/SKILL.md").text
     assert "/mcp/setup" in a.get("/o/acme/p/app/agents").text  # top bar link
+
+
+def test_issues_enable_fingerprint_states_regression_and_notify(srv):
+    """Error tracking Issues like Logfire: off until enabled (backfill, no notifications), one issue per fingerprint (ids and
+    numbers ignored), resolve/ignore/reopen, a resolved issue that happens again reopens as a regression and notifies."""
+    from traceviewer import alerts, issues
+    now = time.time_ns()
+    exc = lambda n, msg, t=now: sp(n, trace=n, name="GET /pay", now=t, error=True, semantic_kind=None,
+                                   attributes=json.dumps({"exception.type": "KeyError", "exception.message": msg}))
+    srv.store.upsert_spans(srv.pid, [exc(700, "order 4471 missing"), exc(701, "order 9 missing")])
+    a = srv.login("a@x.io")
+    form = lambda path, **d: a.post(path, data={"csrf": csrf_of(a.get("/account").text), **d})
+    page = a.get("/o/acme/p/app/errors").text
+    assert "Enable Issues" in page and "Issues are off" in page
+    with srv.store.catalog() as c:  # a channel (create_webhook would resolve the host)
+        c.execute("INSERT INTO webhooks (project_id, name, url, secret, created_at) VALUES (?, 'ops', 'https://hooks.example.com/x', 's', 0)", (srv.pid,))
+    assert form("/o/acme/p/app/errors/issues/enable").status_code == 303
+    open_ = issues.list_issues(srv.store, srv.pid, "open")
+    assert len(open_) == 1 and open_[0]["count"] == 2 and open_[0]["etype"] == "KeyError"  # same fingerprint despite different ids
+    assert alerts.deliveries(srv.store, srv.pid) == []  # backfill does not notify
+    page = a.get("/o/acme/p/app/errors").text
+    assert "KeyError" in page and "Resolve" in page and "All exceptions" in page
+    iid = open_[0]["id"]
+    assert "order 4471 missing" in a.get(f"/o/acme/p/app/errors/issues/{iid}").text or "order 9 missing" in a.get(f"/o/acme/p/app/errors/issues/{iid}").text
+    assert form(f"/o/acme/p/app/errors/issues/{iid}/state", state="resolved").status_code == 303
+    assert issues.counts(srv.store, srv.pid) == {"open": 0, "resolved": 1, "ignored": 0}
+    srv.store.upsert_spans(srv.pid, [exc(702, "order 55 missing", now + 10**9), sp(703, trace=703, name="x", now=now + 10**9, error=True,
+                                                                                    attributes=json.dumps({"exception.type": "ValueError", "exception.message": "bad"}))])
+    assert issues.sweep(srv.store) == 2
+    it = issues.get(srv.store, srv.pid, iid)
+    assert it["state"] == "open" and it["regressed"] == 1 and it["count"] == 3
+    events = sorted(d["event"] for d in alerts.deliveries(srv.store, srv.pid))
+    assert events == ["issue.new", "issue.regressed"]
+    assert "Regressed" in a.get("/o/acme/p/app/errors").text
+    assert issues.sweep(srv.store) == 0  # nothing new
+    assert form(f"/o/acme/p/app/errors/issues/{iid}/state", state="bogus").status_code == 422
+    assert form("/o/acme/p/app/errors/issues/disable").status_code == 303 and "Enable Issues" in a.get("/o/acme/p/app/errors").text

@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block title %}{{ it.etype }} - Issues - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage">
+<a class="backlink" href="{{ base }}/errors{{ tq }}{{ '&' if tq else '?' }}view={{ it.state }}"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>Issues</a>
+<div class="ahead"><div><h1>{{ it.etype }} <span class="pill{{ ' bad' if it.state == 'open' else ' ok' if it.state == 'resolved' else '' }}">{{ it.state|capitalize }}</span>{% if it.regressed %} <span class="pill bad">Regressed</span>{% endif %}</h1>
+<div class="muted small">{{ it.service or "unknown service" }} &middot; {{ it.count }} events &middot; first seen {{ it.first_ns|when }} &middot; last seen {{ it.last_ns|when }}{% if it.state_changed_by %} &middot; {{ it.state }} by {{ it.state_changed_by }}{% endif %}</div></div><span class="grow"></span>
+{% if can_write %}{% for s, l in [("resolved", "Resolve"), ("ignored", "Ignore"), ("open", "Reopen")] if s != it.state %}<form method="post" action="{{ base }}/errors/issues/{{ it.id }}/state{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="state" value="{{ s }}"><input type="hidden" name="back" value="{{ base }}/errors/issues/{{ it.id }}{{ tq }}"><button type="submit" class="{{ 'primarybtn' if s == 'resolved' else 'docsbtn' }}">{{ l }}</button></form>{% endfor %}{% endif %}</div>
+<div class="card polsec"><h2 class="sech">Message</h2><pre class="sysprompt">{{ it.message }}</pre></div>
+<div class="card polsec"><h2 class="sech">Events per day</h2><div class="bars">{% for d, n in days %}<div class="barline"><span class="barlab">{{ d }}</span><span class="bartrack"><i class="barfill" style="width:{{ (100 * n / top)|round(1) }}%"></i></span><span class="barval">{{ n }}</span></div>{% endfor %}</div></div>
+{% if it.stack %}<div class="card polsec"><h2 class="sech">Stack trace (latest)</h2><pre class="sysprompt">{{ it.stack }}</pre></div>{% endif %}
+<div class="card polsec"><h2 class="sech">Recent traces</h2><ul class="tracelist">{% for t in it.traces|reverse %}<li><a class="mono" href="{{ base }}/traces/{{ t }}{{ tq }}">{{ t }}</a></li>{% endfor %}</ul></div>
+<p class="muted small">Fingerprint <code>{{ it.fingerprint }}</code>: type, service and the message with ids, numbers and quoted values replaced.</p>
+</section>{% endblock %}

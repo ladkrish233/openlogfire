@@ -160,7 +160,7 @@ def test_max_bytes_trims_rows_instead_of_dropping_a_shard_being_written(store, t
     rnd = random.Random(5)
     now = time.time_ns()  # the current month: live data
     store.upsert_spans(1, [sp(i, 1, now - (9 - i) * 1000, content="".join(rnd.choices("abcdefghijklmnop", k=300_000))) for i in range(1, 9)])
-    cap = store._total_bytes(used=True) // 2
+    cap = store._total_bytes(used=True) - store._project_bytes(1, used=True) // 2  # half the shard; the catalog (schema, WAL) stays
     assert store.cleanup(max_bytes=cap) > 0  # default min_idle_s=300: the shard was just written
     assert shard_files(tmp_path) == [month_of_ns(now) + ".db"]
     left = [t.trace_id for t in store.list_traces(1)]

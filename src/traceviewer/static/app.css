@@ -909,3 +909,6 @@ body.side-collapsed .favstar,body.side-collapsed .favsuggest{display:none}
 .nbadge{margin-left:auto;font-size:10.5px;border:1px solid rgba(229,32,233,.45);color:#b0129f;background:rgba(229,32,233,.08);border-radius:5px;padding:0 6px;line-height:16px}
 body.side-collapsed .nbadge{display:none}.nlw .nbadge{margin-right:18px}
 .swt.news .menu.newsmenu{position:fixed;top:56px;right:12px;left:auto;max-width:calc(100vw - 24px)}
+.utabs{max-width:100%;overflow-x:auto;scrollbar-width:none}.utabs::-webkit-scrollbar{display:none}.utabs a{white-space:nowrap}
+@media (max-width:900px){.cspgrid,.replaygrid{grid-template-columns:minmax(0,1fr)}}
+.policyform,.polsec{min-width:0}@media (max-width:700px){.polsec .comphead{flex-wrap:wrap}.compsigs{flex-basis:100%;padding-left:24px}.mpsgrid{grid-template-columns:1fr}}

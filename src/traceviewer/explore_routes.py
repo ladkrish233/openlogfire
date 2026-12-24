@@ -614,6 +614,12 @@ def logs_page(request: Request, theme: str = "", window: str = "5m", source: str
         for k in r["attrs"]:
             keys[k] = keys.get(k, 0) + 1
     hist = logs_mod.histogram(store, scope.project_id, f["source"], f["level"], f["q"], f["since"], f["until"] or time.time_ns())
+    step = max(1, ((f["until"] or time.time_ns()) - f["since"]) // len(hist))
+    for x in extra:  # live Docker lines are not stored, but they are in the table: count them too
+        if (not f["level"] or x["level"] == f["level"]) and (not f["q"] or f["q"].lower() in x["body"].lower()):
+            i = (x["ts_ns"] - f["since"]) // step
+            if 0 <= i < len(hist):
+                hist[i]["error" if x["level"] == "error" else "warn" if x["level"] == "warn" else "other"] += 1
     span_s = LOG_WINDOWS[f["window"]]
     now = int(time.time())
     end_s = f["end"] or now

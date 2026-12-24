@@ -26,7 +26,7 @@ from .config import Config, load_config
 from .ingest import DecodeError, Ingestor, TooLarge, decode_request, inflate
 from .store import Store
 from .tenancy import Conflict
-from . import logs as logs_mod, metrics, replay, rum, security
+from . import fleet_policies, logs as logs_mod, metrics, replay, rum, security
 from .scheduler import Scheduler
 from . import audit, crypto, gateway_models
 from .experiment_routes import router as experiment_router
@@ -173,6 +173,17 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
         return Response(status_code=204, headers=_cors(origin))
 
     router.add_api_route("/v1/replay", _replay, methods=["POST", "OPTIONS"])
+
+    async def _fleet_config(request: Request, token: str) -> Response:
+        """A published Fleet policy as Collector YAML (otelcol --config https://<ingest>/v1/fleet/config/<token>)."""
+        ua = request.headers.get("user-agent", "")
+        client = f"{request.client.host if request.client else '?'} {ua[:80]}"
+        text = await run_in_threadpool(fleet_policies.fetch, ingest.db_path, token, client, ua, str(request.base_url).rstrip("/"))
+        if text is None:
+            return Response("unknown or unpublished policy", status_code=404)
+        return Response(text, media_type="application/yaml", headers={"Cache-Control": "no-store"})
+
+    router.add_api_route("/v1/fleet/config/{token}", _fleet_config, methods=["GET"])
     async def _logs(request: Request) -> Response:
         return await _accept_and_drop(request, "logs")
 

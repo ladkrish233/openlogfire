@@ -1,0 +1,7 @@
+<div class="flow">{% set comp = p.components %}
+<div class="flowcol"><div class="flowhead">Sources</div>{% for x in comp.receivers %}<div class="flownode"><b>{{ catalog.receivers[x.type.split("/")[0]].name }}</b><span class="mono small muted">{{ x.type }}</span><span>{% for s in x.signals %}<i class="sigdot sig-{{ s }}" title="{{ s }}"></i>{% endfor %}</span></div>{% endfor %}</div>
+<div class="flowarrow" aria-hidden="true">&rarr;</div>
+<div class="flowcol"><div class="flowhead">Processors</div>{% for x in comp.processors %}<div class="flownode proc"><b>{{ catalog.processors[x.type.split("/")[0]].name }}</b><span class="mono small muted">{{ x.type }}</span></div>{% else %}<div class="flownode proc muted">none</div>{% endfor %}<div class="flownode proc tag"><b>Policy tag</b><span class="mono small muted">resource/openlogfire</span></div></div>
+<div class="flowarrow" aria-hidden="true">&rarr;</div>
+<div class="flowcol"><div class="flowhead">Destinations</div>{% for x in comp.exporters %}<div class="flownode dest"><b>{{ catalog.exporters[x.type.split("/")[0]].name }}</b><span class="mono small muted">{{ x.type }}</span><span>{% for s in x.signals %}<i class="sigdot sig-{{ s }}" title="{{ s }}"></i>{% endfor %}</span></div>{% endfor %}</div>
+</div><p class="muted small flowlegend">{% for s in pipes %}<i class="sigdot sig-{{ s }}"></i> {{ s }}: {{ pipes[s].receivers|join(", ") }} &rarr; {{ pipes[s].exporters|join(", ") }} &nbsp; {% endfor %}</p>

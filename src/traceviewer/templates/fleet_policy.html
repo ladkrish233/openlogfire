@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block title %}{{ p.name }} - Fleet - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage">
+<a class="backlink" href="{{ base }}/fleet{{ tq }}{{ '&' if tq else '?' }}tab=policies"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>Policies</a>
+<div class="ahead"><div><h1>{{ p.name }} {% if p.published_at %}<span class="pill ok">Published</span>{% else %}<span class="pill">Draft</span>{% endif %}</h1><div class="muted small">{{ {"host": "Host", "kubernetes": "Kubernetes", "custom": "Custom"}[p.kind] }} Collector policy{% if p.platform %} &middot; {{ p.platform }}{% endif %} &middot; {{ p.managed }} managed Collector{{ "" if p.managed == 1 else "s" }} (last day){% if p.description %} &middot; {{ p.description }}{% endif %}</div></div><span class="grow"></span>
+{% if can_admin %}<a class="docsbtn" href="{{ base }}/fleet/policies/{{ p.id }}/edit{{ tq }}">Edit</a>
+<form method="post" action="{{ base }}/fleet/policies/{{ p.id }}/{{ 'unpublish' if p.published_at else 'publish' }}{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="{{ 'docsbtn' if p.published_at else 'primarybtn' }}">{{ "Unpublish" if p.published_at else "Publish" }}</button></form>
+<form method="post" action="{{ base }}/fleet/policies/{{ p.id }}/delete{{ tq }}" class="inline" data-confirm="Delete policy {{ p.name }}? Collectors that load it will fail to start."><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="linkbtn danger">Delete</button></form>{% endif %}</div>
+<div class="card flowcard"><div class="chhead"><b>Flow</b></div>{% include "_flow.html" %}</div>
+{% if p.published_at %}<div class="card polsec"><h2 class="sech">Run a Collector with this policy</h2><p class="muted small">Collectors load the config from this private URL; changes you save reach them when they restart. Keep the URL secret.</p>
+<div class="cfgblk"><button type="button" class="pgact" data-copy="runcmd">Copy</button><pre id="runcmd">OPENLOGFIRE_TOKEN=&lt;write token&gt; otelcol-contrib --config {{ config_url }}</pre></div>
+<div class="cfgblk"><button type="button" class="pgact" data-copy="k8scmd">Copy</button><pre id="k8scmd"># Kubernetes (opentelemetry-collector Helm chart)
+helm upgrade --install otel open-telemetry/opentelemetry-collector --set mode=daemonset \
+  --set image.repository=otel/opentelemetry-collector-contrib \
+  --set command.extraArgs="{--config={{ config_url }}}"</pre></div></div>
+{% else %}<div class="card polsec"><p class="muted">Publish the policy to get a URL your Collectors can load it from.</p></div>{% endif %}
+<div class="card polsec"><h2 class="sech">Collector configuration</h2><div class="cfgblk"><button type="button" class="pgact" data-copy="polyaml">Copy</button><pre id="polyaml">{{ yaml }}</pre></div></div>
+</section><script src="/static/integrations.js?v={{ asset_v }}"></script>{% endblock %}

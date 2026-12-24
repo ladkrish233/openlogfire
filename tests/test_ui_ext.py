@@ -552,3 +552,41 @@ def test_frontend_security_csp_reports_and_session_replays(srv):
     assert fr.status_code == 200 and "<h1>Cart</h1>" in fr.text and csp.startswith("frame-ancestors 'self'; sandbox;") and "script-src 'none'" in csp
     assert srv.v.get(f"{base}/frontend/replays/s9/frame/5").status_code == 404 and srv.v.get(f"{base}/frontend/replays/nope").status_code == 404
     assert "Session replays" in lst  # sidebar item
+
+
+def test_fleet_policies_templates_publish_config_url_and_flows(srv):
+    """Fleet Policies like Logfire: a Host template becomes a Collector pipeline; publishing serves its YAML at a tokenized URL
+    on the OTLP port (each fetch counts as a managed Collector); Flows draws published policies; bad components are refused."""
+    from traceviewer import fleet_policies as fp
+    base = "/o/acme/p/app"
+    assert "No policies yet" in srv.v.get(f"{base}/fleet", params={"tab": "policies"}).text
+    assert "See where your telemetry flows" in srv.v.get(f"{base}/fleet", params={"tab": "flows"}).text
+    assert srv.m.get(f"{base}/fleet/policies/new").status_code == 403  # admins manage policies
+    ed = srv.a.get(f"{base}/fleet/policies/new", params={"kind": "host"}).text
+    assert "Create a Collector policy" in ed and "hostmetrics" in ed and "2. Add receivers" in ed and "Kubernetes attributes" in ed
+    fields = {"name": "web hosts", "kind": "host", "receivers.otlp.on": "1", "receivers.otlp.sig.traces": "1", "receivers.otlp.sig.logs": "1",
+              "receivers.otlp.cfg": fp.BY_TYPE["receivers"]["otlp"]["config"], "receivers.hostmetrics.on": "1", "receivers.hostmetrics.sig.metrics": "1",
+              "processors.batch.on": "1", "processors.batch.sig.traces": "1", "processors.batch.sig.metrics": "1", "processors.batch.sig.logs": "1",
+              "exporters.otlphttp.on": "1", "exporters.otlphttp.sig.traces": "1", "exporters.otlphttp.sig.metrics": "1", "exporters.otlphttp.sig.logs": "1"}
+    assert form(srv, srv.a, f"{base}/fleet/policies", **{**fields, "receivers.otlp.cfg": "\tbad: tab"}).status_code == 422
+    assert form(srv, srv.a, f"{base}/fleet/policies", **{k: v for k, v in fields.items() if not k.startswith("exporters")}).status_code == 422
+    r = form(srv, srv.a, f"{base}/fleet/policies", **fields)
+    assert r.status_code == 303
+    pid = int(r.headers["location"].split("/fleet/policies/")[1].split("?")[0])
+    page = srv.v.get(f"{base}/fleet/policies/{pid}").text
+    assert "Draft" in page and "resource/openlogfire" in page and "receivers: [otlp, hostmetrics]" not in page and "receivers: [hostmetrics]" in page
+    p = fp.get(srv.store, srv.pid, pid)
+    c = srv.client()
+    assert c.get(f"/v1/fleet/config/{p['token']}").status_code == 404  # not published yet
+    assert form(srv, srv.a, f"{base}/fleet/policies/{pid}/publish").status_code == 303
+    y = c.get(f"/v1/fleet/config/{p['token']}", headers={"user-agent": "otelcol-contrib/0.120.0"})
+    assert y.status_code == 200 and y.headers["content-type"].startswith("application/yaml")
+    assert "openlogfire.policy" in y.text and 'value: "web hosts"' in y.text and "processors: [resource/openlogfire, batch]" in y.text and "${env:OPENLOGFIRE_TOKEN}" in y.text
+    assert c.get("/v1/fleet/config/olf_fleet_wrong").status_code == 404
+    pol = srv.v.get(f"{base}/fleet", params={"tab": "policies"}).text
+    assert "web hosts" in pol and "Published" in pol and "<b>1</b>" in pol
+    assert "web hosts" in srv.v.get(f"{base}/fleet", params={"tab": "flows"}).text and "Destinations" in srv.v.get(f"{base}/fleet", params={"tab": "flows"}).text
+    assert f"/v1/fleet/config/{p['token']}" in srv.v.get(f"{base}/fleet/policies/{pid}").text
+    assert form(srv, srv.a, f"{base}/fleet/policies/{pid}", **{**fields, "processors.memory_limiter.on": "1", "processors.memory_limiter.sig.traces": "1"}).status_code == 303
+    assert "processors: [memory_limiter, resource/openlogfire, batch]" in c.get(f"/v1/fleet/config/{p['token']}").text
+    assert form(srv, srv.a, f"{base}/fleet/policies/{pid}/delete").status_code == 303 and c.get(f"/v1/fleet/config/{p['token']}").status_code == 404

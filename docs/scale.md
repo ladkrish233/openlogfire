@@ -384,8 +384,35 @@ equivalence test pins the sample to the most recent error trace; the suite went 
 | LLMs | 1,730 | 1.6 |
 
 Ingest is unchanged within noise (6,864 vs 6,709 spans/s), the DB size is unchanged, and the 30
-pre-A2 500s are gone. The 50M before/after runs are in progress; their numbers will be appended to
-the same doc and JSONs and this section updated when they land.
+pre-A2 500s are gone. The 50M before/after runs are complete; their numbers are in
+`docs/perf/scale-step-a.md` and the JSONs.
+
+### A4 — hardening Step A (branch `scale`, 2026-12-24)
+
+Five items, all committed, suite green at 905 passed:
+
+- `f750419` **retention fix**: `_delete_rows` now rebuilds the shard's rollups after row deletions, so
+  rollup-backed reads (Services/Agents/Errors/LLMs/SLOs for windows >= 24h) never count spans that no
+  longer exist. Test: ingest two LLM traces (one 6 days old, one 1 day old), run cleanup with 5-day
+  retention, assert the old trace is gone and the rollup tables match the remaining spans.
+- `2c8195d` **upgrade safety**: a v2->v3 shard upgrade backs up the shard file to `<name>.pre-v3` once
+  before upgrading, if there is at least 1 GiB free disk space. The backup is not deleted automatically;
+  delete it manually after verifying the upgrade. The upgrade is idempotent (checks what is missing and
+  only adds that), so a crash partway through leaves the shard at its old version and the next open
+  retries. Test: create a v2 shard, simulate an upgrade failure, verify the backup exists and the data
+  is still accessible, then retry the upgrade and verify the rollups are correct.
+- `d931885` **accuracy**: Services page shows p95/p99 with a "~" prefix and a tooltip "approximate
+  (histogram bucket)" when the data comes from rollups. Errors page shows an em dash for the
+  distinct-trace count (not kept in the rollup) with a tooltip explaining why. Cross-shard trace test:
+  a trace with spans in two months is routed to the shard of its first-seen span, and the error_traces
+  rollup counts it once, in that shard.
+- `88be026` **parity guard**: a seeded mixed dataset (several services, agents, models, errors, over 40
+  days) — every page's rollup-backed numbers equal the raw-SQL numbers. Counts match exactly; avg_ms is
+  within 1% relative. Covers Models, Agents, Errors, and Services pages.
+- `98f00d8` **Phase B0 design**: `docs/scale-parquet.md` — DuckDB-over-Parquet backend design doc
+  (methods, layout, SQL translation, migration, risks, test plan, effort estimates). Design only, no
+  code. Do not implement until Phase A4 is complete, the 50M benchmark is recorded, and the user
+  explicitly approves Phase B.
 
 ### Order of work and commit size
 

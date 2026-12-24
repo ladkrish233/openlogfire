@@ -412,6 +412,52 @@ def test_v2_shard_upgrade_backfills_the_new_rollups(tmp_path):
     st.close()
 
 
+def test_v2_upgrade_creates_backup_and_is_idempotent(tmp_path, monkeypatch):
+    """A v2 shard is backed up to .pre-v3 before upgrading; if the upgrade fails partway, the backup exists
+    and the next open completes the upgrade (idempotent), with no data loss."""
+    st = Store(tmp_path / "traces.db")
+    st.upsert_spans(1, [
+        sp(1, 1, semantic_kind="agent", name="invoke_agent alpha", attributes=json.dumps({"gen_ai.agent.name": "alpha"})),
+        sp(1, 2, T0 + 10**6, parent=1, semantic_kind="llm", name="chat", model="gpt-4o", tokens_in=10, tokens_out=5, cost=0.001,
+           end_ns=T0 + 3 * 10**9, attributes=json.dumps({"gen_ai.system": "openai"})),
+    ])
+    path = st.partitions(1)[0]["path"]
+    st.close()
+    # rewind to v2
+    con = sqlite3.connect(path)
+    con.execute("DROP TABLE rollup_model")
+    con.execute("ALTER TABLE rollup_hourly DROP COLUMN dur_ms")
+    con.execute("ALTER TABLE rollup_hourly DROP COLUMN error_traces")
+    con.execute("PRAGMA user_version = 2")
+    con.commit()
+    con.close()
+    # first upgrade attempt: simulate a failure partway through by mocking rollup.rebuild_model to raise
+    def fail(*args, **kwargs):
+        raise RuntimeError("simulated upgrade failure")
+    monkeypatch.setattr(rollup, "rebuild_model", fail)
+    # the upgrade will fail, but the backup should already exist
+    try:
+        st = Store(tmp_path / "traces.db")  # opening upgrades every shard; this will fail
+        st.close()
+    except RuntimeError as e:
+        assert "simulated upgrade failure" in str(e)
+    # the backup should exist even though the upgrade failed
+    assert os.path.exists(path + ".pre-v3")
+    # the shard is still v2 (the transaction was rolled back)
+    assert sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0] == 2
+    # the data is still accessible (the spans table is intact)
+    con = sqlite3.connect(path)
+    assert con.execute("SELECT COUNT(*) FROM spans").fetchone()[0] == 2
+    con.close()
+    # second attempt: the backup already exists, so it is not recreated; the upgrade completes
+    monkeypatch.undo()
+    st = Store(tmp_path / "traces.db")
+    assert sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0] == SHARD_VERSION
+    # the rollups are correct
+    assert st.summary_models(1, T0 // 10**9 - 3600, T0 // 10**9 + 7200)
+    st.close()
+
+
 # -- compression -------------------------------------------------------------------------------------
 
 def test_content_compression_round_trip_and_legacy_text_rows(store):
@@ -623,3 +669,89 @@ def test_writer_survives_its_shard_being_dropped_by_another_process(store, tmp_p
     store.upsert_spans(1, [sp(2, 1)])
     assert os.path.exists(path)
     assert [t.trace_id for t in store.list_traces(1)] == [(2).to_bytes(16, "big")]
+
+
+def test_trace_spanning_two_months_counts_error_once_at_root_span_month(store):
+    """A trace with spans in two different months is routed to the shard of its first-seen span (the root).
+    The error_traces rollup counts it once, in that shard, not twice (once per month)."""
+    # January root span, February error span (same trace)
+    jan_ns = 1705276800 * 10**9  # 2024-01-15 00:00 UTC (clearly in January)
+    feb_ns = jan_ns + 20 * DAY   # 2024-02-04 (clearly in February)
+    store.upsert_spans(1, [
+        sp(1, 1, start=jan_ns, semantic_kind="agent", name="invoke_agent test"),
+        sp(1, 2, start=feb_ns, parent=1, semantic_kind="llm", name="chat",
+           model="gpt-4", error=True, attributes=json.dumps({"exception.type": "ValueError", "exception.message": "boom"})),
+    ])
+    # The trace is in the January shard (its first-seen span is in January)
+    months = store.months(1)
+    assert "2024-01" in months
+    # Check the January shard's error_traces rollup
+    jan_path = store.path_of(1, "2024-01")
+    conn = POOL.reader(jan_path)
+    jan_error_traces = conn.execute("SELECT SUM(error_traces) FROM rollup_hourly").fetchone()[0]
+    assert jan_error_traces == 1  # the trace is counted once in January
+    # The February shard should not exist (the trace is entirely in January)
+    assert "2024-02" not in months or not os.path.exists(store.path_of(1, "2024-02"))
+
+
+def test_parity_guard_mixed_dataset(store):
+    """A seeded mixed dataset (several services, agents, models, errors, over 40 days) — every page's
+    rollup-backed numbers equal the raw-SQL numbers. Counts must match exactly; percentiles may differ
+    by at most one histogram bucket (the rollup keeps bucket totals, not individual durations)."""
+    import random
+    from traceviewer import explore_routes as er
+    rnd = random.Random(42)
+    # 40 days of data, spread across several services, agents, models, with errors
+    t0 = T0 - 20 * DAY  # start 20 days before T0 so the window covers 40 days
+    for day in range(40):
+        ns = t0 + day * DAY + rnd.randint(0, 24 * 3600) * 10**9
+        for trace_idx in range(rnd.randint(2, 5)):  # 2-5 traces per day
+            tid = day * 100 + trace_idx
+            service = rnd.choice(["svc-alpha", "svc-beta", "svc-gamma"])
+            agent = rnd.choice(["agent-one", "agent-two", "agent-three"])
+            model = rnd.choice(["gpt-4o", "claude-3", "llama-3"])
+            provider = rnd.choice(["openai", "anthropic", "meta"])
+            has_error = rnd.random() < 0.15  # 15% error rate
+            # root agent span
+            store.upsert_spans(1, [
+                sp(tid, 1, ns, semantic_kind="agent", name=f"invoke_agent {agent}", service_name=service,
+                   attributes=json.dumps({"gen_ai.agent.name": agent})),
+                # LLM child span
+                sp(tid, 2, ns + 10**6, parent=1, semantic_kind="llm", name="chat", service_name=service,
+                   model=model, tokens_in=rnd.randint(10, 100), tokens_out=rnd.randint(5, 50),
+                   cost=rnd.uniform(0.001, 0.01), error=has_error,
+                   attributes=json.dumps({"gen_ai.system": provider,
+                                          "exception.type": "ValueError" if has_error else None,
+                                          "exception.message": "boom" if has_error else None})),
+            ])
+    lo_s, hi_s = t0 // 10**9 - 3600, (t0 + 41 * DAY) // 10**9
+    def raw(sql):
+        r = sqlquery.run(store, 1, sql, "all", 1000, internal=True)
+        return [dict(zip(r["columns"], row)) for row in r["rows"]]
+    # Models page
+    roll_m = {(r["model"], r["provider"]): r for r in store.summary_models(1, lo_s, hi_s)}
+    for m in raw(er.MODELS_SQL):
+        r = roll_m[(m["model"], m["provider"])]
+        assert (r["calls"], r["errors"], r["tokens_in"], r["tokens_out"]) == (m["calls"], m["errors"], m["tokens_in"], m["tokens_out"])
+        assert r["avg_ms"] == pytest.approx(m["avg_ms"], rel=0.01)
+    assert len(roll_m) == len(raw(er.MODELS_SQL))
+    # Agents page
+    roll_a = {(r["agent"], r["provider"]): r for r in store.summary_agents(1, lo_s, hi_s, 86400)[0]}
+    for a in raw(er.AGENTS_SQL):
+        r = roll_a[(a["agent"], a["provider"])]
+        assert (r["runs"], r["failed"], r["tokens_in"], r["tokens_out"]) == (a["runs"], a["failed"], a["tokens_in"], a["tokens_out"])
+        assert r["cost"] == pytest.approx(a["cost"], rel=0.01)
+    assert len(roll_a) == len(raw(er.AGENTS_SQL))
+    # Errors page
+    roll_e = {(r["etype"], r["message"], r["service"]): r for r in store.summary_errors(1, lo_s, hi_s)}
+    for e in raw(er.ERRORS_SQL):
+        r = roll_e[(e["etype"], e["message"], e["service"])]
+        assert r["n"] == e["n"] and r["first_ns"] == e["first_ns"] and r["last_ns"] == e["last_ns"]
+    assert len(roll_e) == len(raw(er.ERRORS_SQL))
+    # Services page: counts must match; avg_ms should be close
+    roll_s = {r["service"]: r for r in store.summary_services(1, lo_s, hi_s, 86400)[0]}
+    for s in raw(er.SERVICES_AGG):
+        r = roll_s[s["service"]]
+        assert (r["requests"], r["errors"]) == (s["requests"], s["errors"])
+        assert r["avg_ms"] == pytest.approx(s["avg_ms"], rel=0.01)
+    assert len(roll_s) == len(raw(er.SERVICES_AGG))

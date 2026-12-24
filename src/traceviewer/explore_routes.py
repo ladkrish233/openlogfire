@@ -262,7 +262,7 @@ def services_page(request: Request, theme: str = "", window: str = "24h", q: str
     series = sorted((b * bsec, t) for b, t in total.items())
     charts = {"requests": _chart([(t, v[0]) for t, v in series], "requests"), "errors": _chart([(t, v[1]) for t, v in series], "errors"),
               "latency": _chart([(t, v[2] / v[0]) for t, v in series if v[0]], "latency")}
-    return templates.TemplateResponse(request, "services.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS, "secs": _secs, "stats": stats, "charts": charts})
+    return templates.TemplateResponse(request, "services.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS, "secs": _secs, "stats": stats, "charts": charts, "rollup": window in ROLLUP_WINDOWS})
 
 
 @router.get("/issues", response_class=HTMLResponse, include_in_schema=False)

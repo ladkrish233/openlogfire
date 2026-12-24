@@ -78,3 +78,28 @@ def generate(gw: Gateway, project_id: int, question: str) -> dict:
         raise SqlAiError(f"a question is limited to {MAX_QUESTION} characters")
     model = default_model(gw, project_id)
     return {"sql": extract_sql(_complete(gw, project_id, model, messages(question))), "model": model}
+
+
+def condition(gw: Gateway, project_id: int, command: str) -> dict:
+    """Live view agent command: a plain-English filter ("errors from checkout in the last runs") becomes one SQL condition
+    over the records table, the same thing a user can type in the Live search box."""
+    command = (command or "").strip()
+    if not command:
+        raise SqlAiError("type what you want to see first")
+    if len(command) > MAX_QUESTION:
+        raise SqlAiError(f"a command is limited to {MAX_QUESTION} characters")
+    model = default_model(gw, project_id)
+    msgs = [{"role": "system", "content": (
+        "You turn a request into ONE SQLite boolean condition for the WHERE clause of a query over this table, and answer with the condition only "
+        "(no WHERE keyword, no SELECT, no explanation, no markdown):\n"
+        f"records(one row per span): {', '.join(sqlquery.RECORDS_COLUMNS)}, attributes (JSON text), resource (JSON text)\n"
+        "Read JSON with json_extract(attributes, '$.\"key.with.dots\"'). kind is one of llm, agent, tool, other. is_exception is 0 or 1. "
+        "duration_ms is milliseconds. Time ranges are chosen elsewhere: do not filter on time.")},
+        {"role": "user", "content": command}]
+    text = _complete(gw, project_id, model, msgs, max_tokens=300)
+    m = re.search(r"```(?:sql)?\s*(.*?)```", text, re.S | re.I)
+    cond = (m.group(1) if m else text).strip().rstrip(";").strip()
+    cond = re.sub(r"^\s*where\s+", "", cond, flags=re.I)
+    if not cond or ";" in cond or re.match(r"\s*(select|with)\b", cond, re.I) or len(cond) > 2000:
+        raise SqlAiError("the model did not return a filter condition; try rephrasing")
+    return {"sql": cond, "model": model}

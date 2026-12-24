@@ -590,3 +590,26 @@ def test_fleet_policies_templates_publish_config_url_and_flows(srv):
     assert form(srv, srv.a, f"{base}/fleet/policies/{pid}", **{**fields, "processors.memory_limiter.on": "1", "processors.memory_limiter.sig.traces": "1"}).status_code == 303
     assert "processors: [memory_limiter, resource/openlogfire, batch]" in c.get(f"/v1/fleet/config/{p['token']}").text
     assert form(srv, srv.a, f"{base}/fleet/policies/{pid}/delete").status_code == 303 and c.get(f"/v1/fleet/config/{p['token']}").status_code == 404
+
+
+def test_live_agent_command_writes_a_checked_condition(srv, monkeypatch):
+    """The Live view's agent command: a Gateway model turns plain English into a records condition, which is test-run before it
+    is returned (a broken one is a 422 with the reason, not an empty Live view). The page has the command box, timeline arrows,
+    filter history and Scroll to newest."""
+    from traceviewer import sqlai
+    from traceviewer.gateway import Gateway
+    url = "/o/acme/p/app/api/live/command"
+    assert srv.m.post(url, json={"command": "only failures"}).status_code == 409  # no model yet
+    monkeypatch.setattr(Gateway, "model_names", lambda self, pid: ["m1"])
+    monkeypatch.setattr(sqlai, "_complete", lambda *a, **k: "```sql\nWHERE is_exception = 1;\n```")
+    ok = srv.m.post(url, json={"command": "only failures"})
+    assert ok.status_code == 200 and ok.json() == {"sql": "is_exception = 1", "model": "m1"}
+    monkeypatch.setattr(sqlai, "_complete", lambda *a, **k: "no_such_column = 3")
+    bad = srv.m.post(url, json={"command": "x"})
+    assert bad.status_code == 422 and "does not run" in bad.json()["detail"]
+    monkeypatch.setattr(sqlai, "_complete", lambda *a, **k: "1=1; DELETE FROM records")
+    assert srv.m.post(url, json={"command": "x"}).status_code == 422
+    assert srv.v.post(url, json={"command": "x"}).status_code == 403  # viewers cannot spend tokens
+    page = srv.m.get("/o/acme/p/app/").text
+    for part in ('id="agentcmd"', "Shift timeline back", "Shift timeline forward", "View history", "Scroll to newest"):
+        assert part in page

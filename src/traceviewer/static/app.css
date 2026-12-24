@@ -878,3 +878,13 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .issuegate{display:flex;gap:20px;align-items:flex-start;justify-content:space-between;padding:16px 18px;margin-bottom:12px}.gatelist{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:8px}.gatelist li{display:flex;flex-direction:column}
 .minibars{display:inline-flex;align-items:flex-end;gap:2px;height:20px}.minibars i{display:block;width:4px;background:var(--danger);opacity:.7;border-radius:1px}
 .issueoff{float:right;margin-top:6px}.tracelist{margin:0;padding-left:18px}
+/* Live: agent command, timeline arrows, history, scroll to newest */
+.agentcmd{display:flex;align-items:center;gap:6px;border:1px solid var(--bd);border-radius:8px;padding:2px 4px 2px 8px;background:var(--card);min-width:240px;flex:0 1 320px}
+.agentcmd input{border:0;outline:0;background:transparent;flex:1;min-width:0;padding:6px 0}.agentcmd .ic{color:var(--accent)}
+.histrow{display:flex;align-items:stretch;gap:4px}.histrow .hist{flex:1;min-width:0}.histrow .tlshift{border:0;background:none;cursor:pointer}.histrow .tlshift:disabled{opacity:.3;cursor:default}
+.histnav{display:inline-flex;gap:2px;align-items:center}.histnav .iconbtn:disabled{opacity:.35}.histnav summary{list-style:none}.histnav summary::-webkit-details-marker{display:none}.histnav summary::after{display:none}
+.histmenu{right:0;left:auto;min-width:280px;max-width:420px;display:flex;flex-direction:column;gap:2px;padding:8px}.histitem{text-align:left;font:12px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.histitem.on{color:var(--accent)}
+.cmdnote{padding:4px 12px}.newestbtn{position:sticky;top:8px;float:right;z-index:5;display:inline-flex;align-items:center;gap:4px;border:1px solid var(--bd);background:var(--card);border-radius:999px;padding:4px 12px;font-size:12.5px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.08);margin:8px 12px 0 0}
+.newestbtn[hidden]{display:none}
+.histrow{margin:0 10px 8px;flex:none}.histrow .hist{margin:0}.zoomctl{white-space:nowrap}
+@media (max-width:760px){.agentcmd{flex-basis:100%;order:-1}.histnav{display:none}}

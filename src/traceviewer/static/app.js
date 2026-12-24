@@ -3,6 +3,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var frame = $("frame"), views = $("views");
   if (!frame) return;
+  var shift = 0;  // ms the window is moved back from now by the timeline arrows (0 = up to now)
   var env = "", open = {}, selected = null, query = "", showAll = /[?&]all=1/.test(location.search), errOnly = false, svc = "", range = 0, live = true;
   var q = $("q"), tree = function () { return $("tree"); };
   var expandAll = function () { return !!tree().hasAttribute("data-expand"); };
@@ -16,10 +17,10 @@
 
   // Group-level filters (range, service, errors); row-level: search, collapse, noise.
   function layout() {
-    var t = tree(), now = Date.now(), cut = range ? now - range * 1000 : 0, hide = {};
+    var t = tree(), now = Date.now() - shift, cut = range ? now - range * 1000 : 0, hide = {};
     var shown = 0, total = 0;
     t.querySelectorAll(".grp").forEach(function (g) {
-      var inRange = (!cut || +g.dataset.ts >= cut) && (!svc || g.dataset.svcs.split("|").indexOf(svc) >= 0) && (!env || g.dataset.envs.split("|").indexOf(env) >= 0) && (!errOnly || +g.dataset.errors > 0);
+      var inRange = (!cut || +g.dataset.ts >= cut) && (!shift || +g.dataset.ts <= now) && (!svc || g.dataset.svcs.split("|").indexOf(svc) >= 0) && (!env || g.dataset.envs.split("|").indexOf(env) >= 0) && (!errOnly || +g.dataset.errors > 0);
       var ok = inRange && (!win || (+g.dataset.ts >= win[0] && +g.dataset.ts <= win[1]));
       g.classList.toggle("out", !inRange);  // the chart still counts groups that only the brush selection hides
       g.classList.toggle("wout", inRange && !ok);
@@ -39,9 +40,9 @@
     var st = $("status");
     if (st) {
       var lbl = LABELS[range];
-      st.textContent = (range ? "Showing records from the last " + lbl : "Showing all records") + " · " + shown + " trace" + (shown === 1 ? "" : "s") + ", " + total + " spans";
+      st.textContent = (shift && range ? "Showing records from " + clock(cut) + " to " + clock(now) : range ? "Showing records from the last " + lbl : "Showing all records") + " · " + shown + " trace" + (shown === 1 ? "" : "s") + ", " + total + " spans";
     }
-    histogram(cut);
+    histogram(cut, now);
     nodata(shown, cut, now);
   }
   var LABELS = { 300: "5 minutes", 900: "15 minutes", 1800: "30 minutes", 3600: "hour", 21600: "6 hours", 86400: "24 hours" };
@@ -66,11 +67,11 @@
   }
 
   // Span count over time, error part in red. Buckets span the selected window (or the data extent for "all").
-  function histogram(cut) {
+  function histogram(cut, upper) {
     var svgEl = $("hist-svg"); if (!svgEl) return;
     var pts = [], lo = Infinity, hi = -Infinity;
     tree().querySelectorAll(".grp:not(.out) .row").forEach(function (r) { var ts = +r.dataset.ts; pts.push([ts, r.dataset.error === "true"]); lo = Math.min(lo, ts); hi = Math.max(hi, ts); });
-    var now = Date.now(); if (cut) { lo = cut; hi = now; } else if (!pts.length) { lo = now - 6e4; hi = now; }
+    var now = upper || Date.now(); if (cut) { lo = cut; hi = now; } else if (!pts.length) { lo = now - 6e4; hi = now; }
     if (hi - lo < 6e4) { hi = lo + 6e4; }
     view = { lo: lo, hi: hi }; drawBrush();
     var N = 80, w = (hi - lo) / N, tot = new Array(N).fill(0), err = new Array(N).fill(0);
@@ -131,7 +132,30 @@
     win = null; rangeEl.selectedIndex = i; range = +rangeEl.value; layout(); save();
   }
   [["zin", -1], ["zout", 1]].forEach(function (p) { var b = $(p[0]); if (b) b.addEventListener("click", function () { stepRange(p[1]); }); });
-  var zr = $("zreset"); if (zr) zr.addEventListener("click", function () { win = null; if (rangeEl) { range = +rangeEl.dataset.default || 0; rangeEl.value = String(range); } layout(); save(); });
+  // Shift the window back and forward by its own length (Logfire's timeline arrows). Going back pauses Live and asks the server
+  // for a longer list when the loaded traces do not reach that far.
+  var tb = $("t-back"), tf = $("t-fwd");
+  function setShift(ms) {
+    shift = Math.max(0, ms);
+    if (tf) tf.disabled = !shift;
+    var lvb = $("live");
+    if (shift && live && lvb) { live = false; lvb.setAttribute("aria-pressed", "false"); $("live-t").textContent = "Paused"; }
+    if (!shift && !live && lvb) { live = true; lvb.setAttribute("aria-pressed", "true"); $("live-t").textContent = "Live"; }
+  }
+  if (tb) tb.addEventListener("click", function () {
+    if (!range) return;
+    setShift(shift + range * 1000); win = null; layout();
+    var oldest = Infinity; tree().querySelectorAll(".grp").forEach(function (g) { oldest = Math.min(oldest, +g.dataset.ts); });
+    older = 10; loadOlder();
+  });
+  var older = 0;  // how many more "Load more" rounds a shift back may still ask for
+  function loadOlder() {
+    var oldest = Infinity; tree().querySelectorAll(".grp").forEach(function (g) { oldest = Math.min(oldest, +g.dataset.ts); });
+    var more = tree().querySelector("[data-more]");
+    if (older > 0 && more && oldest > Date.now() - shift - range * 1000) { older--; more.click(); } else older = 0;
+  }
+  if (tf) tf.addEventListener("click", function () { setShift(shift - range * 1000); win = null; layout(); });
+  var zr = $("zreset"); if (zr) zr.addEventListener("click", function () { win = null; setShift(0); if (rangeEl) { range = +rangeEl.dataset.default || 0; rangeEl.value = String(range); } layout(); save(); });
 
   layout();
   var host = views.closest(".center"); host.scrollTop = host.scrollHeight;
@@ -285,7 +309,45 @@
       var atEnd = host.scrollHeight - host.scrollTop - host.clientHeight < 40;
       cur.innerHTML = nt.innerHTML; layout();
       if (atEnd) host.scrollTop = host.scrollHeight;
+      if (older) setTimeout(loadOlder, 0);
     }).catch(function () {}).then(function () { busy = false; });
+  }
+
+  var nb = $("to-newest");
+  if (nb) {
+    var near = function () { return host.scrollHeight - host.scrollTop - host.clientHeight < 80; };
+    host.addEventListener("scroll", function () { nb.hidden = near(); }, { passive: true });
+    nb.addEventListener("click", function () { host.scrollTo({ top: host.scrollHeight, behavior: "smooth" }); });
+  }
+  // Agent command: a Gateway model turns plain English into the SQL condition the search box takes.
+  var ac = $("agentcmd"), note = $("agentcmd-note");
+  if (ac) ac.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var v = $("agentcmd-q").value.trim(); if (!v) return;
+    note.hidden = false; note.className = "cmdnote muted small"; note.textContent = "Writing the filter...";
+    fetch(ac.getAttribute("data-api"), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ command: v }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (x) {
+        if (!x.ok) { note.className = "cmdnote err small"; note.textContent = x.j.detail || "The filter could not be written."; return; }
+        var u = new URL(location.href); u.searchParams.set("sql", x.j.sql); location.href = u.href;
+      }).catch(function () { note.className = "cmdnote err small"; note.textContent = "The model could not be reached."; });
+  });
+  // Filter history: every applied SQL filter, newest first, in this browser. Go back returns to the one before.
+  var HK = "olf.livehist:" + location.pathname.replace(/\/$/, ""), cur = new URL(location.href).searchParams.get("sql") || "", fhist = [];
+  try { fhist = JSON.parse(localStorage.getItem(HK) || "[]"); } catch (e) { fhist = []; }
+  if (cur && fhist[0] !== cur) { fhist = [cur].concat(fhist.filter(function (x) { return x !== cur; })).slice(0, 20); try { localStorage.setItem(HK, JSON.stringify(fhist)); } catch (e) { /* ignore */ } }
+  var hb = $("h-back"), hl = $("h-list");
+  function go(sql) { var u = new URL(location.href); if (sql) u.searchParams.set("sql", sql); else u.searchParams.delete("sql"); location.href = u.href; }
+  if (hb) {
+    hb.disabled = !cur;
+    hb.addEventListener("click", function () { var i = fhist.indexOf(cur); go(i >= 0 && fhist[i + 1] ? fhist[i + 1] : ""); });
+  }
+  if (hl && fhist.length) {
+    hl.textContent = "";
+    fhist.forEach(function (h) { var b = document.createElement("button"); b.type = "button"; b.className = "linkbtn histitem" + (h === cur ? " on" : ""); b.textContent = h; b.title = h; b.addEventListener("click", function () { go(h); }); hl.appendChild(b); });
+    var clr = document.createElement("button"); clr.type = "button"; clr.className = "linkbtn small muted"; clr.textContent = "Clear history";
+    clr.addEventListener("click", function () { try { localStorage.removeItem(HK); } catch (e) { /* ignore */ } hl.textContent = ""; });
+    hl.appendChild(clr);
   }
   if (tree().hasAttribute("data-poll")) setInterval(function () { if (live && !document.hidden) refresh(); }, 3000);
 })();

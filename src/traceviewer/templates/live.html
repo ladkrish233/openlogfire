@@ -3,11 +3,14 @@
 {% block header %}{% if not embed %}{{ super() }}{% endif %}{% endblock %}
 {% block main %}
 <div class="toolbar">
+  {% if not embed and can_write %}<form class="agentcmd" id="agentcmd" data-api="{{ base }}/api/live/command{{ tq }}"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l1.3 3.2L12.5 6.5 9.3 7.8 8 11 6.7 7.8 3.5 6.5l3.2-1.3z"/></svg><input type="text" id="agentcmd-q" placeholder="Ask for what you want to see..." aria-label="Logfire live view agent command" autocomplete="off" maxlength="1000"><button type="submit" class="iconbtn" aria-label="Apply live view agent command" title="Write the filter with a Gateway model"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M9 4.5L12.5 8 9 11.5"/></svg></button></form>{% endif %}
   <kbd class="slash" title="Press / to search">/</kbd>
   <label class="search"><input type="search" id="q" placeholder="Search &amp; filter with SQL..." aria-label="Search spans, or filter with an SQL condition" autocomplete="off" value="{{ sql }}" data-sql="{{ 1 if sql else 0 }}" title="Type text to search, or an SQL condition and press Enter, e.g. service_name = 'api' and is_exception = 1">
     <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></label>
   <span class="grow"></span>
   <span class="zoomctl" aria-label="Timeline zoom">Total <b id="total"></b><button type="button" id="zin" title="Zoom in (shorter range)" aria-label="Zoom in">&#8722;</button><button type="button" id="zout" title="Zoom out (longer range)" aria-label="Zoom out">+</button><button type="button" id="zreset" title="Reset the selection and range" aria-label="Reset">&#8634;</button></span>
+  <span class="histnav"><button type="button" id="h-back" class="iconbtn" title="Go back to the previous filter" aria-label="Go back" disabled><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4L2.5 7.5 6 11M3 7.5h7a3.5 3.5 0 010 7H8"/></svg></button>
+  <details class="swt" id="h-hist"><summary class="iconbtn" title="View history" aria-label="View history"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg></summary><div class="menu histmenu" id="h-list"><p class="muted small">No filters yet.</p></div></details></span>
   <select id="range" aria-label="Time range" data-default="{{ range }}">
     <option value="300">Last 5 minutes</option><option value="900">Last 15 minutes</option><option value="1800">Last 30 minutes</option><option value="3600">Last hour</option>
     <option value="21600">Last 6 hours</option><option value="86400">Last 24 hours</option><option value="0">All time</option></select>
@@ -15,8 +18,11 @@
 
 </div>
 {% if sql_error %}<div class="note err sqlnote" role="alert">{{ sql_error }}</div>{% endif %}{% if sql and not sql_error %}<div class="sqlnote muted small">Showing traces with a span where <code>{{ sql }}</code> (last 24 hours). <a href="{{ base }}/{{ tq }}">Clear filter</a></div>{% endif %}
+<div class="histrow"><button type="button" class="tlshift" id="t-back" title="Shift timeline back" aria-label="Shift timeline back"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg></button>
 <div class="hist" id="hist"><div class="brush" id="brush" hidden></div><svg id="hist-svg" viewBox="0 0 1000 56" preserveAspectRatio="none" role="img" aria-label="Spans over time"></svg>
   <div class="hist-y"><span id="hist-max">0</span><span>0</span></div><div class="hist-x" id="hist-x"></div></div>
+<button type="button" class="tlshift" id="t-fwd" title="Shift timeline forward" aria-label="Shift timeline forward" disabled><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></button></div>
+<div class="cmdnote muted small" id="agentcmd-note" hidden></div>
 <div class="status"><span id="status">Showing all records</span><span class="grow"></span>
   <button type="button" class="linkbtn act" id="expand">Expand</button><button type="button" class="linkbtn act" id="collapse">Collapse</button><button type="button" class="linkbtn act" id="clear">Clear</button>
     <details class="filter" id="filter"><summary>Filter</summary><div class="menu">
@@ -42,7 +48,7 @@
 {% else %}<p class="muted">Create a write token in <a href="/o/{{ scope.org_slug }}/settings/tokens?project={{ scope.project_slug }}">Settings / Tokens</a>, then:</p>
 {% with token="olf_w_...", project_slug=scope.project_slug %}{% include "_snippet.html" %}{% endwith %}{% endif %}</div>{% endif %}
 <div class="frame" id="frame">
-<main class="center"><div id="views">
+<main class="center"><button type="button" class="newestbtn" id="to-newest" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v9M4 8.5L8 12.5 12 8.5"/></svg>Scroll to newest</button><div id="views">
 <div id="nodata" class="nodata" hidden></div>
 {% if groups %}{% include "_tree.html" %}{% else %}<div id="tree" class="tree" data-poll><p class="empty" id="empty">No trace yet - send a message.</p></div>{% endif %}
 </div></main>

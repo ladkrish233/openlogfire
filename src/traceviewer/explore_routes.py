@@ -46,6 +46,22 @@ async def api_sql_ai(request: Request, scope: Scope = Depends(resolve_scope), gw
         raise HTTPException(e.status, str(e)) from None
 
 
+@router.post("/api/live/command")
+async def api_live_command(request: Request, scope: Scope = Depends(resolve_scope), store: Store = Depends(get_store), gw=Depends(get_gateway)) -> dict:
+    """``{"command": "..."}`` -> ``{"sql": "<condition>", "model": "..."}`` for the Live view's agent command box. The condition is
+    test-run (read-only sandbox) before it is returned, so a broken answer is reported here, not as an empty Live view."""
+    need(scope, "member")
+    b = await json_body(request)
+    try:
+        r = await run_in_threadpool(sqlai.condition, gw, scope.project_id, b.get("command"))
+        await run_in_threadpool(sqlquery.run, store, scope.project_id, f"SELECT count(*) FROM records WHERE ({r['sql']})", "1h", 1)
+    except sqlai.SqlAiError as e:
+        raise HTTPException(e.status, str(e)) from None
+    except sqlquery.QueryError as e:
+        raise HTTPException(422, f"the model wrote a filter that does not run: {e}") from None
+    return r
+
+
 @router.get("/api/query/schema")
 def api_schema(scope: Scope = Depends(resolve_scope)) -> dict:
     return {"records": sqlquery.RECORDS_COLUMNS, "traces": sqlquery.TRACES_COLUMNS, "windows": list(sqlquery.WINDOWS), "limit_max": sqlquery.MAX_ROWS}

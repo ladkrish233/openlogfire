@@ -544,6 +544,21 @@ def backfill_dur_ms(conn: sqlite3.Connection) -> None:
         conn.executemany("UPDATE rollup_hourly SET dur_ms = dur_ms + ? WHERE hour = ? AND service = ? AND model = ? AND user_id = ? AND tag = ?", rows)
 
 
+def apply_removed_traces(conn: sqlite3.Connection, spans_by_trace: dict) -> None:
+    """Take whole traces out of every rollup table: the same per-trace deltas the write path applies, with an empty new
+    state. Retention uses this inside its delete transaction, so the summary pages stop counting a trace the moment its
+    spans go, at the cost of the deleted traces only (a full ``rebuild`` costs the whole shard)."""
+    olds = [s for spans in spans_by_trace.values() for s in spans]
+    if not olds:
+        return
+    apply_error_trace_delta(conn, [trace_error_delta(o, []) for o in spans_by_trace.values()])  # before apply_delta, as on write
+    apply_delta(conn, (), (span_contribution(o) for o in olds))
+    apply_tool_delta(conn, [], olds)
+    apply_agent_delta(conn, [agent_trace_deltas(o, []) for o in spans_by_trace.values()])
+    apply_model_delta(conn, (), (c for o in olds if (c := model_contribution(o))))
+    apply_error_delta(conn, (), (c for o in olds if (c := error_contribution(o))))
+
+
 def rebuild(conn: sqlite3.Connection) -> int:
     """Recompute this shard's rollups from its span rows. Returns the number of rollup_hourly rows."""
     conn.execute("BEGIN IMMEDIATE")

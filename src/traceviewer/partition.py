@@ -29,28 +29,45 @@ SHARD_VERSION = 3  # 1 = spans, summaries, hourly rollups; 2 = + trace_summary.u
 MAX_WRITERS_OPEN = 64  # LRU cap on cached write connections (file descriptors)
 MAX_READERS_PER_THREAD = 12
 
-# Minimum free disk space (bytes) required to create a .pre-v3 backup before upgrading a shard.
-# A shard can be large; we require at least 1 GiB free to avoid filling the disk during the copy.
-_MIN_BACKUP_FREE_BYTES = 1 << 30
+# Free space to leave untouched on top of the shard's own size when making the .pre-v3 backup.
+_BACKUP_MARGIN_BYTES = 256 << 20
 
 
 def _backup_before_upgrade(path: str) -> None:
-    """Copy the shard file to <name>.pre-v3 before upgrading, once, if there is enough disk space.
-    This is a safety net: if the upgrade fails partway through, the user can restore from the backup.
-    The backup is created only once (if it already exists, we skip); it is not deleted automatically."""
+    """Snapshot the shard to <name>.pre-v3 before upgrading it, once, when the disk has room for it.
+
+    Uses SQLite's online backup API, so the copy is a consistent database that includes what is still in the WAL (a plain
+    file copy would miss it). The room needed is the shard's size (database plus WAL) and a margin, checked against the
+    FREE space of the disk. The copy is written under a temporary name and renamed, so a half-written backup is never
+    mistaken for a good one. The backup is kept until the user removes it."""
     backup = path + ".pre-v3"
     if os.path.exists(backup):
         return  # already backed up
+    tmp = backup + ".tmp"
     try:
-        free = shutil.disk_usage(os.path.dirname(path) or ".")[1]  # free bytes
-        if free < _MIN_BACKUP_FREE_BYTES:
-            logger.warning("shard upgrade: skipping backup of %s (only %d MiB free, need %d MiB)",
-                           path, free // (1 << 20), _MIN_BACKUP_FREE_BYTES // (1 << 20))
+        size = sum(os.path.getsize(p) for p in (path, path + "-wal") if os.path.exists(p))
+        free = shutil.disk_usage(os.path.dirname(path) or ".").free
+        if free < size + _BACKUP_MARGIN_BYTES:
+            logger.warning("shard upgrade: skipping backup of %s (needs %d MiB, only %d MiB free)", path,
+                           (size + _BACKUP_MARGIN_BYTES) >> 20, free >> 20)
             return
-        shutil.copy2(path, backup)
+        src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            dst = sqlite3.connect(tmp)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        os.replace(tmp, backup)
         logger.info("shard upgrade: backed up %s to %s", path, backup)
-    except OSError as e:
+    except (OSError, sqlite3.Error) as e:
         logger.warning("shard upgrade: backup of %s failed (%s); proceeding with upgrade", path, e)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 SCHEMA = """
@@ -180,7 +197,8 @@ def open_writer(path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=5.0, isolation_level=None, check_same_thread=False)
     _configure(conn, True)
     if conn.execute("PRAGMA user_version").fetchone()[0] < SHARD_VERSION:
-        _backup_before_upgrade(path)  # safety net: copy the shard before upgrading, once, if disk space allows
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").fetchone():  # a new, empty shard has nothing to protect
+            _backup_before_upgrade(path)
         conn.execute("BEGIN IMMEDIATE")
         try:
             upgrade(conn)

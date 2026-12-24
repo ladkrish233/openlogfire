@@ -755,3 +755,65 @@ def test_parity_guard_mixed_dataset(store):
         assert (r["requests"], r["errors"]) == (s["requests"], s["errors"])
         assert r["avg_ms"] == pytest.approx(s["avg_ms"], rel=0.01)
     assert len(roll_s) == len(raw(er.SERVICES_AGG))
+
+
+def test_retention_keeps_every_rollup_table_equal_to_a_full_rebuild(tmp_path):
+    """Retention takes traces out of the rollups incrementally (a rebuild costs the whole shard, seconds per million
+    spans, under the writer lock). The tables after cleanup must equal what a from-scratch rebuild of the surviving
+    spans produces, for agents, models, tools, errors, services and users, with the cutoff inside the month."""
+    from traceviewer.partition import POOL
+    DAY = 86400 * 10**9
+    st = Store(tmp_path / "traces.db")
+    spans = []
+    for i in range(1, 41):  # 40 traces, one per hour from a fixed point, so the cutoff lands mid-way
+        t0 = T0 + i * 3600 * 10**9
+        spans += [sp(i, 1, t0, semantic_kind="agent", name=f"invoke_agent a{i % 3}", service_name=f"svc{i % 2}",
+                     attributes=json.dumps({"gen_ai.agent.name": f"a{i % 3}"}), error=i % 7 == 0),
+                  sp(i, 2, t0 + 10**6, parent=1, semantic_kind="llm", name="chat", model=f"m{i % 2}", tokens_in=i, tokens_out=2 * i,
+                     cost=i / 100, error=i % 5 == 0, service_name=f"svc{i % 2}",
+                     attributes=json.dumps({"gen_ai.system": f"p{i % 2}", "exception.type": f"E{i % 3}", "exception.message": f"msg{i % 4}"})),
+                  sp(i, 3, t0 + 2 * 10**6, parent=1, semantic_kind="tool", name="execute_tool lookup", service_name=f"svc{i % 2}",
+                     operation_name="execute_tool", attributes=json.dumps({"gen_ai.tool.name": f"tool{i % 2}"}), error=i % 11 == 0)]
+    st.upsert_spans(1, spans)
+    cut_ms = (T0 + 20 * 3600 * 10**9) // 10**6  # 20 hours in: half the traces are older than a 0-day cutoff at this "now"
+    removed = st.cleanup(retention_days=1, now_ms=cut_ms + DAY // 10**6, min_idle_s=0)  # cutoff = T0 + 20 h
+    assert 0 < removed < len(spans)  # some, not all
+    path = st.partitions(1)[0]["path"]
+    inc = _snapshot_rollups(path)
+    n_before = sum(r[5] for r in inc["rollup_hourly"])
+    assert n_before == len(spans) - removed  # the hourly rollup counts exactly the surviving spans
+    with POOL.wlock(path):
+        rollup.rebuild(POOL.writer(path))
+    rebuilt = _snapshot_rollups(path)
+
+    def norm(rows):
+        return [tuple(round(v, 6) if isinstance(v, float) else v for v in r) for r in rows]
+    for t in inc:
+        assert norm(inc[t]) == norm(rebuilt[t]), t
+    st.close()
+
+
+def test_upgrade_backup_checks_free_space_and_captures_the_wal(tmp_path, monkeypatch):
+    """The .pre-v3 backup is skipped when the disk's FREE space (not its used space) cannot hold the shard, and when made
+    it is a complete database including rows that were still only in the WAL."""
+    import shutil
+    from collections import namedtuple
+    from traceviewer import partition
+    path = str(tmp_path / "s" / "1" / "2026-01.db")
+    conn = partition.open_writer(path)
+    assert not os.path.exists(path + ".pre-v3")  # creating a brand-new shard is not an upgrade: nothing to back up
+    conn.execute("PRAGMA wal_autocheckpoint = 0")  # keep new rows in the WAL
+    conn.execute("INSERT INTO spans (trace_id, span_id, name) VALUES (?, ?, 'in-wal')", (b"t" * 16, b"s" * 8))
+    assert os.path.getsize(path + "-wal") > 0
+    Usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: Usage(10**12, 5 * 10**11, 10 * 2**20))  # lots used, only 10 MiB free
+    partition._backup_before_upgrade(path)
+    assert not os.path.exists(path + ".pre-v3")  # not enough free space, however much is "used"
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: Usage(10**12, 5 * 10**11, 10**11))
+    partition._backup_before_upgrade(path)
+    assert os.path.exists(path + ".pre-v3") and not os.path.exists(path + ".pre-v3.tmp")
+    b = sqlite3.connect(path + ".pre-v3")
+    assert b.execute("SELECT name FROM spans").fetchall() == [("in-wal",)]  # the WAL row made it into the backup
+    assert b.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    b.close()
+    conn.close()

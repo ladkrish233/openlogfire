@@ -1478,6 +1478,10 @@ class Store:
                 try:
                     removed += conn.execute(f"SELECT COALESCE(SUM(span_count), 0) FROM trace_summary WHERE trace_id IN ({q})",
                                             ids).fetchone()[0]
+                    gone: dict[bytes, list[Span]] = {}
+                    for r in conn.execute(f"SELECT {_SPAN_COLUMNS} FROM spans WHERE trace_id IN ({q})", ids):
+                        gone.setdefault(r["trace_id"], []).append(_span_from_row(r))
+                    rollup.apply_removed_traces(conn, gone)  # same transaction: the pages never see spans gone but still counted
                     for t in ("span_content", "spans", "trace_tag", "score", "trace_summary"):
                         conn.execute(f"DELETE FROM {t} WHERE trace_id IN ({q})", ids)
                 except BaseException:
@@ -1487,11 +1491,6 @@ class Store:
                 if budget_bytes is not None and self._used(conn) <= budget_bytes:
                     break
             time.sleep(0.005)  # let the ingest writer through between chunks
-        # Rebuild rollups after deletions so rollup-backed reads don't count spans that no longer exist.
-        # This is a short transaction (the rebuild function handles its own BEGIN/COMMIT).
-        if removed > 0 and os.path.exists(path):
-            with POOL.wlock(path):
-                rollup.rebuild(POOL.writer(path))
         if removed and vacuum and os.path.exists(path):
             with POOL.wlock(path):
                 try:

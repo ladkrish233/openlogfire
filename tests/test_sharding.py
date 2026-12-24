@@ -669,3 +669,26 @@ def test_writer_survives_its_shard_being_dropped_by_another_process(store, tmp_p
     store.upsert_spans(1, [sp(2, 1)])
     assert os.path.exists(path)
     assert [t.trace_id for t in store.list_traces(1)] == [(2).to_bytes(16, "big")]
+
+
+def test_trace_spanning_two_months_counts_error_once_at_root_span_month(store):
+    """A trace with spans in two different months is routed to the shard of its first-seen span (the root).
+    The error_traces rollup counts it once, in that shard, not twice (once per month)."""
+    # January root span, February error span (same trace)
+    jan_ns = 1705276800 * 10**9  # 2024-01-15 00:00 UTC (clearly in January)
+    feb_ns = jan_ns + 20 * DAY   # 2024-02-04 (clearly in February)
+    store.upsert_spans(1, [
+        sp(1, 1, start=jan_ns, semantic_kind="agent", name="invoke_agent test"),
+        sp(1, 2, start=feb_ns, parent=1, semantic_kind="llm", name="chat",
+           model="gpt-4", error=True, attributes=json.dumps({"exception.type": "ValueError", "exception.message": "boom"})),
+    ])
+    # The trace is in the January shard (its first-seen span is in January)
+    months = store.months(1)
+    assert "2024-01" in months
+    # Check the January shard's error_traces rollup
+    jan_path = store.path_of(1, "2024-01")
+    conn = POOL.reader(jan_path)
+    jan_error_traces = conn.execute("SELECT SUM(error_traces) FROM rollup_hourly").fetchone()[0]
+    assert jan_error_traces == 1  # the trace is counted once in January
+    # The February shard should not exist (the trace is entirely in January)
+    assert "2024-02" not in months or not os.path.exists(store.path_of(1, "2024-02"))

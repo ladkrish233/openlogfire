@@ -331,12 +331,17 @@ Implemented in six commits plus this record, full suite green after each (897 ba
 
 Deviations from the plan above, all deliberate: the Services p95/p99 are histogram bucket edges rather than
 exact percentiles of the 1000-span sample (the rollup keeps bucket totals, not individual durations); the
-Errors page shows an em dash for the distinct-trace count (not kept in the rollup) and links a sample error
-trace per service; the Agents sparkline counts traces per bucket instead of agent spans; and latency
-percentiles are bucket edges, not exact.
+Errors page shows an em dash for the distinct-trace count (not kept in the rollup; the tooltip explains
+why) and links a sample error trace per service; the Agents sparkline counts traces per bucket instead of
+agent spans; and latency percentiles are bucket edges, not exact.
 
-Known gaps left as-is and documented rather than fixed: retention (`_delete_rows`) removes span rows but does
-not touch the rollup tables, so trimming traces from a live shard (the `max_bytes` path) leaves the rollups
+Known gaps left as-is and documented rather than fixed: retention (`_delete_rows`) removes span rows and
+**now rebuilds the shard's rollups** in a short transaction (fix `f750419`), so rollup-backed reads never
+count spans that no longer exist. Multi-root traces count once in `error_traces` but per-root-row in the
+raw path; hour-granularity window edges vs raw exact-ns edges; Agents sparkline counts traces not agent
+spans; Services p95/p99 are histogram bucket edges (the template now shows "~" and a tooltip when the
+data comes from rollups); Errors rollup drops the distinct-trace count (the template shows a dash with
+a tooltip explaining the limitation).
 counting the removed spans until a `rebuild-rollups` — a pre-existing gap the new tables inherit; a trace
 split across two month shards counts its `error_traces` flag once per shard (noted in the plan above); and
 the rollups bucket by hour, so a window edge that falls mid-hour can differ from the raw path's exact-ns
@@ -352,6 +357,35 @@ edge by less than one bucket. A3 is not started.
   expected a few percent regression; recorded honestly either way).
 - Numbers recorded in `docs/perf/scale-step-a.md` with the machine line, the same way the existing
   perf docs do. Regressions are stated, not hidden.
+
+### A3 — status: 10M measured, 50M running (branch `scale`, 2026-12-24)
+
+The `--scale` bench mode is committed (`3cf2e4f`): one project, synthetic traces over 7 days so the
+24 h window holds real load, the four summary pages at `window=24h` (rollup-backed after A2, raw scan
+before), a SQL-workbench list query and 60 trace opens as controls, and ingest re-measured. The
+pre-A2 "before" runs use the worktree at `af25969` via `BENCH_SRC`. Numbers land in
+`docs/perf/scale-step-a.md`; raw JSONs in `bench/results-pre-a2.json` and `bench/results-post-a2.json`.
+
+The benchmark caught a real regression in the A2 Errors rewiring, and it is fixed (`bf8bf1d`). The
+first post-A2 10M run measured the Errors page at 3.26 s — 2.8× *slower* than the 1.14 s raw pre-A2
+path — because its "sample error trace per service" link ran a `ROW_NUMBER() OVER (PARTITION BY
+service_name ...)` window over `trace_summary`, which has no index on `error_count`, forcing a table
+lookup per row across the whole windowed trace set. Replaced with one indexed `LIMIT 1` per service
+(`idx_ts_service`); the re-measured page is 1.8 ms — faster than the raw path, not just fixed. An
+equivalence test pins the sample to the most recent error trace; the suite went 900 → 901 passed.
+
+10M spans in one project over 7 days, p50 ms (full table in `docs/perf/scale-step-a.md`):
+
+| page | pre-A2 (`af25969`) | post-A2 (`bf8bf1d`) |
+|---|---|---|
+| Services | 5,006 — 500 on all 15 | 59.7 |
+| Agents | 5,006 — 500 on all 15 | 1.9 |
+| Errors | 1,142 | 1.8 |
+| LLMs | 1,730 | 1.6 |
+
+Ingest is unchanged within noise (6,864 vs 6,709 spans/s), the DB size is unchanged, and the 30
+pre-A2 500s are gone. The 50M before/after runs are in progress; their numbers will be appended to
+the same doc and JSONs and this section updated when they land.
 
 ### Order of work and commit size
 

@@ -44,8 +44,8 @@ def extract_sql(text: str) -> str:
     return sql
 
 
-def _complete(gw: Gateway, project_id: int, model: str, msgs: list[dict]) -> str:
-    raw = json.dumps({"model": model, "messages": msgs, "temperature": 0, "max_tokens": 600}).encode()
+def _complete(gw: Gateway, project_id: int, model: str, msgs: list[dict], max_tokens: int = 600) -> str:
+    raw = json.dumps({"model": model, "messages": msgs, "temperature": 0, "max_tokens": max_tokens}).encode()
     try:
         r = gw.handle(project_id, "chat/completions", raw, {"user": "sql-assistant"})
         data = json.loads(r.body or b"{}")

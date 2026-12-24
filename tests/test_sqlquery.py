@@ -190,7 +190,7 @@ def test_agents_page_groups_runs_by_agent_and_escapes_names(srv):
     assert page.status_code == 200 and "support-bot" in page.text and "<script>alert(1)</script>" not in page.text and "&lt;script&gt;" in page.text
     assert "Last active" in page.text and "Add an agent" in page.text and "$0.002" in page.text  # support-bot: 2 runs x $0.001 (cost is shown with enough digits)
     grouped = a.get("/o/acme/p/app/agents", params={"group": "provider", "sort": "cost"}).text
-    assert 'class="agrp"' in grouped and ">openai<" in grouped
+    assert 'class="agrp"' in grouped and ">OpenAI<" in grouped
     assert "support-bot" not in a.get("/o/acme/p/app/agents", params={"q": "nomatch"}).text and "No agents detected" in a.get("/o/acme/p/app/agents", params={"q": "nomatch"}).text
     assert a.get("/o/acme/p/app/agents", params={"sort": "evil", "window": "evil", "group": "x"}).status_code == 200  # bad values fall back
 
@@ -376,3 +376,44 @@ def test_agent_detail_page_survives_a_window_that_misses_its_runs(srv):
     page = a.get(f"{base}/agents/oldbot?window=1h")  # no run in the last hour: widened, not a 404
     assert page.status_code == 200 and "this shows all time" in page.text
     assert a.get(f"{base}/agents/nobody").status_code == 404  # an agent that never ran is still a 404
+
+
+def test_agent_detail_tabs_icon_optimizer_and_annotation_export(srv):
+    """Logfire's agent page: Metrics stat cards and charts, Runs with the first question and final answer, Info with the system
+    prompt, tools and models, a custom icon, the optimizer (model call injected) and an annotations CSV."""
+    from traceviewer import agents_detail
+    msgs = [{"role": "user", "parts": [{"type": "text", "content": "Where is order 7?"}]},
+            {"role": "assistant", "parts": [{"type": "text", "content": "It shipped today."}]}]
+    srv.store.upsert_spans(srv.pid, [
+        sp(500, trace=500, name="invoke_agent helper", semantic_kind="agent", operation_name="invoke_agent",
+           attributes=json.dumps({"gen_ai.agent.name": "helper", "pydantic_ai.all_messages": msgs, "gen_ai.system_instructions": "Be brief."})),
+        sp(501, trace=500, name="chat gpt-4o", semantic_kind="llm", model="gpt-4o", tokens_in=10, tokens_out=5, cost=0.002, attributes=json.dumps({"gen_ai.system": "openai"})),
+        sp(502, trace=500, name="execute_tool find_order", semantic_kind="tool", attributes=json.dumps({"gen_ai.tool.name": "find_order"}))])
+    a = srv.login("a@x.io")
+    base = "/o/acme/p/app/agents/helper"
+    m = a.get(base).text  # Metrics is the default tab, like Logfire
+    assert "Reported model cost" in m and "Cost Over Time" in m and "Latency Trends" in m and "View in live" in m and "Optimize" in m
+    runs = a.get(base, params={"tab": "runs"}).text
+    assert "Where is order 7?" in runs and "It shipped today." in runs and "Export annotations" in runs and "gpt-4o" in runs
+    assert "Where is order 7?" not in a.get(base, params={"tab": "runs", "q": "refund"}).text  # search runs by message text
+    info = a.get(base, params={"tab": "info"}).text
+    assert "Be brief." in info and "find_order" in info and "gpt-4o" in info
+    tok = csrf_of(a.get("/account").text)
+    assert a.post(f"{base}/icon", data={"csrf": tok, "icon": "🤖", "hue": "30"}).status_code == 303
+    assert "🤖" in a.get(base).text and "🤖" in a.get("/o/acme/p/app/agents", params={"view": "honeycomb"}).text
+    assert a.post(f"{base}/icon", data={"csrf": tok, "icon": "toolong", "hue": "30"}).status_code == 422
+    assert a.post(f"{base}/icon", data={"csrf": tok, "icon": "", "hue": "0"}).status_code == 303 and "🤖" not in a.get(base).text  # reset
+    # no gateway model: the optimizer explains what is missing instead of failing
+    assert a.post(f"{base}/optimize", data={"csrf": tok}).status_code == 409
+    seen = {}
+    def fake(model, msgs_):
+        seen["prompt"] = msgs_[1]["content"]
+        return "- answers are terse\n---\nBe brief but always give the order date."
+    agents_detail.optimize(srv.store, srv.pid, "helper", fake, "m1", "a@x.io")
+    assert "Where is order 7?" in seen["prompt"] and "Be brief." in seen["prompt"]
+    opt = a.get(base, params={"tab": "optimize"}).text
+    assert "answers are terse" in opt and "always give the order date" in opt and "1 runs reviewed" in opt
+    csv_ = a.get(f"/o/acme/p/app/annotations/agent/helper/export.csv")
+    assert csv_.status_code == 200 and csv_.text.startswith("trace_id,verdict") and "attachment" in csv_.headers["content-disposition"]
+    honey = a.get("/o/acme/p/app/agents", params={"view": "honeycomb", "color": "cost"}).text
+    assert "Agent Honeycomb" in honey and 'class="hex' in honey and "$0.00" in honey and "OpenAI" in honey

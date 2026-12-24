@@ -3,8 +3,12 @@ comment. A rating is an ordinary score named "annotation" on the trace (boolean)
 
 from __future__ import annotations
 
+import csv
+import io
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from urllib.parse import quote
 
 from .api import get_store
@@ -30,11 +34,30 @@ def annotations_page(request: Request, theme: str = "", verdict: str = "", store
     return templates.TemplateResponse(request, "annotations.html", {"theme": _theme(theme), "agents": agents, "recent": recent, "verdict": verdict})
 
 
+@router.get("/annotations/agent/{name:path}/export.csv")
+def export_annotations(name: str, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    """This agent's annotations (newest first) as CSV: trace, verdict, comment, reviewer, time."""
+    traces = {r["trace_id"] for r in _rows(store, scope, _agent_runs_sql(name), "all")}
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["trace_id", "verdict", "comment", "reviewer", "annotated_at"])
+    for s in store.recent_scores(scope.project_id, NAME, 10_000):
+        if s["trace_id"] in traces:
+            w.writerow([s["trace_id"], "pass" if s["value"] else "fail", s["comment"] or "", s["author"] or "",
+                        time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(s["created_at"]))])
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name)[:60] or "agent"
+    return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="annotations-{safe}.csv"'})
+
+
 @router.get("/annotations/agent/{name:path}", response_class=HTMLResponse)
-def annotate_run(request: Request, name: str, i: int = 0, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+def annotate_run(request: Request, name: str, i: int = 0, trace: str = "", theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     runs = _rows(store, scope, _agent_runs_sql(name), "7d")
+    if trace and not any(r["trace_id"] == trace for r in runs):  # an older run picked from the agent page: widen to all time
+        runs = _rows(store, scope, _agent_runs_sql(name), "all")
     if not runs:
         raise HTTPException(404, "no runs for this agent in the last 7 days")
+    if trace:
+        i = next((k for k, r in enumerate(runs) if r["trace_id"] == trace), i)
     i = max(0, min(i, len(runs) - 1))
     run = runs[i]
     spans = store.get_trace(scope.project_id, _hex(run["trace_id"]))

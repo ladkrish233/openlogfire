@@ -1,12 +1,61 @@
 {% extends "base.html" %}{% block title %}{{ agent }} - Agents - {{ scope.project_name }}{% endblock %}
-{% block body %}<section class="pane agentspage">
-<div class="ahead tabbed"><a class="crumb" href="{{ base }}/agents{{ tq }}">Agents</a><h1>{{ agent }}</h1>
-<nav class="utabs" aria-label="Agent views"><a href="{{ base }}/agents/{{ agent|urlencode }}?window={{ window }}{{ tq|replace('?', '&') }}"{% if tab == 'runs' %} aria-current="page"{% endif %}>Runs</a><a href="{{ base }}/agents/{{ agent|urlencode }}?tab=metrics&amp;window={{ window }}{{ tq|replace('?', '&') }}"{% if tab == 'metrics' %} aria-current="page"{% endif %}>Metrics</a></nav>
+{% block body %}<section class="pane agentspage agentpage">
+{% set q_ = (tq ~ ('&' if tq else '?')) %}{% set self = base ~ '/agents/' ~ (agent|urlencode) %}
+<a class="backlink" href="{{ base }}/agents{{ tq }}"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>Agents</a>
+<div class="ahead agenthead">
+<details class="swt iconpick"><summary title="Customize icon" aria-label="Customize agent icon"><span class="avatar big" style="--h:{{ icon.hue }}">{{ icon.icon }}</span></summary>
+{% if can_write %}<form method="post" action="{{ self }}/icon{{ tq }}" class="menu iconmenu"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ self }}{{ q_ }}tab={{ tab }}&amp;window={{ window }}">
+<b>Customize icon</b><label class="muted small">Emoji or up to two letters <input name="icon" maxlength="4" value="{{ icon.icon if icon.custom else '' }}" placeholder="{{ icon.icon }}"></label>
+<div class="huepick">{% for h in palette %}<label><input type="radio" name="hue" value="{{ h }}"{% if h == icon.hue %} checked{% endif %}><span style="--h:{{ h }}"></span></label>{% endfor %}</div>
+<div><button type="submit" class="primarybtn">Save</button> <button type="submit" name="icon" value="" class="linkbtn">Reset</button></div></form>{% endif %}</details>
+<div class="agentid"><h1>{{ agent }}{% if agent == "agent" %} <span class="pill defname" title="The agent was created without a name; pass name=... to Agent(...)">&#9888; Default name</span>{% endif %}</h1>
+<div class="muted small">{% if stats.model %}<a href="{{ base }}/llms?tab=models{{ tq|replace('?', '&') }}">{{ stats.model }}</a> &middot; {% endif %}Last active {{ ago }}</div></div>
 <span class="grow"></span>
-<form method="get"><input type="hidden" name="tab" value="{{ tab }}">{% if scope.token %}<input type="hidden" name="token" value="{{ scope.token }}">{% endif %}<select name="window" data-autosubmit aria-label="Time range">{% for k, l in window_labels.items() %}<option value="{{ k }}"{% if window == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></form></div>
+<a class="docsbtn" href="{{ base }}/?all=1&amp;sql={{ live_sql|urlencode }}{{ tq|replace('?', '&') }}"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h4v4M13 3L7 9M11 9.5V13H3V5h3.5"/></svg>View in live</a>
+<form method="get" action="{{ self }}{{ tq }}" class="inline">{% if scope.token %}<input type="hidden" name="token" value="{{ scope.token }}">{% endif %}<input type="hidden" name="tab" value="{{ tab }}">
+<select name="window" data-autosubmit aria-label="Time range">{% for k, l in window_labels.items() %}<option value="{{ k }}"{% if window == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>{% include "_refresh.html" %}</form></div>
+<nav class="utabs" aria-label="Agent views">{% for t, l in [("metrics", "Metrics"), ("runs", "Runs"), ("info", "Info"), ("optimize", "Optimize")] %}<a href="{{ self }}{{ q_ }}tab={{ t }}&amp;window={{ window }}"{% if tab == t %} aria-current="page" class="on"{% endif %}>{{ l }}{% if t == "optimize" %} <span class="pill beta">Beta</span>{% endif %}</a>{% endfor %}</nav>
 {% if widened %}<p class="muted small">No runs in the chosen time range, so this shows all time.</p>{% endif %}
-<div class="statrow"><div class="card stat"><span class="muted">Runs</span><b>{{ stats.runs }}</b></div><div class="card stat"><span class="muted">Failed</span><b class="{{ 'err' if stats.failed }}">{{ stats.failed }}</b></div><div class="card stat"><span class="muted">Cost</span><b>{{ stats.cost|usd }}</b></div><div class="card stat"><span class="muted">Tokens</span><b>{{ stats.tokens }}</b></div><div class="card stat"><span class="muted">Avg run</span><b>{{ stats.avg_ms|int }} ms</b></div></div>
-{% if tab == 'runs' %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Started</th><th class="r">Duration</th><th class="r">Tokens</th><th class="r">Cost</th><th>Status</th></tr></thead><tbody>
-{% for r in runs %}<tr><td><a href="{{ base }}/traces/{{ r.trace_id }}{{ tq }}">{{ r.start_ns|when }}</a></td><td class="r">{{ r.duration_ms|int }} ms</td><td class="r">{{ (r.tokens_in or 0) + (r.tokens_out or 0) }}</td><td class="r">{{ (r.cost or 0)|usd }}</td><td>{% if r.errors %}<span class="err">failed</span>{% else %}ok{% endif %}</td></tr>{% endfor %}</tbody></table></div>
-{% else %}<div class="tcard metrics"><h2 class="sech">Runs per day</h2><div class="bars">{% for d in series %}<div class="barline"><span class="barlab">{{ d.day }}</span><span class="bartrack"><i class="barfill" style="width:{{ (100 * d.runs / stats.max_runs)|round(1) }}%"></i></span><span class="barval">{{ d.runs }} runs &middot; {{ d.cost|usd }}</span></div>{% endfor %}</div></div>{% endif %}
+
+{% if tab == "metrics" %}
+<div class="statrow four"><div class="card stat"><span class="muted">Runs</span><b>{{ stats.runs }}</b></div>
+<div class="card stat"><span class="muted">Reported model cost</span><b>{{ stats.cost|usd }}</b></div>
+<div class="card stat"><span class="muted">Tokens</span><b>{{ "{:,}".format(stats.tokens) }}</b></div>
+<div class="card stat{{ ' errstat' if stats.failed }}"><span class="muted">Exceptions</span><b class="{{ 'err' if stats.failed }}">{{ stats.failed }}</b>{% if stats.failed %}<a class="small" href="{{ base }}/?all=1&amp;sql={{ (live_sql ~ ' AND is_exception = 1')|urlencode }}{{ tq|replace('?', '&') }}">View in live</a>{% endif %}</div></div>
+{% if stats.unpriced %}<p class="muted small">{{ stats.unpriced }} of {{ stats.runs }} runs have no reported price. The cost charts exclude those runs.</p>{% endif %}
+<div class="chartgrid">
+<div class="card chartcard"><div class="chhead"><b>Cost Over Time</b><span class="muted small">{{ stats.cost|usd }}</span></div><p class="muted small">Reported model-call cost; excludes unpriced calls</p>{{ charts.cost }}</div>
+<div class="card chartcard"><div class="chhead"><b>Runs Over Time</b><span class="muted small">{{ stats.runs }} total</span></div><p class="muted small">Number of agent invocations</p>{{ charts.runs }}</div>
+<div class="card chartcard"><div class="chhead"><b>Cost Per Run</b><span class="muted small">avg {{ (stats.cost / stats.runs)|usd }}</span></div><p class="muted small">Average reported model-call cost per invocation</p>{{ charts.cost_per_run }}</div>
+<div class="card chartcard"><div class="chhead"><b>Latency Trends</b><span class="muted small">avg {{ "%.1f"|format(stats.avg_ms / 1000) }}s</span></div><p class="muted small">Average run duration per bucket (seconds)</p>{{ charts.latency }}</div>
+<div class="card chartcard"><div class="chhead"><b>Error Count</b><span class="muted small">{{ stats.failed }} total</span></div><p class="muted small">Runs with an exception</p>{{ charts.errors }}</div>
+</div>
+
+{% elif tab == "runs" %}
+<form method="get" action="{{ self }}{{ tq }}" class="atool">{% if scope.token %}<input type="hidden" name="token" value="{{ scope.token }}">{% endif %}<input type="hidden" name="tab" value="runs"><input type="hidden" name="window" value="{{ window }}">
+<label class="asearch"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input type="search" name="q" value="{{ q }}" data-slash placeholder="Search run messages..." aria-label="Search run messages"><kbd class="slashkey">/</kbd></label>
+<a class="docsbtn" href="{{ base }}/annotations/agent/{{ agent|urlencode }}/export.csv{{ tq }}"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M5 7.5l3 3 3-3M3 12.5h10"/></svg>Export annotations</a></form>
+<div class="tcard"><table class="grid llmtable runstable"><thead><tr><th></th><th>Messages</th><th>Conversation</th><th>Model</th><th class="r">Cost</th><th class="r">Duration</th><th class="r">In. Tokens</th><th class="r">Out. Tokens</th><th class="r">Time</th><th class="r">Annotate {{ n_annotated }}/{{ stats.runs }}</th></tr></thead><tbody>
+{% for r in page_runs %}<tr><td>{% if r.errors %}<span class="runst bad" title="failed">&#10005;</span>{% else %}<span class="runst ok" title="ok">&#10003;</span>{% endif %}</td>
+<td class="runmsg"><a href="{{ base }}/traces/{{ r.trace_id }}{{ tq }}"><span>{{ r.question or "(no user message)" }}</span><span class="muted"> &rarr; {{ r.answer or "-" }}</span></a></td>
+<td>{% if r.session_id %}<span class="pill">{{ r.session_id[:14] }}</span>{% else %}<span class="pill">{{ (r.start_ns|when)[:10] }}</span>{% endif %}</td>
+<td class="small">{{ r.model or "-" }}</td><td class="r">{{ (r.cost|usd) if r.cost is not none else "-" }}</td><td class="r">{{ "%.1f"|format((r.duration_ms or 0) / 1000) }}s</td>
+<td class="r">{{ "{:,}".format(r.tokens_in or 0) }}</td><td class="r">{{ "{:,}".format(r.tokens_out or 0) }}</td><td class="r muted">{{ r.ago }}</td>
+<td class="r"><a href="{{ base }}/annotations/agent/{{ agent|urlencode }}{{ q_ }}trace={{ r.trace_id }}" title="Annotate this run" class="annlink{{ ' done' if r.trace_id in annotated }}">{% if r.trace_id in annotated %}&#10003;{% else %}&#9998;{% endif %}</a></td></tr>
+{% else %}<tr><td colspan="10" class="muted">No runs match.</td></tr>{% endfor %}</tbody></table></div>
+{% if pages > 1 %}<p class="pager">{% if page > 0 %}<a href="{{ self }}{{ q_ }}tab=runs&amp;window={{ window }}&amp;q={{ q|urlencode }}&amp;page={{ page - 1 }}">&larr; Newer</a>{% endif %} <span class="muted">Page {{ page + 1 }} of {{ pages }} ({{ total_runs }} runs)</span> {% if page + 1 < pages %}<a href="{{ self }}{{ q_ }}tab=runs&amp;window={{ window }}&amp;q={{ q|urlencode }}&amp;page={{ page + 1 }}">Older &rarr;</a>{% endif %}</p>{% endif %}
+
+{% elif tab == "info" %}
+<div class="card infocard"><h2 class="sech">System prompt</h2>{% if info.system %}<pre class="sysprompt">{{ info.system }}</pre>{% else %}<p class="muted">No system prompt was recorded for the newest run.</p>{% endif %}</div>
+<div class="card infocard"><h2 class="sech">Models</h2>{% if info.models %}<table class="grid"><thead><tr><th>Model</th><th>Provider</th><th class="r">Calls</th><th class="r">Tokens in / out</th><th class="r">Cost</th></tr></thead><tbody>{% for m in info.models %}<tr><td>{{ m.model or "-" }}</td><td>{{ m.provider }}</td><td class="r">{{ m.calls }}</td><td class="r">{{ "{:,}".format(m.tokens_in or 0) }} / {{ "{:,}".format(m.tokens_out or 0) }}</td><td class="r">{{ (m.cost or 0)|usd }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="muted">No model calls in this range.</p>{% endif %}</div>
+<div class="card infocard"><h2 class="sech">Tools</h2>{% if info.tools %}<table class="grid"><thead><tr><th>Tool</th><th class="r">Calls</th><th class="r">Errors</th><th class="r">Avg time</th></tr></thead><tbody>{% for t in info.tools %}<tr><td class="mono">{{ t.tool }}</td><td class="r">{{ t.calls }}</td><td class="r{{ ' err' if t.errors }}">{{ t.errors or 0 }}</td><td class="r">{{ (t.avg_ms or 0)|int }} ms</td></tr>{% endfor %}</tbody></table>{% else %}<p class="muted">No tool calls in this range.</p>{% endif %}</div>
+<div class="card infocard"><h2 class="sech">Where it runs</h2><dl class="kv"><div><dt>Service</dt><dd>{{ info.service or "-" }}</dd></div><div><dt>Instrumentation</dt><dd>{{ info.scope or "-" }}</dd></div></dl></div>
+
+{% else %}
+<div class="card optcard"><div class="chhead"><div><h2 class="sech">Optimize this Agent</h2><p class="muted small">We analyze this agent's recent runs for failures and improvements and suggest a prompt change when one would help. Suggestions are advisory: nothing here changes the running agent.</p></div>
+{% if can_write %}<form method="post" action="{{ self }}/optimize{{ tq }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="primarybtn">Run optimizer</button></form>{% endif %}</div>
+{% if not opts %}<div class="aempty plain dashedbox"><h2>No optimization runs yet</h2><p>Run the optimizer to review the newest runs with a model from your Gateway and get prompt suggestions.</p></div>{% endif %}
+{% for o in opts %}<div class="optrun"><div class="muted small">{{ (o.created_at * 1000000000)|when }} &middot; {{ o.model }} &middot; {{ o.runs }} runs reviewed{% if o.author %} &middot; {{ o.author }}{% endif %}</div>
+<h3>Findings</h3><pre class="optfind">{{ o.findings or "(none)" }}</pre>{% if o.suggestion %}<h3>Suggested system prompt</h3><pre class="sysprompt">{{ o.suggestion }}</pre>{% endif %}</div>{% endfor %}</div>
+{% endif %}
 </section>{% endblock %}

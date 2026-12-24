@@ -3,6 +3,7 @@ enough, exactly like the trace API; the query itself is confined by ``sqlquery``
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from urllib.parse import quote
@@ -12,7 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup
 
-from . import dashboards, dockerwatch, logs as logs_mod, metrics, rollup, sqlai, sqlquery
+from . import agents_detail, dashboards, dockerwatch, logs as logs_mod, metrics, rollup, sqlai, sqlquery
 from .integrations_catalog import BY_KEY, CATALOG, TAGS, collector_config, dashboard_panels
 from .gateway import GatewayError
 from .gateway_routes import get_gateway
@@ -111,8 +112,8 @@ def dashboard_view(request: Request, dash_id: int, theme: str = "", store: Store
 
 
 @router.get("/agents", response_class=HTMLResponse)
-def agents_page(request: Request, theme: str = "", window: str = "7d", sort: str = "runs", q: str = "", group: str = "none",
-                dir: str = "desc", view: str = "grid", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+def agents_page(request: Request, theme: str = "", window: str = "7d", sort: str = "runs", q: str = "", group: str = "provider",
+                dir: str = "desc", view: str = "grid", color: str = "tokens", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window, sort = _win(window), sort if sort in _SORTS else "runs"
     bsec = BUCKET_SECS.get(window, 3600 if window == "24h" else 86400)
     if window in ROLLUP_WINDOWS:  # a day or more: read the hourly agent rollup instead of scanning spans
@@ -133,12 +134,32 @@ def agents_page(request: Request, theme: str = "", window: str = "7d", sort: str
         r["initials"] = "".join(w[0] for w in re.split(r"[\s_\-.]+", str(r["agent"]).strip())[:2] if w).upper() or "A"
         r["ago"] = _ago(r["last_ns"])
         r["sql_link"] = "/sql?q=" + quote("SELECT start_timestamp, span_name, duration_ms, trace_id\nFROM records\nWHERE kind = 'agent' AND span_name LIKE '%" + str(r["agent"]).replace("'", "''").replace("%", "") + "%'\nORDER BY start_ns DESC")
+    icons = agents_detail.icons(store, scope.project_id)
+    color = color if color in HONEY_METRICS else "tokens"
+    vals = [_honey_value(r, color) for r in rows]
+    lo, hi = (min(vals), max(vals)) if vals else (0, 0)
+    for r, v in zip(rows, vals):
+        r["icon"] = icons.get(r["agent"]) or agents_detail.default_icon(str(r["agent"]))
+        t = (v - lo) / (hi - lo) if hi > lo else 0.0
+        r["honey"] = {"value": _short(v) if color != "cost" else f"${v:.2f}", "hue": round(120 * (1 - t)), "light": round(84 - 44 * t), "dark": t > 0.55}
     groups: dict[str, list] = {}
     for r in rows:
-        groups.setdefault((r["provider"] or "unknown") if group == "provider" else "", []).append(r)
+        groups.setdefault(PROVIDER_NAMES.get((r["provider"] or "unknown").lower(), (r["provider"] or "unknown").capitalize()) if group == "provider" else "", []).append(r)
     return templates.TemplateResponse(request, "agents.html", {
-        "theme": _theme(theme), "groups": groups, "n": len(rows), "window": window, "sort": sort, "q": q, "group": group, "window_labels": WINDOW_LABELS,
-        "dir": "asc" if dir == "asc" else "desc", "view": "list" if view == "list" else "grid", "secs": _secs})
+        "theme": _theme(theme), "groups": groups, "n": len(rows), "window": window, "sort": sort, "q": q, "group": "provider" if group == "provider" else "none",
+        "window_labels": WINDOW_LABELS, "dir": "asc" if dir == "asc" else "desc", "view": view if view in ("list", "honeycomb") else "grid", "secs": _secs,
+        "color": color, "honey_metrics": HONEY_METRICS})
+
+
+PROVIDER_NAMES = {"openai": "OpenAI", "anthropic": "Anthropic", "google": "Google", "gcp.gemini": "Google", "aws.bedrock": "AWS Bedrock", "azure.ai.openai": "Azure OpenAI",
+                  "mistral_ai": "Mistral", "groq": "Groq", "cohere": "Cohere", "deepseek": "DeepSeek", "ollama": "Ollama", "unknown": "Unknown"}
+HONEY_METRICS = {"tokens": "Tokens", "runs": "Runs", "cost": "Cost", "failed": "Errors"}
+
+
+def _honey_value(r: dict, metric: str) -> float:
+    if metric == "tokens":
+        return float((r.get("tokens_in") or 0) + (r.get("tokens_out") or 0))
+    return float(r.get(metric) or 0)
 
 
 def _agent_runs_sql(name: str) -> str:
@@ -149,28 +170,82 @@ FROM (SELECT trace_id FROM records WHERE kind = 'agent' AND coalesce(json_extrac
 JOIN traces t ON t.trace_id = a.trace_id ORDER BY t.start_ns DESC"""
 
 
+@router.post("/agents/{name:path}/icon")
+async def agent_icon(request: Request, name: str, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "member")
+    d = await read_form(request)
+    try:
+        agents_detail.set_icon(store, scope.project_id, name, d.get("icon", ""), d.get("hue", 0))
+    except agents_detail.AgentError as e:
+        raise HTTPException(e.status, str(e)) from None
+    back = d.get("back", "")
+    return RedirectResponse(back if back.startswith(scope.base + "/agents") else f"{scope.base}/agents{scope.tq}", 303)
+
+
+@router.post("/agents/{name:path}/optimize")
+async def agent_optimize(request: Request, name: str, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope), gw=Depends(get_gateway)):
+    need(scope, "member")
+    await read_form(request)
+    try:
+        names = gw.model_names(scope.project_id)
+    except GatewayError:
+        names = []
+    model = os.environ.get("OPENLOGFIRE_SQL_AI_MODEL", "").strip() or (names[0] if names else "")
+    if not model:
+        raise HTTPException(409, "add a model on the Gateway page first: the optimizer asks it to review the runs")
+
+    def complete(m, msgs):
+        try:
+            return sqlai._complete(gw, scope.project_id, m, msgs, max_tokens=1500)
+        except sqlai.SqlAiError as e:
+            raise agents_detail.AgentError(str(e), e.status) from None
+    try:
+        await run_in_threadpool(agents_detail.optimize, store, scope.project_id, name, complete, model, scope.user["email"] if scope.user else "local")
+    except agents_detail.AgentError as e:
+        raise HTTPException(e.status, str(e)) from None
+    return RedirectResponse(f"{scope.base}/agents/{quote(name)}{scope.tq}{'&' if scope.tq else '?'}tab=optimize", 303)
+
+
 @router.get("/agents/{name:path}", response_class=HTMLResponse)
-def agent_page(request: Request, name: str, theme: str = "", window: str = "7d", tab: str = "runs", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+def agent_page(request: Request, name: str, theme: str = "", window: str = "7d", tab: str = "metrics", q: str = "", page: int = 0,
+               store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
-    runs = _rows(store, scope, _agent_runs_sql(name), window)
+    tab = tab if tab in ("metrics", "runs", "info", "optimize") else "metrics"
+    runs = agents_detail.runs(store, scope.project_id, name, window)
     widened = False
     if not runs and window != "all":  # the agent exists but not in this window (a link from a longer one): look at all time
-        runs, widened, window = _rows(store, scope, _agent_runs_sql(name), "all"), True, "all"
+        runs, widened, window = agents_detail.runs(store, scope.project_id, name, "all"), True, "all"
     if not runs:
         raise HTTPException(404, "agent not found")
     n = len(runs)
-    days: dict[str, dict] = {}
-    for r in runs:
-        d = days.setdefault(time.strftime("%Y-%m-%d", time.gmtime((r["start_ns"] or 0) / 1e9)), {"day": "", "runs": 0, "cost": 0.0})
-        d["runs"] += 1
-        d["cost"] += r["cost"] or 0
-    series = [{"day": k, "runs": v["runs"], "cost": v["cost"]} for k, v in sorted(days.items())]
     stats = {"runs": n, "failed": sum(1 for r in runs if r["errors"]), "cost": sum(r["cost"] or 0 for r in runs),
              "tokens": sum((r["tokens_in"] or 0) + (r["tokens_out"] or 0) for r in runs), "avg_ms": sum(r["duration_ms"] or 0 for r in runs) / n,
-             "max_runs": max(d["runs"] for d in series)}
-    return templates.TemplateResponse(request, "agent.html", {
-        "theme": _theme(theme), "agent": name, "runs": runs[:200], "series": series, "stats": stats, "window": window, "window_labels": WINDOW_LABELS,
-        "tab": "metrics" if tab == "metrics" else "runs", "widened": widened})
+             "unpriced": sum(1 for r in runs if r["cost"] is None), "last_ns": runs[0]["start_ns"], "model": next((r["model"] for r in runs if r["model"]), None)}
+    ctx = {"theme": _theme(theme), "agent": name, "tab": tab, "window": window, "window_labels": WINDOW_LABELS, "widened": widened, "stats": stats,
+           "icon": agents_detail.icon_for(store, scope.project_id, name), "palette": agents_detail.PALETTE, "ago": _ago(stats["last_ns"]), "q": q,
+           "live_sql": agents_detail.name_match(name)}
+    if tab == "metrics":
+        bsec = BUCKET_SECS.get(window, 86400)
+        s = agents_detail.series(runs, bsec)
+        ctx["charts"] = {k: _chart(v, "latency" if k in ("cost", "cost_per_run", "latency") else "requests" if k == "runs" else "errors") for k, v in s.items()}
+    elif tab == "runs":
+        shown = runs
+        if q.strip():
+            needle = q.strip().lower()
+            shown = [r for r in runs[:300] if needle in " ".join(agents_detail.run_summary(store, scope.project_id, r).values()).lower()]
+        page = max(page, 0)
+        chunk = shown[page * agents_detail.MAX_RUNS_SHOWN:(page + 1) * agents_detail.MAX_RUNS_SHOWN]
+        for r in chunk:
+            r.update(agents_detail.run_summary(store, scope.project_id, r))
+            r["ago"] = _ago(r["start_ns"])
+        annotated = {x["trace_id"] for x in store.recent_scores(scope.project_id, "annotation", 1000)}
+        ctx.update(page_runs=chunk, total_runs=len(shown), page=page, pages=(len(shown) + agents_detail.MAX_RUNS_SHOWN - 1) // agents_detail.MAX_RUNS_SHOWN,
+                   annotated=annotated, n_annotated=sum(1 for r in runs if r["trace_id"] in annotated))
+    elif tab == "info":
+        ctx["info"] = agents_detail.info(store, scope.project_id, name, window, runs[0])
+    else:
+        ctx["opts"] = agents_detail.optimizations(store, scope.project_id, name)
+    return templates.TemplateResponse(request, "agent.html", ctx)
 
 
 ERRORS_SQL = """SELECT coalesce(json_extract(attributes, '$."exception.type"'), json_extract(attributes, '$."error.type"'), 'Error') AS etype,

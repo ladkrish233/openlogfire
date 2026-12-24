@@ -1,0 +1,48 @@
+{% extends "base.html" %}{% block title %}{{ "New type" if new else "Types" }} - Managed variables - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage">
+{% if new %}<a class="backlink" href="{{ base }}/variables/types{{ tq }}"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>Managed variables &middot; Types</a>
+<div class="ahead"><h1>New variable type</h1></div>
+<div class="card typeform"><div class="hintbox"><b>Recommended: push types from code</b><p class="muted small">You can create types here, but pushing them from your code keeps them in sync with your models.</p>
+<pre class="codeblock">import httpx
+from pydantic import BaseModel
+
+
+class FeatureConfig(BaseModel):
+    enabled: bool = False
+    max_retries: int = 3
+
+
+httpx.post("{{ request.base_url }}{{ base[1:] }}/api/variables/types",
+           headers={"Authorization": "Bearer &lt;write token&gt;"},
+           json={"types": [{"name": "FeatureConfig", "json_schema": FeatureConfig.model_json_schema()}]})</pre>
+<p class="muted small">Create a write token in <a href="{{ base }}/settings{{ tq }}">project settings</a>.</p></div>
+<form method="post" action="{{ base }}/variables/types{{ tq }}" class="stackform"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name <input name="name" required maxlength="100" pattern="[A-Za-z_][A-Za-z0-9_.]*" placeholder="MyVariableType"></label>
+<label>Description <textarea name="description" rows="3" maxlength="1000" placeholder="A description of what this type represents..."></textarea></label>
+<label>JSON Schema (optional) <textarea name="schema" rows="12" class="mono" spellcheck="false" placeholder='{"type": "object", "properties": {"enabled": {"type": "boolean"}}, "required": ["enabled"]}'></textarea></label>
+<p class="muted small">Optional JSON Schema for validating variable values. Leave empty for unvalidated types.</p>
+<div><button type="submit" class="primarybtn">Create type</button> <a class="linkbtn" href="{{ base }}/variables/types{{ tq }}">Cancel</a></div></form></div>
+{% else %}
+<div class="ahead"><h1>Managed variables</h1><span class="grow"></span><a class="docsbtn" href="https://github.com/ladkrish233/openlogfire#managed-variables" target="_blank" rel="noopener noreferrer">Docs</a>{% if can_write %}<a class="primarybtn btnlink" href="{{ base }}/variables/types/new{{ tq }}"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New type</a>{% endif %}</div>
+{% set vtab = "types" %}{% include "_variables_tabs.html" %}
+<p class="adesc">Define reusable schemas to validate variable values. Push them from your code (<code>POST {{ base }}/api/variables/types</code> with a write token), then pick one when creating a variable.</p>
+{% if rows %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Name</th><th>Schema</th><th class="r">Variables</th><th>Source</th><th>Updated</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr><td><b>{{ r.name }}</b>{% if r.description %}<div class="muted small">{{ r.description }}</div>{% endif %}</td>
+<td>{% if r.pretty %}<details><summary class="small">View schema</summary><pre class="sysprompt">{{ r.pretty }}</pre></details>{% else %}<span class="muted small">Unvalidated</span>{% endif %}</td>
+<td class="r">{{ r.n_vars }}</td><td><span class="pill">{{ "SDK" if r.source == "sdk" else "UI" }}</span></td><td class="muted small">{{ (r.updated_at * 1000000000)|when }}</td>
+<td class="r">{% if can_admin and not r.n_vars %}<form method="post" action="{{ base }}/variables/types/{{ r.name|urlencode }}/delete{{ tq }}" data-confirm="Delete type {{ r.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="linkbtn danger small">Delete</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3H3.5v10H5M11 3h1.5v10H11"/></svg><h2>No variable types yet</h2><p>Define reusable schemas to validate variable values. Push them from code, or create one here.</p></div>
+<details class="howto"><summary>How to push types from code</summary><pre class="codeblock">import httpx
+from pydantic import BaseModel
+
+
+class FeatureConfig(BaseModel):
+    enabled: bool = False
+    max_retries: int = 3
+
+
+httpx.post("{{ request.base_url }}{{ base[1:] }}/api/variables/types",
+           headers={"Authorization": "Bearer &lt;write token&gt;"},
+           json={"types": [{"name": "FeatureConfig", "json_schema": FeatureConfig.model_json_schema()}]})</pre></details></div>{% endif %}
+{% endif %}
+</section>{% endblock %}

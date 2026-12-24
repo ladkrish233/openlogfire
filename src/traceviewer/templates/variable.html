@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ v.name }} - Managed variables - {{ scope.project_name }}{% endblock %}
 {% block body %}<section class="pane agentspage">
 <p class="muted" style="margin:0 0 6px"><a href="{{ base }}/variables{{ tq }}">Managed variables</a> / {{ v.name }}</p>
-<div class="ahead"><h1>{{ v.name }}</h1><span class="pill">{{ v.kind }}</span><span class="grow"></span>
+<div class="ahead"><h1>{{ v.name }}</h1><span class="pill">{{ v.kind }}</span>{% if v.type_name %}<a class="pill" href="{{ base }}/variables/types{{ tq }}" title="Values are checked against this type">{{ v.type_name }}</a>{% endif %}<span class="grow"></span>
 {% if can_admin %}<form method="post" action="{{ base }}/variables/{{ v.name|urlencode }}/delete{{ tq }}" class="inline" data-confirm="Delete this variable and all its versions?"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="dangerbtn">Delete</button></form>{% endif %}</div>
 {% if v.description %}<p class="adesc">{{ v.description }}</p>{% endif %}
 <p class="muted small">Live: <b>v{{ v.live_version }}</b>{% if v.rollout_pct %} · rolling out <b>v{{ v.candidate_version }}</b> to {{ v.rollout_pct }}% of keys{% endif %} · read it with <code>GET {{ base }}/api/variables/{{ v.name }}?key=&lt;user id&gt;</code></p>

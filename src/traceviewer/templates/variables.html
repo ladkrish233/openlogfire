@@ -1,10 +1,12 @@
 {% extends "base.html" %}{% block title %}Managed variables - {{ scope.project_name }}{% endblock %}
 {% block body %}<section class="pane agentspage">
-<div class="ahead"><h1>Managed variables</h1><span class="grow"></span>{% if can_write %}<button type="button" class="primarybtn" data-toggle="#new-var"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New variable</button>{% endif %}</div>
+<div class="ahead"><h1>Managed variables</h1><span class="grow"></span><a class="docsbtn" href="https://github.com/ladkrish233/openlogfire#managed-variables" target="_blank" rel="noopener noreferrer">Docs</a>{% if can_write %}<button type="button" class="primarybtn" data-toggle="#new-var"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New variable</button>{% endif %}</div>
+{% set vtab = "variables" %}{% include "_variables_tabs.html" %}
 <p class="adesc">Variables let you manage dynamic configuration such as prompts, feature flags and other values, with versioning and rollout controls. Apps read one with <code>GET {{ base }}/api/variables/&lt;name&gt;?key=&lt;user id&gt;</code> and a read token.</p>
 {% if can_write %}<form method="post" action="{{ base }}/variables{{ tq }}" class="card panelform sloform" id="new-var" hidden><input type="hidden" name="csrf" value="{{ csrf }}">
 <label>Name <input name="name" required maxlength="100" pattern="[A-Za-z0-9_.\-]+" placeholder="checkout.new_flow"></label>
 <label>Type <select name="kind">{% for k in kinds %}<option>{{ k }}</option>{% endfor %}</select></label>
+<label>Schema <select name="type_name"><option value="">None</option>{% for ty in types %}<option value="{{ ty.name }}">{{ ty.name }}</option>{% endfor %}</select></label>
 <label class="grow">Value <input name="value" placeholder='e.g. true, 0.2, "hello" or {"k": 1}'></label>
 <label class="grow">Description <input name="description" maxlength="500"></label>
 <button type="submit" class="primarybtn">Create</button></form>{% endif %}

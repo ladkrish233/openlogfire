@@ -10,7 +10,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from . import variables
 from .api import get_store
-from .auth import Scope, need, read_form, resolve_scope, ui_scope
+from .api import json_body
+from .auth import Scope, need, read_form, resolve_scope, ui_scope, writer_scope
 from .store import Store
 from .tenancy import role_at_least
 from .ui import _theme, templates
@@ -39,15 +40,63 @@ def _call(fn, *a):
 @router.get("/variables", response_class=HTMLResponse)
 def variables_page(request: Request, theme: str = "", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     rows = [r for r in variables.list_all(store, scope.project_id) if not q or q.lower() in r["name"].lower()]
-    return templates.TemplateResponse(request, "variables.html", {"theme": _theme(theme), "rows": rows, "q": q, "kinds": variables.KINDS})
+    return templates.TemplateResponse(request, "variables.html", {"theme": _theme(theme), "rows": rows, "q": q, "kinds": variables.KINDS,
+                                                                  "types": variables.list_types(store, scope.project_id)})
 
 
 @router.post("/variables")
 async def create_variable(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     need(scope, "member")
     d = await read_form(request)
-    v = _call(variables.create, store, scope.project_id, d.get("name"), d.get("kind"), d.get("value", ""), d.get("description", ""), _who(scope))
+    v = _call(variables.create, store, scope.project_id, d.get("name"), d.get("kind"), d.get("value", ""), d.get("description", ""), _who(scope), d.get("type_name", ""))
     return _back(scope, v["name"])
+
+
+# -- Types: reusable JSON schemas (registered before /variables/{name} so "types" is not taken for a variable) --
+@router.get("/variables/types", response_class=HTMLResponse)
+def types_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    rows = variables.list_types(store, scope.project_id)
+    for r in rows:
+        r["pretty"] = json.dumps(json.loads(r["schema"]), indent=2) if r["schema"] else ""
+    return templates.TemplateResponse(request, "variable_types.html", {"theme": _theme(theme), "rows": rows, "new": False,
+                                                                       "can_admin": role_at_least(scope.role, "admin")})
+
+
+@router.get("/variables/types/new", response_class=HTMLResponse)
+def new_type_page(request: Request, theme: str = "", scope: Scope = Depends(ui_scope)):
+    need(scope, "member")
+    return templates.TemplateResponse(request, "variable_types.html", {"theme": _theme(theme), "rows": [], "new": True})
+
+
+@router.post("/variables/types")
+async def create_type(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "member")
+    d = await read_form(request)
+    _call(variables.save_type, store, scope.project_id, d.get("name"), d.get("description", ""), d.get("schema", ""))
+    return RedirectResponse(f"{scope.base}/variables/types{scope.tq}", 303)
+
+
+@router.post("/variables/types/{name}/delete")
+async def delete_type(request: Request, name: str, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "admin")
+    await read_form(request)
+    if not _call(variables.delete_type, store, scope.project_id, name):
+        raise HTTPException(404, "type not found")
+    return RedirectResponse(f"{scope.base}/variables/types{scope.tq}", 303)
+
+
+@router.post("/api/variables/types")
+async def push_types(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    """For code: ``{"types": [{"name", "description", "json_schema"}]}`` creates or updates each type (a write token works),
+    e.g. from Pydantic: ``{"name": M.__name__, "json_schema": M.model_json_schema()}``."""
+    need(scope, "member")
+    b = await json_body(request)
+    items = b.get("types") if isinstance(b.get("types"), list) else [b]
+    if not items or len(items) > 100:
+        raise HTTPException(422, "send 1-100 types")
+    saved = [_call(variables.save_type, store, scope.project_id, t.get("name"), t.get("description", ""), t.get("json_schema", t.get("schema")), "sdk", True)
+             for t in items if isinstance(t, dict)]
+    return {"types": [t["name"] for t in saved]}
 
 
 @router.get("/variables/{name}", response_class=HTMLResponse)

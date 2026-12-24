@@ -330,6 +330,17 @@ CREATE TABLE IF NOT EXISTS mvars (
     created_at INTEGER NOT NULL,
     UNIQUE (project_id, name)
 );
+CREATE TABLE IF NOT EXISTS mvar_types (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    schema TEXT,
+    source TEXT NOT NULL DEFAULT 'ui',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (project_id, name)
+);
 CREATE TABLE IF NOT EXISTS mvar_versions (
     id INTEGER PRIMARY KEY,
     var_id INTEGER NOT NULL,
@@ -685,6 +696,11 @@ class Store:
                         self._reg.execute(f"ALTER TABLE alert_rules ADD COLUMN {col} {ddl}")
                     except sqlite3.OperationalError:  # another opener added it first
                         pass
+            if "type_name" not in {r[1] for r in self._reg.execute("PRAGMA table_info(mvars)")}:
+                try:
+                    self._reg.execute("ALTER TABLE mvars ADD COLUMN type_name TEXT")
+                except sqlite3.OperationalError:  # another opener added it first
+                    pass
             if "kind" not in {r[1] for r in self._reg.execute("PRAGMA table_info(webhooks)")}:
                 try:
                     self._reg.execute("ALTER TABLE webhooks ADD COLUMN kind TEXT NOT NULL DEFAULT 'webhook'")
@@ -1400,7 +1416,7 @@ class Store:
             c.execute("DELETE FROM mvars WHERE project_id = ?", (project_id,))
             for t in ("prompt_versions", "prompt_labels"):
                 c.execute(f"DELETE FROM {t} WHERE prompt_id IN (SELECT id FROM prompts WHERE project_id = ?)", (project_id,))
-            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos", "rum_events", "frontend_apps", "sandbox_runs", "sandbox_projects", "agent_icons", "agent_optimizations", "project_retention"):
+            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos", "rum_events", "frontend_apps", "sandbox_runs", "sandbox_projects", "agent_icons", "agent_optimizations", "mvar_types", "project_retention"):
                 c.execute(f"DELETE FROM {t} WHERE project_id = ?", (project_id,))
 
     def cleanup(self, retention_days: int | None = None, max_bytes: int | None = None, now_ms: int | None = None,

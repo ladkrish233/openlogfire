@@ -47,18 +47,21 @@ def _var(c, project_id: int, name: str):
     return c.execute("SELECT * FROM mvars WHERE project_id = ? AND name = ?", (project_id, name)).fetchone()
 
 
-def create(store: Store, project_id: int, name, kind, value, description: str = "", author: str | None = None) -> dict:
+def create(store: Store, project_id: int, name, kind, value, description: str = "", author: str | None = None, type_name: str = "") -> dict:
     name = str(name or "").strip()
-    if not _NAME.match(name):
-        raise VariableError("a name of 1-100 letters, digits, dot, dash or underscore is required")
+    if not _NAME.match(name) or name == "types":  # /variables/types is the Types tab
+        raise VariableError("a name of 1-100 letters, digits, dot, dash or underscore is required (and not 'types')")
     if kind not in KINDS:
         raise VariableError(f"kind must be one of {', '.join(KINDS)}")
     text, now = _value(kind, value), int(time.time())
+    type_name = str(type_name or "").strip() or None
     with store.catalog() as c:
         if _var(c, project_id, name):
             raise VariableError("a variable with that name already exists")
-        vid = c.execute("INSERT INTO mvars (project_id, name, kind, description, live_version, created_at) VALUES (?, ?, ?, ?, 1, ?)",
-                        (project_id, name, kind, str(description or "")[:500], now)).lastrowid
+        if type_name:
+            _check_type(c, project_id, type_name, text)
+        vid = c.execute("INSERT INTO mvars (project_id, name, kind, description, live_version, created_at, type_name) VALUES (?, ?, ?, ?, 1, ?, ?)",
+                        (project_id, name, kind, str(description or "")[:500], now, type_name)).lastrowid
         c.execute("INSERT INTO mvar_versions (var_id, version, value, author, created_at) VALUES (?, 1, ?, ?, ?)", (vid, text, author, now))
     return get(store, project_id, name)
 
@@ -68,9 +71,12 @@ def add_version(store: Store, project_id: int, name: str, value, author: str | N
         v = _var(c, project_id, name)
         if v is None:
             return None
+        text = _value(v["kind"], value)
+        if v["type_name"]:
+            _check_type(c, project_id, v["type_name"], text)
         n = c.execute("SELECT coalesce(max(version), 0) + 1 FROM mvar_versions WHERE var_id = ?", (v["id"],)).fetchone()[0]
         c.execute("INSERT INTO mvar_versions (var_id, version, value, author, created_at) VALUES (?, ?, ?, ?, ?)",
-                  (v["id"], n, _value(v["kind"], value), author, int(time.time())))
+                  (v["id"], n, text, author, int(time.time())))
     return get(store, project_id, name)
 
 
@@ -145,3 +151,138 @@ def resolve(store: Store, project_id: int, name: str, key: str = "") -> dict | N
     use = v["candidate_version"] if v["candidate_version"] and v["rollout_pct"] and key and bucket(name, key) < v["rollout_pct"] else v["live_version"]
     row = next(x for x in v["versions"] if x["version"] == use)
     return {"name": name, "kind": v["kind"], "value": json.loads(row["value"]), "version": use}
+
+
+# -- types: reusable JSON schemas that values are checked against ---------------------------------------
+_TYPE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,99}$")
+MAX_SCHEMA = 50_000
+
+
+def _check_type(c, project_id: int, type_name: str, value_text: str) -> None:
+    t = c.execute("SELECT schema FROM mvar_types WHERE project_id = ? AND name = ?", (project_id, type_name)).fetchone()
+    if t is None:
+        raise VariableError(f"no type named {type_name}")
+    if t["schema"]:
+        errs = validate(json.loads(value_text), json.loads(t["schema"]))
+        if errs:
+            raise VariableError(f"the value does not match type {type_name}: " + "; ".join(errs[:3]))
+
+
+def save_type(store: Store, project_id: int, name, description="", schema=None, source: str = "ui", replace: bool = False) -> dict:
+    """Create (or, with ``replace``, update: the SDK push) a type. ``schema`` is a JSON Schema as text or a dict, or empty."""
+    name = str(name or "").strip()
+    if not _TYPE_NAME.match(name):
+        raise VariableError("a type name starts with a letter or underscore and has up to 100 letters, digits, dots or underscores")
+    if isinstance(schema, str):
+        schema = schema.strip()
+        try:
+            schema = json.loads(schema) if schema else None
+        except ValueError:
+            raise VariableError("the JSON Schema is not valid JSON") from None
+    if schema is not None and not isinstance(schema, dict):
+        raise VariableError("a JSON Schema is an object")
+    text = json.dumps(schema) if schema is not None else None
+    if text and len(text) > MAX_SCHEMA:
+        raise VariableError("the JSON Schema is too large")
+    now = int(time.time())
+    with store.catalog() as c:
+        have = c.execute("SELECT id FROM mvar_types WHERE project_id = ? AND name = ?", (project_id, name)).fetchone()
+        if have and not replace:
+            raise VariableError("a type with that name already exists")
+        if have:
+            c.execute("UPDATE mvar_types SET description = ?, schema = ?, source = ?, updated_at = ? WHERE id = ?", (str(description or "")[:1000], text, source, now, have["id"]))
+        else:
+            c.execute("INSERT INTO mvar_types (project_id, name, description, schema, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                      (project_id, name, str(description or "")[:1000], text, source, now, now))
+    return get_type(store, project_id, name)
+
+
+def get_type(store: Store, project_id: int, name: str) -> dict | None:
+    with store.catalog() as c:
+        r = c.execute("SELECT t.*, (SELECT count(*) FROM mvars m WHERE m.project_id = t.project_id AND m.type_name = t.name) AS n_vars "
+                      "FROM mvar_types t WHERE project_id = ? AND name = ?", (project_id, name)).fetchone()
+    return dict(r) if r else None
+
+
+def list_types(store: Store, project_id: int) -> list[dict]:
+    with store.catalog() as c:
+        return [dict(r) for r in c.execute("SELECT t.*, (SELECT count(*) FROM mvars m WHERE m.project_id = t.project_id AND m.type_name = t.name) AS n_vars "
+                                           "FROM mvar_types t WHERE project_id = ? ORDER BY name", (project_id,))]
+
+
+def delete_type(store: Store, project_id: int, name: str) -> bool:
+    with store.catalog() as c:
+        if c.execute("SELECT 1 FROM mvars WHERE project_id = ? AND type_name = ?", (project_id, name)).fetchone():
+            raise VariableError("variables still use this type; delete or change them first")
+        return c.execute("DELETE FROM mvar_types WHERE project_id = ? AND name = ?", (project_id, name)).rowcount > 0
+
+
+_JSON_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
+
+
+def validate(value, schema: dict, path: str = "$") -> list[str]:
+    """The common JSON Schema keywords (what Pydantic models emit): type, enum, const, properties, required,
+    additionalProperties, items, min/max, minLength/maxLength, pattern, anyOf, $defs/$ref (local).
+    shortcut: not a full JSON Schema implementation (no oneOf/allOf/formats); add the jsonschema package if users need them."""
+    return _validate(value, schema, path, schema)
+
+
+def _validate(value, schema, path, root) -> list[str]:
+    if not isinstance(schema, dict):
+        return []
+    if "$ref" in schema:
+        ref = schema["$ref"]
+        if not ref.startswith("#/"):
+            return []
+        target = root
+        for part in ref[2:].split("/"):
+            target = target.get(part, {}) if isinstance(target, dict) else {}
+        return _validate(value, target, path, root)
+    if "anyOf" in schema:
+        if all(_validate(value, s, path, root) for s in schema["anyOf"]):
+            return [f"{path} matches none of the allowed shapes"]
+    errs: list[str] = []
+    t = schema.get("type")
+    if t:
+        types = t if isinstance(t, list) else [t]
+        ok = any((isinstance(value, (int, float)) and not isinstance(value, bool)) if x == "number" else
+                 (isinstance(value, int) and not isinstance(value, bool)) if x == "integer" else
+                 isinstance(value, _JSON_TYPES.get(x, object)) for x in types)
+        if not ok:
+            return [f"{path} should be {' or '.join(types)}"]
+    if "enum" in schema and value not in schema["enum"]:
+        errs.append(f"{path} should be one of {schema['enum']}")
+    if "const" in schema and value != schema["const"]:
+        errs.append(f"{path} should be {schema['const']!r}")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            errs.append(f"{path} should be at least {schema['minimum']}")
+        if "maximum" in schema and value > schema["maximum"]:
+            errs.append(f"{path} should be at most {schema['maximum']}")
+    if isinstance(value, str):
+        if "minLength" in schema and len(value) < schema["minLength"]:
+            errs.append(f"{path} should have at least {schema['minLength']} characters")
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            errs.append(f"{path} should have at most {schema['maxLength']} characters")
+        if "pattern" in schema:
+            try:
+                if not re.search(schema["pattern"], value):
+                    errs.append(f"{path} should match {schema['pattern']}")
+            except re.error:
+                pass
+    if isinstance(value, dict):
+        props = schema.get("properties") or {}
+        for k in schema.get("required") or []:
+            if k not in value:
+                errs.append(f"{path}.{k} is required")
+        for k, v in value.items():
+            if k in props:
+                errs += _validate(v, props[k], f"{path}.{k}", root)
+            elif schema.get("additionalProperties") is False:
+                errs.append(f"{path}.{k} is not allowed")
+            elif isinstance(schema.get("additionalProperties"), dict):
+                errs += _validate(v, schema["additionalProperties"], f"{path}.{k}", root)
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        for i, v in enumerate(value):
+            errs += _validate(v, schema["items"], f"{path}[{i}]", root)
+    return errs

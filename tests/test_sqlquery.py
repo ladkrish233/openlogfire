@@ -444,3 +444,34 @@ def test_logs_page_columns_timeline_shift_and_ai_summary(srv):
     assert a.post("/o/acme/p/app/api/logs/summarize", json={"window": "5m", "q": "nothing-matches"}).status_code == 404
     msgs = logs_mod.summarize_prompt(logs_mod.query(srv.store, srv.pid, "all", "", "", now - 60 * 10**9))
     assert "payment provider returned 502" in msgs[1]["content"] and "ERROR" in msgs[1]["content"]
+
+
+def test_variable_types_validate_values_and_sdk_push(srv):
+    """Managed variables Types like Logfire: reusable JSON schemas, pushed from code (write token) or made in the UI; a variable
+    with a type rejects values that do not match it, on create and on every new version."""
+    from traceviewer import variables as V
+    schema = {"type": "object", "properties": {"enabled": {"type": "boolean"}, "max_retries": {"type": "integer", "minimum": 0}}, "required": ["enabled"],
+              "additionalProperties": False}
+    assert V.validate({"enabled": True, "max_retries": 3}, schema) == []
+    assert V.validate({"max_retries": -1, "x": 1}, schema) == ["$.enabled is required", "$.max_retries should be at least 0", "$.x is not allowed"]
+    assert V.validate([1, "a"], {"type": "array", "items": {"type": "integer"}}) == ["$[1] should be integer"]
+    assert V.validate({"m": {"n": "s"}}, {"$defs": {"N": {"type": "integer"}}, "properties": {"m": {"properties": {"n": {"$ref": "#/$defs/N"}}}}}) == ["$.m.n should be integer"]
+    assert V.validate(None, {"anyOf": [{"type": "string"}, {"type": "null"}]}) == []
+    tok = srv.acc.create_token(srv.pid, "write")[1]
+    r = srv.client().post("/o/acme/p/app/api/variables/types", json={"types": [{"name": "FeatureConfig", "json_schema": schema}]}, headers={"authorization": f"Bearer {tok}"})
+    assert r.status_code == 200 and r.json() == {"types": ["FeatureConfig"]}
+    a = srv.login("a@x.io")
+    page = a.get("/o/acme/p/app/variables/types").text
+    assert "FeatureConfig" in page and "SDK" in page and "View schema" in page and "New type" in page
+    assert "FeatureConfig" in a.get("/o/acme/p/app/variables").text  # offered in the create form
+    form = lambda path, **d: a.post(path, data={"csrf": csrf_of(a.get("/account").text), **d})
+    assert form("/o/acme/p/app/variables", name="flags", kind="json", value='{"enabled": "yes"}', type_name="FeatureConfig").status_code == 422
+    assert form("/o/acme/p/app/variables", name="flags", kind="json", value='{"enabled": true}', type_name="FeatureConfig").status_code == 303
+    assert form("/o/acme/p/app/variables/flags/versions", value='{"enabled": true, "extra": 1}').status_code == 422
+    assert form("/o/acme/p/app/variables/flags/versions", value='{"enabled": false, "max_retries": 2}').status_code == 303
+    assert form("/o/acme/p/app/variables", name="types", kind="string", value="x").status_code == 422  # the Types tab owns that path
+    assert form("/o/acme/p/app/variables/types", name="Free", schema="").status_code == 303
+    assert form("/o/acme/p/app/variables/types", name="Bad", schema="{not json").status_code == 422
+    assert form("/o/acme/p/app/variables/types/FeatureConfig/delete").status_code == 422  # still used by "flags"
+    assert form("/o/acme/p/app/variables/types/Free/delete").status_code == 303
+    assert "New variable type" in a.get("/o/acme/p/app/variables/types/new").text

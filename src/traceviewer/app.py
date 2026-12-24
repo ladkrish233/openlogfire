@@ -26,7 +26,7 @@ from .config import Config, load_config
 from .ingest import DecodeError, Ingestor, TooLarge, decode_request, inflate
 from .store import Store
 from .tenancy import Conflict
-from . import logs as logs_mod, metrics, rum, security
+from . import logs as logs_mod, metrics, replay, rum, security
 from .scheduler import Scheduler
 from . import audit, crypto, gateway_models
 from .experiment_routes import router as experiment_router
@@ -121,6 +121,58 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
         return Response(status_code=204, headers=_cors(origin))
 
     router.add_api_route("/v1/browser", _browser, methods=["POST", "OPTIONS"])
+
+    async def _body(request: Request, limit: int) -> bytes | None:
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > limit:
+                return None
+        return bytes(body)
+
+    async def _csp(request: Request) -> Response:
+        """CSP violation reports (report-uri / report-to) for a Frontend application, keyed by its public token."""
+        origin = request.headers.get("origin")
+        if request.method == "OPTIONS":
+            return Response(status_code=204, headers=_cors(origin))
+        app_row = await run_in_threadpool(rum.app_for_token, ingest.db_path, request.query_params.get("token", ""))
+        if app_row is None:
+            return Response("unknown browser token", status_code=401, headers=_cors(origin))
+        if origin and not rum.origin_allowed(app_row, origin):
+            return Response("origin not allowed for this application", status_code=403, headers=_cors(origin))
+        body = await _body(request, 256_000)
+        if body is None:
+            return Response("request too large", status_code=413, headers=_cors(origin))
+        try:
+            rows = rum.csp_rows(body)
+        except ValueError:
+            return Response("body must be a CSP report", status_code=400, headers=_cors(origin))
+        await run_in_threadpool(rum.store_events, ingest.db_path, app_row, rows)
+        return Response(status_code=204, headers=_cors(origin))
+
+    router.add_api_route("/v1/csp", _csp, methods=["POST", "OPTIONS"])
+
+    async def _replay(request: Request) -> Response:
+        """Session replay uploads from the browser script (data-replay). Same token and origin rules as /v1/browser."""
+        origin = request.headers.get("origin")
+        if request.method == "OPTIONS":
+            return Response(status_code=204, headers=_cors(origin))
+        app_row = await run_in_threadpool(rum.app_for_token, ingest.db_path, request.query_params.get("token", ""))
+        if app_row is None:
+            return Response("unknown browser token", status_code=401, headers=_cors(origin))
+        if not rum.origin_allowed(app_row, origin):
+            return Response("origin not allowed for this application", status_code=403, headers=_cors(origin))
+        body = await _body(request, replay.MAX_BODY)
+        if body is None:
+            return Response("request too large", status_code=413, headers=_cors(origin))
+        try:
+            session, ua, rows = replay.clean(json.loads(body or b"{}"))
+        except (ValueError, replay.ReplayError):
+            return Response("body must be {session, events}", status_code=400, headers=_cors(origin))
+        await run_in_threadpool(replay.store, ingest.db_path, app_row, session, ua, rows)
+        return Response(status_code=204, headers=_cors(origin))
+
+    router.add_api_route("/v1/replay", _replay, methods=["POST", "OPTIONS"])
     async def _logs(request: Request) -> Response:
         return await _accept_and_drop(request, "logs")
 

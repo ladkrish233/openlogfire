@@ -60,7 +60,9 @@ def install(app: FastAPI, config: Config, browser: bool = True) -> None:
             h.setdefault("Strict-Transport-Security", "max-age=31536000")
         if "text/html" in h.get("content-type", ""):
             existing = h.get("Content-Security-Policy", "")
-            if existing.startswith("frame-ancestors"):  # the embed route decides who may frame it
+            if existing.startswith("frame-ancestors") and "default-src" in existing:  # a complete policy of its own (replay frames)
+                pass
+            elif existing.startswith("frame-ancestors"):  # the embed route decides who may frame it
                 h["Content-Security-Policy"] = existing.rstrip("; ") + "; " + CSP
             elif not existing:
                 h["Content-Security-Policy"] = "frame-ancestors 'none'; " + CSP

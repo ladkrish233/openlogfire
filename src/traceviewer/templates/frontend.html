@@ -16,7 +16,7 @@
 <h2>No frontend applications yet</h2><p>Create an application, then add its restricted token and the browser script to start sending telemetry.</p>
 <ol class="steps"><li>Create a frontend application for the browser app your users load.</li><li>Add the browser script with its restricted public token.</li><li>Reload the app to send page loads, Core Web Vitals, requests and errors.</li></ol></div></div>
 {% else %}
-<nav class="utabs" aria-label="Frontend">{% for t, l in [("overview", "Overview"), ("vitals", "Web Vitals"), ("requests", "Requests"), ("errors", "Errors")] %}<a href="{{ base }}/frontend{{ q }}tab={{ t }}&amp;app={{ app }}&amp;window={{ window }}"{% if tab == t %} aria-current="page" class="on"{% endif %}>{{ l }}</a>{% endfor %}</nav>
+<nav class="utabs" aria-label="Frontend">{% for t, l in [("overview", "Overview"), ("vitals", "Web Vitals"), ("requests", "Requests"), ("errors", "Errors"), ("security", "Security"), ("replays", "Session replays")] %}<a href="{{ base }}/frontend{{ q }}tab={{ t }}&amp;app={{ app }}&amp;window={{ window }}"{% if tab == t %} aria-current="page" class="on"{% endif %}>{{ l }}</a>{% endfor %}</nav>
 {% if tab == "overview" %}
 <div class="statrow four"><div class="card stat"><span class="muted">Page loads</span><b>{{ d.pages }}</b></div><div class="card stat"><span class="muted">Sessions</span><b>{{ d.sessions }}</b></div>
 <div class="card stat"><span class="muted">Errors</span><b class="{{ 'err' if d.errors }}">{{ d.errors }}</b></div>{% set l = d.vitals|selectattr("name", "equalto", "LCP")|first %}<div class="card stat"><span class="muted">LCP p75</span><b>{{ vital("LCP", l.p75) }}</b><small class="vr {{ l.rating|replace(' ', '-') }}">{{ l.rating }}</small></div></div>
@@ -28,6 +28,36 @@
 {% if d.req_rows %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Request</th><th class="r">Calls</th><th class="r">Failed</th><th class="r">p75</th></tr></thead><tbody>
 {% for r in d.req_rows %}<tr><td class="mono">{{ r.key }}</td><td class="r">{{ r.n }}</td><td class="r{{ ' err' if r.fail_pct }}">{{ "%.0f"|format(r.fail_pct) }}%</td><td class="r">{{ ms(r.p75) }}</td></tr>{% endfor %}</tbody></table></div>
 {% else %}<div class="tcard"><div class="aempty plain"><h2>No requests in this range</h2><p>fetch() calls made by your pages appear here.</p></div></div>{% endif %}
+{% elif tab == "security" %}
+<div class="cspgrid"><div><p class="eyebrow"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l5 2v4c0 3.2-2.2 5.6-5 7-2.8-1.4-5-3.8-5-7v-4z"/></svg>Content Security Policy</p>
+<h2 class="bigh">See every resource your policy blocks</h2>
+<p class="adesc">Browsers send a report each time your policy blocks or would block a script, image, frame, or connection. Send the reports here. Then test a stricter policy in report-only mode before you enforce it.</p>
+<div class="card tokcard"><b>Frontend application token</b><p class="muted small">Reports land under this application, beside its page loads and errors.</p><code class="mono small">{{ report_url }}</code></div>
+<ol class="steps"><li>Add the two headers for your framework. <code>Content-Security-Policy-Report-Only</code> blocks nothing and leaves your current policy as it is.</li>
+<li>To see what your enforced policy blocks, add the same <code>report-uri</code> and <code>report-to</code> directives to its <code>Content-Security-Policy</code> header.</li>
+<li>Load the page from an <code>https://</code> address. Chrome and Edge send no report from an <code>http://</code> page, <code>http://localhost</code> included.</li>
+<li>To enforce the policy, add each source you want to keep to it. When the reports stop, rename the header to <code>Content-Security-Policy</code>.</li></ol>
+<div class="fwgrid">{% for f in frameworks %}<a class="fwbtn{{ ' on' if f == fw }}" href="{{ base }}/frontend{{ q }}tab=security&amp;app={{ app }}&amp;window={{ window }}&amp;fw={{ f|urlencode }}">{{ f }}</a>{% endfor %}</div>
+<div class="cfgblk"><button type="button" class="pgact" data-copy="cspsnip">Copy</button><pre id="cspsnip">{{ snippet }}</pre></div>
+{% if not csp.rows %}<div class="waitbox"><i class="livedot on"></i><div><b>Waiting for CSP reports...</b><div class="muted small">Deploy the headers, then load a page that breaks the policy.</div></div></div>{% endif %}
+<details class="howto"><summary>Report URL options</summary><p class="muted small"><code>report-uri</code> (all browsers) posts <code>application/csp-report</code>; <code>report-to</code> with <code>Reporting-Endpoints</code> (Chromium) posts <code>application/reports+json</code>. Both go to the same URL. Query strings in blocked URLs are dropped before storing.</p></details></div>
+<div>{% if csp.rows %}<div class="card cspcard"><div class="chhead"><b>{{ csp.total }} report{{ "" if csp.total == 1 else "s" }}</b><span class="muted small">{{ window_labels[window] }}</span></div>
+{% for p in csp.policies %}<div class="mono small cspol">{{ p|truncate(140, true) }}</div>{% endfor %}
+<table class="grid csptable"><thead><tr><th>Directive / blocked</th><th class="r">Reports</th><th>Mode</th></tr></thead><tbody>
+{% for r in csp.rows %}<tr><td><b class="mono">{{ r.directive }}</b><div class="muted small mono brk">{{ r.blocked }}</div>{% if r.sample %}<div class="muted small mono brk">{{ r.sample }}</div>{% endif %}<div class="muted small">on {{ r.pages|join(", ") }}{% if r.n_pages > 5 %} +{{ r.n_pages - 5 }}{% endif %}</div></td>
+<td class="r">{{ r.n }}<div class="muted small nowrap">{{ r.last_ns|when }}</div></td><td><span class="pill nowrap{{ ' bad' if r.disposition == 'enforce' else ' info' }}">{{ "Blocked" if r.disposition == "enforce" else "Would block" }}</span></td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="card cspcard"><p class="muted small">Example reports</p><div class="cspex"><div class="chhead"><span class="mono">default-src 'self'</span><span class="seg mini"><b>Report-only</b><span>Enforce</span></span></div>
+{% for d_, u, n in [("script-src", "https://cdn.analytics.example", 412), ("img-src", "https://pixel.ads.example", 168), ("connect-src", "wss://chat.vendor.example", 37), ("frame-src", "https://embed.video.example", 9)] %}<div class="cspexrow"><div><div class="mono">{{ d_ }}</div><div class="muted small">{{ u }}</div></div><span class="muted small">{{ n }} reports</span><span class="pill info">Would block</span></div>{% endfor %}
+<p class="muted small">This policy blocks nothing and sends a report for each resource. Another policy on the page can still block it.</p></div></div>{% endif %}</div></div>
+{% elif tab == "replays" %}
+<form method="get" action="{{ base }}/frontend{{ tq }}" class="atool">{% if scope.token %}<input type="hidden" name="token" value="{{ scope.token }}">{% endif %}<input type="hidden" name="tab" value="replays"><input type="hidden" name="app" value="{{ app }}"><input type="hidden" name="window" value="{{ window }}">
+<label class="asearch"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input type="search" name="q" value="{{ q }}" data-slash placeholder="Search session replays" aria-label="Search session replays"></label></form>
+<p class="muted small">Showing {{ replays|length }} replay{{ "" if replays|length == 1 else "s" }}</p>
+{% if replays %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Session</th><th>First page</th><th>Application</th><th class="r">Duration</th><th class="r">Clicks</th><th class="r">Errors</th><th>Started</th></tr></thead><tbody>
+{% for r in replays %}<tr><td><a href="{{ base }}/frontend/replays/{{ r.session|urlencode }}{{ tq }}"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg> <span class="mono">{{ r.session }}</span></a><div class="muted small">{{ r.user_agent|truncate(60, true) }}</div></td>
+<td class="mono small">{{ r.url|truncate(60, true) }}</td><td>{{ r.app_name or "-" }}</td><td class="r">{{ "%d:%02d"|format(((r.dur_ms or 0) // 60000), ((r.dur_ms or 0) // 1000) % 60) }}</td><td class="r">{{ r.n_clicks }}</td><td class="r{{ ' err' if r.n_errors }}">{{ r.n_errors }}</td><td class="muted small">{{ r.started_ns|when }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard"><div class="aempty plain"><h2>No replays in this time range</h2><p>Try another time range, or turn on session replay for a frontend application.</p>
+<ol class="steps"><li>Choose the frontend application that should record sessions.</li><li>Add <code>data-replay="on"</code> to its script tag (inputs are always masked; add <code>data-olf-mask</code> to hide text, <code>data-olf-block</code> to leave an element out).</li><li>Reload the app and interact with it for at least ten seconds.</li></ol></div></div>{% endif %}
 {% else %}
 {% if d.err_rows %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Error</th><th class="r">Count</th><th class="r">Pages</th></tr></thead><tbody>
 {% for e in d.err_rows %}<tr><td><b>{{ e.message }}</b>{% if e.stack %}<details><summary class="muted small">Stack</summary><pre class="mono small varval">{{ e.stack }}</pre></details>{% endif %}</td><td class="r err">{{ e.n }}</td><td class="r">{{ e.pages }}</td></tr>{% endfor %}</tbody></table></div>
@@ -35,7 +65,7 @@
 {% endif %}
 <h2 class="sech" style="margin-top:22px">Applications</h2>
 <div class="tcard"><table class="grid llmtable"><thead><tr><th>Application</th><th>Snippet (paste into your pages)</th><th></th></tr></thead><tbody>
-{% for a in apps %}<tr><td><b>{{ a.name }}</b><div class="muted small">{{ a.origins or "any origin" }}</div></td><td><pre class="mono small varval">&lt;script src="{{ script }}" data-endpoint="{{ endpoint }}" data-token="{{ a.token }}" defer&gt;&lt;/script&gt;</pre></td>
+{% for a in apps %}<tr><td><b>{{ a.name }}</b><div class="muted small">{{ a.origins or "any origin" }}</div></td><td><pre class="mono small varval">&lt;script src="{{ script }}" data-endpoint="{{ endpoint }}" data-token="{{ a.token }}" data-replay="on" defer&gt;&lt;/script&gt;</pre></td>
 <td class="r">{% if can_admin %}<form method="post" action="{{ base }}/frontend/apps/{{ a.id }}/delete{{ tq }}" class="inline" data-confirm="Delete this application and its data?"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="linkbtn">Delete</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
 <p class="muted small">The token is public: it can only send browser events for its application. Set allowed origins so other sites cannot use it.</p>
 {% endif %}

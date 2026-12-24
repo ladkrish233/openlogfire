@@ -1,7 +1,9 @@
 /* openlogfire browser monitoring. Add to your pages:
  *   <script src="https://YOUR-VIEWER/static/olf-browser.js" data-endpoint="https://YOUR-INGEST/v1/browser" data-token="olf_pub_..." defer></script>
  * Sends page loads, Core Web Vitals (LCP, INP, CLS, FCP, TTFB), JavaScript errors and fetch() calls. URLs are sent without their
- * query string or fragment, so tokens in them stay in the browser. No cookies, no dependencies. */
+ * query string or fragment, so tokens in them stay in the browser. No cookies, no dependencies.
+ * Add data-replay="on" to record session replays: DOM snapshots (every input value and anything marked data-olf-mask is masked,
+ * scripts are removed) plus pointer, click, scroll and navigation events. Elements marked data-olf-block are left out. */
 (function () {
   var me = document.currentScript; if (!me) return;
   var endpoint = me.getAttribute("data-endpoint"), token = me.getAttribute("data-token");
@@ -51,4 +53,63 @@
     return realFetch(input, init).then(function (r) { add("request", clean(url), Math.round(performance.now() - t0), { method: method.toUpperCase(), status: String(r.status) }); return r; },
       function (err) { add("request", clean(url), Math.round(performance.now() - t0), { method: method.toUpperCase(), status: "0" }); throw err; });
   };
+
+  // session replay (opt-in)
+  if (/^(on|true|1)$/i.test(me.getAttribute("data-replay") || "")) (function () {
+    var rtarget = endpoint.replace(/\/v1\/browser(\?|$)/, "/v1/replay$1") + (endpoint.indexOf("?") < 0 ? "?" : "&") + "token=" + encodeURIComponent(token);
+    var t0 = Date.now(), events = [], bytes = 0, lastSnap = "", snapTimer = null, lastSnapAt = 0, stopped = false;
+    function push(e) { e.t = Date.now() - t0; events.push(e); }
+    function serialize() {
+      var root = document.documentElement.cloneNode(true);
+      var live = document.documentElement.querySelectorAll("input, textarea, select"), copy = root.querySelectorAll("input, textarea, select");
+      for (var i = 0; i < copy.length; i++) {
+        var el = copy[i], src = live[i];
+        if (el.tagName === "TEXTAREA") el.textContent = src && src.value ? "\u2022".repeat(Math.min(src.value.length, 40)) : "";
+        else if (el.tagName === "SELECT") { /* keep the options, mark none */ }
+        else if (el.type === "checkbox" || el.type === "radio") { if (src && src.checked) el.setAttribute("checked", ""); else el.removeAttribute("checked"); }
+        else el.setAttribute("value", src && src.value ? "\u2022".repeat(Math.min(src.value.length, 40)) : "");
+      }
+      root.querySelectorAll("script, noscript, iframe, object, embed, [data-olf-block]").forEach(function (n) { n.remove(); });
+      root.querySelectorAll("[data-olf-mask]").forEach(function (n) { n.textContent = "\u2022\u2022\u2022"; });
+      root.querySelectorAll("*").forEach(function (n) {
+        for (var j = n.attributes.length - 1; j >= 0; j--) { var a = n.attributes[j].name; if (/^on/i.test(a)) n.removeAttribute(a); }
+      });
+      // styles added through the CSSOM (CSS-in-JS) are not in the markup: copy their rules
+      var styles = root.querySelectorAll("style"), real = document.querySelectorAll("style");
+      for (var k = 0; k < styles.length && k < real.length; k++) {
+        if (!real[k].textContent && real[k].sheet) { try { styles[k].textContent = Array.prototype.map.call(real[k].sheet.cssRules, function (r) { return r.cssText; }).join("\n"); } catch (e) {} }
+      }
+      var head = root.querySelector("head");
+      if (head) { var b = document.createElement("base"); b.setAttribute("href", location.href.split("#")[0]); head.insertBefore(b, head.firstChild); }
+      return "<!doctype html>" + root.outerHTML;
+    }
+    function snap() {
+      snapTimer = null; if (stopped) return;
+      var html; try { html = serialize(); } catch (e) { return; }
+      if (html === lastSnap || html.length > 1900000) return;
+      lastSnap = html; lastSnapAt = Date.now();
+      push({ k: "snap", html: html, w: innerWidth, h: innerHeight, dh: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0), url: clean(location.href) });
+      push({ k: "scroll", x: Math.round(scrollX), y: Math.round(scrollY) });
+    }
+    function schedule() { if (!snapTimer) snapTimer = setTimeout(snap, Math.max(800, 3000 - (Date.now() - lastSnapAt))); }
+    function send(final) {
+      if (!events.length || stopped) return;
+      var batch = events.splice(0, events.length), body = JSON.stringify({ session: session, ua: navigator.userAgent.slice(0, 300), events: batch });
+      bytes += body.length; if (bytes > 28000000) stopped = true;
+      try { realFetch(rtarget, { method: "POST", body: body, headers: { "content-type": "text/plain" }, keepalive: final && body.length < 60000, mode: "cors" }); } catch (e) {}
+    }
+    var moveAt = 0;
+    addEventListener("mousemove", function (e) { var n = Date.now(); if (n - moveAt > 100) { moveAt = n; push({ k: "move", x: e.clientX, y: e.clientY }); } }, { passive: true });
+    addEventListener("click", function (e) { push({ k: "click", x: e.clientX, y: e.clientY }); schedule(); }, true);
+    var scrollAt = 0;
+    addEventListener("scroll", function () { var n = Date.now(); if (n - scrollAt > 150) { scrollAt = n; push({ k: "scroll", x: Math.round(scrollX), y: Math.round(scrollY) }); } }, { passive: true });
+    addEventListener("resize", function () { push({ k: "resize", w: innerWidth, h: innerHeight }); schedule(); });
+    addEventListener("error", function (e) { push({ k: "error", message: String(e.message || "Error").slice(0, 300) }); });
+    addEventListener("popstate", function () { push({ k: "nav", url: clean(location.href) }); schedule(); });
+    try { new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true }); } catch (e) {}
+    if (document.readyState === "loading") addEventListener("DOMContentLoaded", snap); else snap();
+    setInterval(function () { send(false); }, 5000);
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") send(true); });
+    addEventListener("pagehide", function () { send(true); });
+  })();
 })();

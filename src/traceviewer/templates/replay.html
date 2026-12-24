@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Replay {{ r.session }} - Frontend - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane agentspage replaypage">
+<a class="backlink" href="{{ base }}/frontend{{ tq }}{{ '&' if tq else '?' }}tab=replays"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>Session replays</a>
+<div class="ahead"><div><h1 class="mono">{{ r.session }}</h1><div class="muted small">{{ r.app_name or "-" }} &middot; {{ r.url }} &middot; started {{ r.started_ns|when }} &middot; {{ r.n_clicks }} clicks{% if r.n_errors %} &middot; <span class="err">{{ r.n_errors }} errors</span>{% endif %}</div></div></div>
+<div class="replaygrid"><div class="card playercard">
+<div class="rpview" id="rp-view" data-src="{{ base }}/frontend/replays/{{ r.session|urlencode }}" data-tq="{{ tq }}"><div class="rpstage" id="rp-stage"><iframe id="rp-frame" sandbox title="Recorded page" referrerpolicy="no-referrer"></iframe><i class="rpcursor" id="rp-cursor"></i></div><div class="rpempty muted" id="rp-msg">Loading the recording...</div></div>
+<div class="rpbar"><button type="button" class="iconbtn" id="rp-play" aria-label="Play"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg></button>
+<input type="range" id="rp-seek" min="0" max="{{ dur_ms }}" value="0" step="100" aria-label="Seek"><span class="mono small" id="rp-time">0:00 / {{ "%d:%02d"|format(dur_ms // 60000, (dur_ms // 1000) % 60) }}</span>
+<select id="rp-speed" aria-label="Speed"><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select>
+<label class="small"><input type="checkbox" id="rp-skip" checked> Skip inactivity</label></div></div>
+<div class="card rpevents"><h2 class="sech">Events</h2><ol id="rp-list" class="rplist"></ol></div></div>
+<p class="muted small">Recorded pages are shown without their scripts, in a sandbox. Inputs were masked in the browser before upload.</p>
+</section><script src="/static/replay.js?v={{ asset_v }}"></script>{% endblock %}

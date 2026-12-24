@@ -300,6 +300,30 @@ CREATE TABLE IF NOT EXISTS rum_events (
     attrs TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS rum_events_by_time ON rum_events (project_id, ts_ns);
+CREATE TABLE IF NOT EXISTS replay_sessions (
+    project_id INTEGER NOT NULL,
+    app_id INTEGER NOT NULL,
+    session TEXT NOT NULL,
+    started_ns INTEGER NOT NULL,
+    last_ns INTEGER NOT NULL,
+    url TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    width INTEGER,
+    height INTEGER,
+    n_events INTEGER NOT NULL DEFAULT 0,
+    n_clicks INTEGER NOT NULL DEFAULT 0,
+    n_errors INTEGER NOT NULL DEFAULT 0,
+    bytes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (project_id, session)
+);
+CREATE TABLE IF NOT EXISTS replay_events (
+    project_id INTEGER NOT NULL,
+    session TEXT NOT NULL,
+    t_ms INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS replay_events_by_session ON replay_events (project_id, session, t_ms);
 CREATE TABLE IF NOT EXISTS agent_icons (
     project_id INTEGER NOT NULL,
     agent TEXT NOT NULL,
@@ -1416,7 +1440,7 @@ class Store:
             c.execute("DELETE FROM mvars WHERE project_id = ?", (project_id,))
             for t in ("prompt_versions", "prompt_labels"):
                 c.execute(f"DELETE FROM {t} WHERE prompt_id IN (SELECT id FROM prompts WHERE project_id = ?)", (project_id,))
-            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos", "rum_events", "frontend_apps", "sandbox_runs", "sandbox_projects", "agent_icons", "agent_optimizations", "mvar_types", "project_retention"):
+            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries", "probes", "infra_alerts", "metric_points", "trace_shares", "log_records", "slos", "rum_events", "frontend_apps", "sandbox_runs", "sandbox_projects", "agent_icons", "agent_optimizations", "replay_sessions", "replay_events", "mvar_types", "project_retention"):
                 c.execute(f"DELETE FROM {t} WHERE project_id = ?", (project_id,))
 
     def cleanup(self, retention_days: int | None = None, max_bytes: int | None = None, now_ms: int | None = None,

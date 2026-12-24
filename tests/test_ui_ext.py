@@ -505,3 +505,50 @@ def test_profile_menu_shows_in_local_mode_and_when_logged_in(srv, tmp_path):
     local = Server(tmp_path / "local", auth=False)  # local mode: no login, the profile menu is still there, without Sign out
     html = local.client().get("/o/local/p/default/").text
     assert 'id="profile"' in html and "No login on this server" in html and "Sign out" not in html and "Organization settings" in html
+
+
+def test_frontend_security_csp_reports_and_session_replays(srv):
+    """Frontend > Security collects CSP reports (legacy report-uri and Reporting API bodies) per app token, grouped by directive and
+    blocked source with query strings dropped. Session replays: uploads land per session; the player's snapshot frame is served
+    sandboxed with no scripts, and the list, events and frames are tenant-scoped."""
+    import json as _j
+    from traceviewer import rum
+    base = "/o/acme/p/app"
+    assert form(srv, srv.a, f"{base}/frontend/apps", name="shop", origins="https://shop.example.com").status_code == 303
+    app = rum.list_apps(srv.store, srv.pid)[0]
+    c = srv.client()
+    sec = srv.v.get(f"{base}/frontend", params={"tab": "security"}).text
+    assert "See every resource your policy blocks" in sec and "Waiting for CSP reports" in sec and f"/v1/csp?token={app['token']}" in sec
+    assert "Content-Security-Policy-Report-Only" in srv.v.get(f"{base}/frontend", params={"tab": "security", "fw": "nginx"}).text
+    legacy = {"csp-report": {"document-uri": "https://shop.example.com/cart?u=1", "effective-directive": "script-src-elem", "blocked-uri": "https://cdn.evil.example/x.js?key=SECRET",
+                             "disposition": "report", "original-policy": "default-src 'self'"}}
+    modern = [{"type": "csp-violation", "url": "https://shop.example.com/", "body": {"effectiveDirective": "img-src", "blockedURL": "https://pixel.example/p.gif",
+                                                                                    "disposition": "enforce", "documentURL": "https://shop.example.com/"}}, {"type": "other"}]
+    assert c.post(f"/v1/csp?token={app['token']}", content=_j.dumps(legacy), headers={"content-type": "application/csp-report"}).status_code == 204
+    assert c.post(f"/v1/csp?token={app['token']}", content=_j.dumps(modern), headers={"content-type": "application/reports+json"}).status_code == 204
+    assert c.post("/v1/csp?token=olf_pub_wrong", content="{}").status_code == 401
+    assert c.post(f"/v1/csp?token={app['token']}", content="{bad", headers={"origin": "https://shop.example.com"}).status_code == 400
+    sec = srv.v.get(f"{base}/frontend", params={"tab": "security"}).text
+    assert "script-src-elem" in sec and "https://cdn.evil.example/x.js" in sec and "SECRET" not in sec and "Would block" in sec and "Blocked" in sec and "img-src" in sec
+    assert "TypeError" not in srv.v.get(f"{base}/frontend", params={"tab": "errors"}).text  # CSP rows do not leak into other tabs
+    # session replay upload, list and player
+    url = f"/v1/replay?token={app['token']}"
+    hdr = {"origin": "https://shop.example.com", "content-type": "text/plain"}
+    body = {"session": "s9", "ua": "Mozilla/5.0 Test", "events": [
+        {"t": 0, "k": "snap", "html": "<!doctype html><html><head></head><body><h1>Cart</h1><script>alert(1)</script></body></html>", "w": 1200, "h": 700, "dh": 1500, "url": "https://shop.example.com/cart"},
+        {"t": 400, "k": "move", "x": 10, "y": 20}, {"t": 900, "k": "click", "x": 30, "y": 40}, {"t": 1500, "k": "error", "message": "boom"}, {"t": 5, "k": "bogus"}]}
+    assert c.post(url, content=_j.dumps(body), headers={**hdr, "origin": "https://evil.example"}).status_code == 403
+    assert c.post(url, content=_j.dumps({"events": []}), headers=hdr).status_code == 400
+    assert c.post(url, content=_j.dumps(body), headers=hdr).status_code == 204
+    lst = srv.v.get(f"{base}/frontend", params={"tab": "replays"}).text
+    assert "s9" in lst and "https://shop.example.com/cart" in lst and "Showing 1 replay" in lst
+    assert "s9" not in srv.v.get(f"{base}/frontend", params={"tab": "replays", "q": "nomatch"}).text
+    page = srv.v.get(f"{base}/frontend/replays/s9")
+    assert page.status_code == 200 and "rp-frame" in page.text and 'sandbox' in page.text
+    ev = srv.v.get(f"{base}/frontend/replays/s9/events.json").json()["events"]
+    assert [e["k"] for e in ev] == ["snap", "move", "click", "error"] and "html" not in ev[0]
+    fr = srv.v.get(f"{base}/frontend/replays/s9/frame/0")
+    csp = fr.headers["content-security-policy"]
+    assert fr.status_code == 200 and "<h1>Cart</h1>" in fr.text and csp.startswith("frame-ancestors 'self'; sandbox;") and "script-src 'none'" in csp
+    assert srv.v.get(f"{base}/frontend/replays/s9/frame/5").status_code == 404 and srv.v.get(f"{base}/frontend/replays/nope").status_code == 404
+    assert "Session replays" in lst  # sidebar item

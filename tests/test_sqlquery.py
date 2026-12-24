@@ -360,3 +360,19 @@ def test_slos_compute_budget_and_burn_and_alert_once(srv, monkeypatch):
     assert slos.sweep(srv.store, time.time() + 60) == 0  # cooldown: not again right away
     sid = by["api up"]["id"]
     assert form(f"/o/acme/p/app/slos/{sid}/delete").status_code == 303 and form(f"/o/acme/p/app/slos/{sid}/delete").status_code == 404
+
+
+def test_agent_detail_page_survives_a_window_that_misses_its_runs(srv):
+    """The agents list defaults to 7 days. A card for an agent whose runs are 3 days old used to 404 on click because the
+    detail page defaulted to 1 day. The link now carries the list's window, and a window with no runs widens to all time."""
+    old = time.time_ns() - 3 * 86400 * 10**9
+    srv.store.upsert_spans(srv.pid, [sp(900, trace=900, name="invoke_agent oldbot", now=old, semantic_kind="agent", operation_name="invoke_agent",
+                                       attributes=json.dumps({"gen_ai.agent.name": "oldbot"}))])
+    a = srv.login("a@x.io")
+    base = "/o/acme/p/app"
+    lst = a.get(f"{base}/agents?window=7d").text
+    assert "oldbot" in lst and "/agents/oldbot?window=7d" in lst
+    assert a.get(f"{base}/agents/oldbot?window=7d").status_code == 200
+    page = a.get(f"{base}/agents/oldbot?window=1h")  # no run in the last hour: widened, not a 404
+    assert page.status_code == 200 and "this shows all time" in page.text
+    assert a.get(f"{base}/agents/nobody").status_code == 404  # an agent that never ran is still a 404

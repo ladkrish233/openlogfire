@@ -494,3 +494,14 @@ def test_sandbox_is_locked_down_gated_twice_and_times_out(srv, monkeypatch):
     page = srv.a.get(f"{base}/sandboxes").text
     assert "Recent runs" in page and "timed out" in page and "exit 0" in page
     assert form(srv, srv.a, f"{base}/sandboxes/enable", on="0").status_code == 303 and not sandbox.enabled(srv.store, srv.pid)
+
+
+def test_profile_menu_shows_in_local_mode_and_when_logged_in(srv, tmp_path):
+    from tenancy_helpers import Server
+    page = srv.a.get("/o/acme/p/app/").text  # logged in: name, email, account links, theme and sign out
+    assert 'id="profile"' in page and "admin@a.test" in page and "Profile and password" in page and "Sign out" in page
+    assert 'data-set-theme="dark"' in page and 'data-set-theme="light"' in page and "/static/theme.js" in page
+    assert srv.client().get("/static/theme.js").status_code == 200
+    local = Server(tmp_path / "local", auth=False)  # local mode: no login, the profile menu is still there, without Sign out
+    html = local.client().get("/o/local/p/default/").text
+    assert 'id="profile"' in html and "No login on this server" in html and "Sign out" not in html and "Organization settings" in html

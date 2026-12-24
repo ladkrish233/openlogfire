@@ -62,4 +62,34 @@ Notes
 
 ## 50M spans
 
-_pending_
+| metric | pre-A2 (`af25969`) | post-A2 (`bf8bf1d`) |
+|---|---|---|
+| ingest spans/s | 6,446 | 6,507 |
+| ingest seconds | 7,757 | 7,684 |
+| Services page p50 / p95 (ms) | 5,010 / 5,014 — 500 on all 15 | 283.4 / 291.2 |
+| Agents page p50 / p95 (ms) | 5,012 / 5,020 — 500 on all 15 | 2.1 / 2.6 |
+| Errors page p50 / p95 (ms) | 5,008 / 5,016 — 500 on all 15 | 2.2 / 2.6 |
+| LLMs page p50 / p95 (ms) | 5,038 / 5,041 — 500 on all 15 | 1.6 / 2.2 |
+| SQL-workbench list p50 / p95 (ms) | 2.7 / 3.2 | 2.5 / 2.8 |
+| open one trace p50 / p95 (ms) | 1.4 / 1.6 | 1.4 / 1.7 |
+| summary-page non-200s | 60 | 0 |
+| DB size on disk (MiB) | 204,900 | 204,892 |
+| idle RSS (MiB) | 64.1 | 63.7 |
+| RSS after reads (MiB) | 78.9 | 87.2 |
+
+Notes
+
+- Pre-A2, **all four summary pages time out** at 50M spans: the raw span scan for the 24 h window
+  (~7M spans) does not finish within the 5 s SQLite busy timeout, so all 15 samples return 500. This
+  is the "pre-A2 doesn't scale" picture: at 10M the Errors and LLMs pages still completed (1.1 s / 1.7 s),
+  but at 50M even those cheaper queries are too slow.
+- Post-A2, all four summary pages read the hourly rollups and are fast: Services 283 ms, Agents 2 ms,
+  Errors 2 ms, LLMs 2 ms — the 60 pre-A2 500s are gone. Services is slower than at 10M (283 ms vs 60 ms)
+  because the rollup query scans more rows (7M spans in the 24 h window vs 1.4M at 10M), but it still
+  completes in well under a second. Agents, Errors, and LLMs are flat (2 ms) because their rollup queries
+  are cheap regardless of the window size.
+- Ingest is within run-to-run noise (6,507 vs 6,446 spans/s); the rollup write overhead did not show up
+  as a regression at this scale. The DB size is unchanged (204,892 vs 204,900 MiB); the rollup tables add
+  < 6 MiB even at 50M spans.
+- The SQL-workbench list and trace-open controls are flat before and after because A2 does not change
+  those paths; they are recorded to show the rollups did not regress them.

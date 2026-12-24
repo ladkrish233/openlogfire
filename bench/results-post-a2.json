@@ -54,5 +54,54 @@
    },
    "rss_after_reads_mb": 87.8
   }
+ },
+ "50000000": {
+  "ingest_direct": {
+   "spans": 50000128,
+   "traces": 6250161,
+   "seconds": 7684.1,
+   "spans_per_s": 6507
+  },
+  "db_bytes": 214845835616,
+  "reads": {
+   "idle_rss_mb": 63.7,
+   "page_services": {
+    "n": 15,
+    "p50_ms": 283.4,
+    "p95_ms": 291.2,
+    "errors": 0
+   },
+   "page_agents": {
+    "n": 15,
+    "p50_ms": 2.1,
+    "p95_ms": 2.6,
+    "errors": 0
+   },
+   "page_errors": {
+    "n": 15,
+    "p50_ms": 2.2,
+    "p95_ms": 2.6,
+    "errors": 0
+   },
+   "page_llms": {
+    "n": 15,
+    "p50_ms": 1.6,
+    "p95_ms": 2.2,
+    "errors": 0
+   },
+   "sql_list": {
+    "n": 15,
+    "p50_ms": 2.5,
+    "p95_ms": 2.8,
+    "errors": 0
+   },
+   "open_trace": {
+    "n": 60,
+    "p50_ms": 1.4,
+    "p95_ms": 1.7,
+    "errors": 0
+   },
+   "rss_after_reads_mb": 87.2
+  }
  }
 }

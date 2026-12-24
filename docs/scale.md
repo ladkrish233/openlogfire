@@ -384,8 +384,8 @@ equivalence test pins the sample to the most recent error trace; the suite went 
 | LLMs | 1,730 | 1.6 |
 
 Ingest is unchanged within noise (6,864 vs 6,709 spans/s), the DB size is unchanged, and the 30
-pre-A2 500s are gone. The 50M before/after runs are in progress; their numbers will be appended to
-the same doc and JSONs and this section updated when they land.
+pre-A2 500s are gone. The 50M before/after runs are complete; their numbers are in
+`docs/perf/scale-step-a.md` and the JSONs.
 
 ### A4 — hardening Step A (branch `scale`, 2026-12-24)
 

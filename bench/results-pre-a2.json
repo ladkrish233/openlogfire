@@ -2,7 +2,7 @@
  "machine": {
   "cpu": "Intel(R) Core(TM) i5-14400",
   "threads": 16,
-  "ram_mb": 64068,
+  "ram_mb": 64069,
   "kernel": "7.0.0-44-generic",
   "python": "3.12.14"
  },
@@ -53,6 +53,55 @@
     "errors": 0
    },
    "rss_after_reads_mb": 80.0
+  }
+ },
+ "50000000": {
+  "ingest_direct": {
+   "spans": 50000128,
+   "traces": 6250161,
+   "seconds": 7756.9,
+   "spans_per_s": 6446
+  },
+  "db_bytes": 214853932760,
+  "reads": {
+   "idle_rss_mb": 64.1,
+   "page_services": {
+    "n": 15,
+    "p50_ms": 5010.1,
+    "p95_ms": 5013.9,
+    "errors": 15
+   },
+   "page_agents": {
+    "n": 15,
+    "p50_ms": 5012.4,
+    "p95_ms": 5019.8,
+    "errors": 15
+   },
+   "page_errors": {
+    "n": 15,
+    "p50_ms": 5007.5,
+    "p95_ms": 5015.7,
+    "errors": 15
+   },
+   "page_llms": {
+    "n": 15,
+    "p50_ms": 5037.5,
+    "p95_ms": 5041.4,
+    "errors": 15
+   },
+   "sql_list": {
+    "n": 15,
+    "p50_ms": 2.7,
+    "p95_ms": 3.2,
+    "errors": 0
+   },
+   "open_trace": {
+    "n": 60,
+    "p50_ms": 1.4,
+    "p95_ms": 1.6,
+    "errors": 0
+   },
+   "rss_after_reads_mb": 78.9
   }
  }
 }

@@ -692,3 +692,66 @@ def test_trace_spanning_two_months_counts_error_once_at_root_span_month(store):
     assert jan_error_traces == 1  # the trace is counted once in January
     # The February shard should not exist (the trace is entirely in January)
     assert "2024-02" not in months or not os.path.exists(store.path_of(1, "2024-02"))
+
+
+def test_parity_guard_mixed_dataset(store):
+    """A seeded mixed dataset (several services, agents, models, errors, over 40 days) — every page's
+    rollup-backed numbers equal the raw-SQL numbers. Counts must match exactly; percentiles may differ
+    by at most one histogram bucket (the rollup keeps bucket totals, not individual durations)."""
+    import random
+    from traceviewer import explore_routes as er
+    rnd = random.Random(42)
+    # 40 days of data, spread across several services, agents, models, with errors
+    t0 = T0 - 20 * DAY  # start 20 days before T0 so the window covers 40 days
+    for day in range(40):
+        ns = t0 + day * DAY + rnd.randint(0, 24 * 3600) * 10**9
+        for trace_idx in range(rnd.randint(2, 5)):  # 2-5 traces per day
+            tid = day * 100 + trace_idx
+            service = rnd.choice(["svc-alpha", "svc-beta", "svc-gamma"])
+            agent = rnd.choice(["agent-one", "agent-two", "agent-three"])
+            model = rnd.choice(["gpt-4o", "claude-3", "llama-3"])
+            provider = rnd.choice(["openai", "anthropic", "meta"])
+            has_error = rnd.random() < 0.15  # 15% error rate
+            # root agent span
+            store.upsert_spans(1, [
+                sp(tid, 1, ns, semantic_kind="agent", name=f"invoke_agent {agent}", service_name=service,
+                   attributes=json.dumps({"gen_ai.agent.name": agent})),
+                # LLM child span
+                sp(tid, 2, ns + 10**6, parent=1, semantic_kind="llm", name="chat", service_name=service,
+                   model=model, tokens_in=rnd.randint(10, 100), tokens_out=rnd.randint(5, 50),
+                   cost=rnd.uniform(0.001, 0.01), error=has_error,
+                   attributes=json.dumps({"gen_ai.system": provider,
+                                          "exception.type": "ValueError" if has_error else None,
+                                          "exception.message": "boom" if has_error else None})),
+            ])
+    lo_s, hi_s = t0 // 10**9 - 3600, (t0 + 41 * DAY) // 10**9
+    def raw(sql):
+        r = sqlquery.run(store, 1, sql, "all", 1000, internal=True)
+        return [dict(zip(r["columns"], row)) for row in r["rows"]]
+    # Models page
+    roll_m = {(r["model"], r["provider"]): r for r in store.summary_models(1, lo_s, hi_s)}
+    for m in raw(er.MODELS_SQL):
+        r = roll_m[(m["model"], m["provider"])]
+        assert (r["calls"], r["errors"], r["tokens_in"], r["tokens_out"]) == (m["calls"], m["errors"], m["tokens_in"], m["tokens_out"])
+        assert r["avg_ms"] == pytest.approx(m["avg_ms"], rel=0.01)
+    assert len(roll_m) == len(raw(er.MODELS_SQL))
+    # Agents page
+    roll_a = {(r["agent"], r["provider"]): r for r in store.summary_agents(1, lo_s, hi_s, 86400)[0]}
+    for a in raw(er.AGENTS_SQL):
+        r = roll_a[(a["agent"], a["provider"])]
+        assert (r["runs"], r["failed"], r["tokens_in"], r["tokens_out"]) == (a["runs"], a["failed"], a["tokens_in"], a["tokens_out"])
+        assert r["cost"] == pytest.approx(a["cost"], rel=0.01)
+    assert len(roll_a) == len(raw(er.AGENTS_SQL))
+    # Errors page
+    roll_e = {(r["etype"], r["message"], r["service"]): r for r in store.summary_errors(1, lo_s, hi_s)}
+    for e in raw(er.ERRORS_SQL):
+        r = roll_e[(e["etype"], e["message"], e["service"])]
+        assert r["n"] == e["n"] and r["first_ns"] == e["first_ns"] and r["last_ns"] == e["last_ns"]
+    assert len(roll_e) == len(raw(er.ERRORS_SQL))
+    # Services page: counts must match; avg_ms should be close
+    roll_s = {r["service"]: r for r in store.summary_services(1, lo_s, hi_s, 86400)[0]}
+    for s in raw(er.SERVICES_AGG):
+        r = roll_s[s["service"]]
+        assert (r["requests"], r["errors"]) == (s["requests"], s["errors"])
+        assert r["avg_ms"] == pytest.approx(s["avg_ms"], rel=0.01)
+    assert len(roll_s) == len(raw(er.SERVICES_AGG))

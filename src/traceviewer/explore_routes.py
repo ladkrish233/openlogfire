@@ -135,11 +135,14 @@ JOIN traces t ON t.trace_id = a.trace_id ORDER BY t.start_ns DESC"""
 
 
 @router.get("/agents/{name:path}", response_class=HTMLResponse)
-def agent_page(request: Request, name: str, theme: str = "", window: str = "24h", tab: str = "runs", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+def agent_page(request: Request, name: str, theme: str = "", window: str = "7d", tab: str = "runs", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
     runs = _rows(store, scope, _agent_runs_sql(name), window)
+    widened = False
+    if not runs and window != "all":  # the agent exists but not in this window (a link from a longer one): look at all time
+        runs, widened, window = _rows(store, scope, _agent_runs_sql(name), "all"), True, "all"
     if not runs:
-        raise HTTPException(404, "agent not found in this time range")
+        raise HTTPException(404, "agent not found")
     n = len(runs)
     days: dict[str, dict] = {}
     for r in runs:
@@ -152,7 +155,7 @@ def agent_page(request: Request, name: str, theme: str = "", window: str = "24h"
              "max_runs": max(d["runs"] for d in series)}
     return templates.TemplateResponse(request, "agent.html", {
         "theme": _theme(theme), "agent": name, "runs": runs[:200], "series": series, "stats": stats, "window": window, "window_labels": WINDOW_LABELS,
-        "tab": "metrics" if tab == "metrics" else "runs"})
+        "tab": "metrics" if tab == "metrics" else "runs", "widened": widened})
 
 
 ERRORS_SQL = """SELECT coalesce(json_extract(attributes, '$."exception.type"'), json_extract(attributes, '$."error.type"'), 'Error') AS etype,

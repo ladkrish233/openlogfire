@@ -774,3 +774,13 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .pill.fh-live{color:#1a8a4a;border-color:rgba(31,157,85,.5)}.pill.fh-idle{color:#b45309;border-color:rgba(245,158,11,.6)}.pill.fh-silent{color:var(--muted)}
 /* Agent Sandboxes */
 .sbxcard{padding:12px}.sbxcard textarea{width:100%;font:13px var(--mono);margin:8px 0;box-sizing:border-box}.sbxout pre{background:var(--hover);border-radius:6px;padding:10px;white-space:pre-wrap;max-height:320px;overflow:auto;margin:6px 0 0}
+
+/* profile menu, like Logfire's */
+.usr{margin-left:6px}.usr>summary{list-style:none;cursor:pointer;display:flex;align-items:center}.usr>summary::-webkit-details-marker{display:none}
+.profmenu{min-width:260px;right:0;left:auto;padding:8px}.profmenu hr{border:0;border-top:1px solid var(--line2,#e4e4e7);margin:6px 0}
+.profhead{display:flex;flex-direction:column;padding:4px 8px}.profsec{display:block;padding:4px 8px;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.profmenu a,.profmenu .mi{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:6px;color:var(--text);text-decoration:none;width:100%;border:0;background:none;cursor:pointer;font:inherit}
+.profmenu a:hover,.profmenu .mi:hover{background:var(--hover)}.profmenu .ic{width:14px;height:14px;flex:none;color:var(--muted)}
+.themeseg{display:flex;align-items:center;gap:6px;padding:4px 8px}.themeseg button{width:30px;height:28px;border:1px solid var(--bd);border-radius:6px;background:var(--surface);cursor:pointer;display:grid;place-items:center}
+.themeseg button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}.themeseg button[aria-pressed=true] .ic{color:#fff}
+.usr>summary::after{display:none}.usr>summary{padding:0}

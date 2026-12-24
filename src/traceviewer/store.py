@@ -1293,7 +1293,7 @@ class Store:
         template shows an em dash); ``trace_id`` is a sample — the most recent error trace of the row's service
         (the raw path links the most recent error *span's* trace)."""
         acc: dict[tuple, list] = {}
-        sample: dict[str, tuple] = {}
+        services: set[str] = set()
         for conn in self._rollup_readers(project_id, lo_s, hi_s):
             for r in conn.execute("SELECT etype, message, service, SUM(n), MIN(first_ns), MAX(last_ns) FROM rollup_error "
                                   "WHERE hour >= ? AND hour < ? GROUP BY etype, message, service", (lo_s, hi_s)):
@@ -1301,10 +1301,21 @@ class Store:
                 a[0] += r[3]
                 a[1] = min(a[1] if a[1] is not None else r[4], r[4])
                 a[2] = max(a[2] if a[2] is not None else r[5], r[5])
-            for r in conn.execute("SELECT service_name, lower(hex(trace_id)) FROM (SELECT service_name, trace_id, "
-                                  "ROW_NUMBER() OVER (PARTITION BY service_name ORDER BY start_ns DESC) AS rn "
-                                  "FROM trace_summary WHERE error_count > 0 AND start_ns >= ?) WHERE rn = 1", (lo_s * 10**9,)):
-                sample.setdefault(r[0], r[1])
+                services.add(r[2])
+        # Sample error trace per service — the most recent error trace of the service in the window. One
+        # indexed LIMIT 1 per service (idx_ts_service covers service_name, start_ns DESC) instead of a
+        # ROW_NUMBER() window over every error trace in the window: trace_summary has no index on
+        # error_count, so the window forced a table lookup per row across the whole windowed trace set
+        # (the 2.8x Errors-page regression the 10M-span benchmark measured).
+        sample: dict[str, str] = {}
+        for conn in self._rollup_readers(project_id, lo_s, hi_s):
+            for svc in services:
+                if svc not in sample:
+                    r = conn.execute("SELECT lower(hex(trace_id)) FROM trace_summary "
+                                     "WHERE service_name = ? AND error_count > 0 AND start_ns >= ? "
+                                     "ORDER BY start_ns DESC LIMIT 1", (svc, lo_s * 10**9)).fetchone()
+                    if r:
+                        sample[svc] = r[0]
         rows = [{"etype": k[0], "message": k[1], "service": k[2], "n": v[0], "traces": None,
                  "first_ns": v[1], "last_ns": v[2], "trace_id": sample.get(k[2])}
                 for k, v in acc.items()]

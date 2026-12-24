@@ -298,6 +298,26 @@ def test_rollup_summary_reads_equal_the_raw_page_queries(store):
     assert slos._window_counts(store, 1, fast, lo_s, hi_s) == slos._counts(store, 1, fast, "all") == (3, 3)
 
 
+def test_summary_errors_sample_trace_is_the_most_recent_error_trace(store):
+    """The rollup Errors path links each row to a sample error trace: the most recent error trace of the
+    row's service in the window. The per-service indexed LIMIT 1 that replaced the ROW_NUMBER() window
+    (the 2.8x Errors-page regression fix) must still pick the same trace: a later error trace wins, an
+    older one does not, and a non-error trace is never picked."""
+    store.upsert_spans(1, [
+        sp(10, 1, T0, error=True, attributes=json.dumps({"exception.type": "ValueError", "exception.message": "old"})),
+        sp(20, 1, T0 + DAY, error=True, attributes=json.dumps({"exception.type": "ValueError", "exception.message": "mid"})),
+        sp(30, 1, T0 + 2 * DAY, error=True, attributes=json.dumps({"exception.type": "ValueError", "exception.message": "new"})),
+        sp(40, 1, T0 + 3 * DAY),  # newest trace but no error — must never be the sample
+    ])
+    lo_s, hi_s = T0 // 10**9 - 3600, T0 // 10**9 + (3 * DAY + 3600) // 10**9
+    rows = store.summary_errors(1, lo_s, hi_s)
+    assert rows, "error spans should produce error rows"
+    newest = (30).to_bytes(16, "big").hex()  # trace 30 is the most recent error trace of "svc"
+    for r in rows:
+        assert r["service"] == "svc"
+        assert r["trace_id"] == newest, f"sample should be the most recent error trace (trace 30), got {r['trace_id']}"
+
+
 def _dump_new_rollups(store, pid):
     out: dict[str, list] = {}
     for m in store.months(pid):

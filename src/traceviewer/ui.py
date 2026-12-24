@@ -25,6 +25,16 @@ from .store import Store
 from .tenancy import role_at_least
 
 HERE = Path(__file__).parent
+# What's new (top bar): recently shipped features, newest first. ids are stable; the browser remembers which were read.
+WHATS_NEW = [
+    {"id": "2026-12-issues", "title": "Error tracking Issues: fingerprints, resolve and ignore, regression alerts", "date": "2026-12-24", "href": "/errors"},
+    {"id": "2026-12-mcp", "title": "MCP server: let coding agents query your telemetry", "date": "2026-12-24", "href": "/mcp/setup"},
+    {"id": "2026-12-replays", "title": "Session replays and CSP reports for frontend apps", "date": "2026-12-24", "href": "/frontend?tab=replays"},
+    {"id": "2026-12-fleet", "title": "Fleet: Collector policies, published configs and flows", "date": "2026-12-24", "href": "/fleet?tab=policies"},
+    {"id": "2026-12-integrations", "title": "14 more integrations with prebuilt alerts, and Detect and Install", "date": "2026-12-24", "href": "/integrations"},
+]
+
+
 def _nav(request: Request) -> dict:
     """Template globals on every page: tenancy breadcrumb/switchers, CSRF token, link base."""
     a = get_auth(request)
@@ -33,7 +43,7 @@ def _nav(request: Request) -> dict:
     user = current_user(request) if not a.local else None
     nav = {"auth_local": a.local, "user": user, "csrf": a.csrf_token(request), "base": scope.base if scope else "",
            "tq": scope.tq if scope else "", "scope": scope, "can_write": bool(scope and role_at_least(scope.role, "member")), "org": org or scope, "orgs": [], "projects": [],
-           "sso_enabled": bool(not a.local and a.config.oidc_issuer and a.config.oidc_client_id)}
+           "sso_enabled": bool(not a.local and a.config.oidc_issuer and a.config.oidc_client_id), "whats_new": WHATS_NEW}
     if scope and scope.token:  # read-token (embed) view: no switchers, no way out of the project
         return nav
     try:

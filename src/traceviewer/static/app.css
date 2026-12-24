@@ -899,3 +899,13 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .nlw:hover .favstar,.favstar:focus-visible,.favs .favstar{opacity:1}.favs .favstar{opacity:0}.favs .nlw:hover .favstar{opacity:1}.favstar.on{color:#e0a100}
 .favs a.nl.dragging{opacity:.5}.favs{display:flex;flex-direction:column}.favsuggest{font-size:12px;text-align:left;padding:4px 12px;color:var(--muted)}
 body.side-collapsed .favstar,body.side-collapsed .favsuggest{display:none}
+/* What's new + sidebar badges */
+.news{position:relative}.news>summary{list-style:none;cursor:pointer;position:relative}.news>summary::-webkit-details-marker{display:none}.news>summary::after{display:none}
+.newsbadge{position:absolute;top:-2px;right:-4px;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#fff;font-size:10px;line-height:16px;text-align:center;padding:0 4px}
+.newsmenu{right:0;left:auto;width:340px;padding:0}.newshead{display:flex;flex-direction:column;padding:10px 12px;border-bottom:1px solid var(--line2)}
+.newsitem{display:flex;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line2);color:var(--text);text-decoration:none;font-size:13px}.newsitem:hover{background:var(--hover)}.newsitem span{display:flex;flex-direction:column;gap:2px}
+.newsdot{width:7px;height:7px;border-radius:50%;margin-top:6px;flex:none;background:transparent}.newsitem.unread .newsdot{background:#2563eb}
+.newsfoot{display:flex;justify-content:space-between;align-items:center;padding:8px 12px}
+.nbadge{margin-left:auto;font-size:10.5px;border:1px solid rgba(229,32,233,.45);color:#b0129f;background:rgba(229,32,233,.08);border-radius:5px;padding:0 6px;line-height:16px}
+body.side-collapsed .nbadge{display:none}.nlw .nbadge{margin-right:18px}
+.swt.news .menu.newsmenu{position:fixed;top:56px;right:12px;left:auto;max-width:calc(100vw - 24px)}

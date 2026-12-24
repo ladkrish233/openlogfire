@@ -149,10 +149,13 @@ document.addEventListener("submit", function (e) {
 (function () {
   var favs = document.getElementById("favs"); if (!favs) return;
   var base = favs.getAttribute("data-base") || "", tq = favs.getAttribute("data-tq") || "", KEY = "olf.favs", VKEY = "olf.visits";
-  var rel = function (href) { var p = href.split("?")[0]; return p.indexOf(base) === 0 ? p.slice(base.length) || "/" : null; };
+  var rel = function (href) {  // path below the project, keeping ?tab= style views but never the token
+    var u = new URL(href, location.origin), p = u.pathname; u.searchParams.delete("token");
+    return p.indexOf(base) === 0 ? (p.slice(base.length) || "/") + (u.searchParams.toString() ? "?" + u.searchParams.toString() : "") : null;
+  };
   var load = function (k, d) { try { var v = JSON.parse(localStorage.getItem(k) || "null"); return v == null ? d : v; } catch (e) { return d; } };
   var store = function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } };
-  var here = rel(location.pathname); if (here && here !== "/") { var vs = load(VKEY, {}), top = "/" + here.split("/")[1]; vs[top] = (vs[top] || 0) + 1; store(VKEY, vs); }
+  var here = rel(location.pathname); if (here && here !== "/") { var vs = load(VKEY, {}), top = "/" + here.split("/")[1].split("?")[0]; vs[top] = (vs[top] || 0) + 1; store(VKEY, vs); }
   var links = {};  // rel path -> the item in its group
   document.querySelectorAll(".navs .ngrp a.nl").forEach(function (a) { var r = rel(a.getAttribute("href")); if (r && !links[r]) links[r] = a; });
   var list = load(KEY, null) || ["/agents"];
@@ -206,4 +209,21 @@ document.addEventListener("submit", function (e) {
   }
   Object.keys(links).forEach(function (r) { star(links[r], r).addEventListener("click", toggle); });
   render();
+})();
+/* What's new: unread count on the top bar button, Mark all as read, Hide notifications (this browser). */
+(function () {
+  var box = document.getElementById("news"); if (!box) return;
+  var K = "olf.news.read", H = "olf.news.hide", badge = document.getElementById("news-n");
+  var read = function () { try { return JSON.parse(localStorage.getItem(K) || "[]"); } catch (e) { return []; } };
+  var hidden = function () { try { return localStorage.getItem(H) === "1"; } catch (e) { return false; } };
+  function paint() {
+    var r = read(), n = 0;
+    box.querySelectorAll("[data-news]").forEach(function (a) { var u = r.indexOf(a.getAttribute("data-news")) < 0; a.classList.toggle("unread", u); if (u) n++; });
+    badge.hidden = !n || hidden(); badge.textContent = n; document.getElementById("news-hide").checked = hidden();
+  }
+  function mark(ids) { var r = read(); ids.forEach(function (i) { if (r.indexOf(i) < 0) r.push(i); }); try { localStorage.setItem(K, JSON.stringify(r)); } catch (e) { /* ignore */ } paint(); }
+  box.querySelectorAll("[data-news]").forEach(function (a) { a.addEventListener("click", function () { mark([a.getAttribute("data-news")]); }); });
+  document.getElementById("news-read").addEventListener("click", function () { mark(Array.prototype.map.call(box.querySelectorAll("[data-news]"), function (a) { return a.getAttribute("data-news"); })); });
+  document.getElementById("news-hide").addEventListener("change", function (e) { try { localStorage.setItem(H, e.target.checked ? "1" : "0"); } catch (x) { /* ignore */ } paint(); });
+  paint();
 })();

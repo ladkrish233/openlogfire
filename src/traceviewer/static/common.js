@@ -144,3 +144,66 @@
 document.addEventListener("submit", function (e) {
   var f = e.target; if (f && f.dataset && f.dataset.confirm && !window.confirm(f.dataset.confirm)) e.preventDefault();
 }, true);
+/* Sidebar favorites (as in Logfire): star any item to pin it under Live, drag to reorder, "Suggest favorites" picks the pages
+   you open most. Kept in this browser; paths are stored relative to the project so they follow you across projects. */
+(function () {
+  var favs = document.getElementById("favs"); if (!favs) return;
+  var base = favs.getAttribute("data-base") || "", tq = favs.getAttribute("data-tq") || "", KEY = "olf.favs", VKEY = "olf.visits";
+  var rel = function (href) { var p = href.split("?")[0]; return p.indexOf(base) === 0 ? p.slice(base.length) || "/" : null; };
+  var load = function (k, d) { try { var v = JSON.parse(localStorage.getItem(k) || "null"); return v == null ? d : v; } catch (e) { return d; } };
+  var store = function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } };
+  var here = rel(location.pathname); if (here && here !== "/") { var vs = load(VKEY, {}), top = "/" + here.split("/")[1]; vs[top] = (vs[top] || 0) + 1; store(VKEY, vs); }
+  var links = {};  // rel path -> the item in its group
+  document.querySelectorAll(".navs .ngrp a.nl").forEach(function (a) { var r = rel(a.getAttribute("href")); if (r && !links[r]) links[r] = a; });
+  var list = load(KEY, null) || ["/agents"];
+  function star(a, r) {
+    var w = document.createElement("span"); w.className = "nlw"; if (a.parentNode) a.parentNode.insertBefore(w, a); w.appendChild(a);
+    var b = document.createElement("button"); b.type = "button"; b.className = "favstar"; b.setAttribute("data-fav", r);
+    w.appendChild(b); return b;
+  }
+  function paint() {
+    document.querySelectorAll(".favstar").forEach(function (b) {
+      var on = list.indexOf(b.getAttribute("data-fav")) >= 0, name = (b.previousElementSibling.querySelector(".t") || {}).textContent || "";
+      b.textContent = on ? "★" : "☆"; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
+      b.setAttribute("aria-label", (on ? "Unfavorite " : "Favorite ") + name); b.title = on ? "Remove from favorites" : "Add to favorites";
+    });
+  }
+  function render() {
+    favs.textContent = "";
+    list.forEach(function (r, i) {
+      var src = links[r]; if (!src) return;
+      var a = src.cloneNode(true); a.draggable = true; a.setAttribute("data-fav-i", i);
+      a.addEventListener("dragstart", function (e) { e.dataTransfer.setData("text/plain", String(i)); a.classList.add("dragging"); });
+      a.addEventListener("dragend", function () { a.classList.remove("dragging"); });
+      a.addEventListener("dragover", function (e) { e.preventDefault(); });
+      a.addEventListener("drop", function (e) {
+        e.preventDefault(); var from = +e.dataTransfer.getData("text/plain"); if (isNaN(from) || from === i) return;
+        var item = list.splice(from, 1)[0]; list.splice(i, 0, item); store(KEY, list); render();
+      });
+      a.addEventListener("keydown", function (e) {  // Alt+Up / Alt+Down reorders from the keyboard
+        if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+        e.preventDefault(); var j = i + (e.key === "ArrowUp" ? -1 : 1); if (j < 0 || j >= list.length) return;
+        list.splice(j, 0, list.splice(i, 1)[0]); store(KEY, list); render(); var n = favs.querySelector('[data-fav-i="' + j + '"]'); if (n) n.focus();
+      });
+      var b = star(a, r); favs.appendChild(a.parentNode);
+      b.addEventListener("click", toggle);
+    });
+    if (!list.length) {
+      var s = document.createElement("button"); s.type = "button"; s.className = "linkbtn favsuggest"; s.textContent = "Suggest favorites";
+      s.addEventListener("click", function () {
+        var vs = load(VKEY, {}); list = Object.keys(vs).filter(function (k) { return links[k]; }).sort(function (x, y) { return vs[y] - vs[x]; }).slice(0, 3);
+        if (!list.length) list = ["/agents", "/services"]; store(KEY, list); render();
+      });
+      favs.appendChild(s);
+    }
+    paint();
+  }
+  function toggle(e) {
+    e.preventDefault(); e.stopPropagation();
+    var r = e.currentTarget.getAttribute("data-fav"), i = list.indexOf(r);
+    if (i >= 0) list.splice(i, 1); else list.push(r);
+    store(KEY, list); render();
+  }
+  Object.keys(links).forEach(function (r) { star(links[r], r).addEventListener("click", toggle); });
+  render();
+})();

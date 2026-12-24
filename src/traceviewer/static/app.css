@@ -894,3 +894,8 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .advrow{display:grid;grid-template-columns:1fr 1.4fr auto;gap:6px;margin-bottom:6px}.cvtools{margin-top:6px;font-size:12.5px}.cvtools pre{white-space:pre-wrap;font:12px var(--mono);background:var(--hover);padding:8px;border-radius:6px}
 .pgsettings .chk{display:flex;gap:6px;align-items:center;white-space:nowrap}
 .cmprow .cmpmain{order:-1}
+/* Sidebar favorites */
+.nlw{position:relative;display:block}.favstar{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--muted);cursor:pointer;font-size:14px;line-height:1;padding:2px 4px;opacity:0;transition:opacity .12s}
+.nlw:hover .favstar,.favstar:focus-visible,.favs .favstar{opacity:1}.favs .favstar{opacity:0}.favs .nlw:hover .favstar{opacity:1}.favstar.on{color:#e0a100}
+.favs a.nl.dragging{opacity:.5}.favs{display:flex;flex-direction:column}.favsuggest{font-size:12px;text-align:left;padding:4px 12px;color:var(--muted)}
+body.side-collapsed .favstar,body.side-collapsed .favsuggest{display:none}

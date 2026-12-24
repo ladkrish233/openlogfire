@@ -66,8 +66,24 @@ ingest. Nothing is `ATTACH`ed: every query runs per file and results are merged 
   shard instead of writing into a deleted file.
 - Retention follows when a trace *happened* (its start time), not when it arrived. Backfilled old data is
   removed by the next run.
-- Rollups are dropped with their shard; row-level deletes do not touch them (use `rebuild-rollups` to
-  recompute from what is left).
+- Rollups are dropped with their shard; row-level deletes rebuild the shard's rollups in a short
+  transaction so rollup-backed reads (Services/Agents/Errors/LLMs/SLOs for windows >= 24h) never count
+  spans that no longer exist.
+
+## Shard upgrade safety
+
+A shard written by an older version (v1 or v2) is upgraded in place when the viewer opens it: the
+schema is brought to the current version and the rollup tables are backfilled from the existing span
+rows, so the >= 24h summary pages show pre-upgrade data without a manual `rebuild-rollups`. The
+upgrade is idempotent (it checks what is missing and only adds that) and runs in one transaction, so
+a crash partway through leaves the shard at its old version and the next open retries.
+
+As a safety net, the shard file is copied to `<name>.pre-v3` **once** before the first upgrade
+attempt, if there is at least 1 GiB of free disk space. This is a manual-recovery aid: if the upgrade
+fails and you need to restore, copy the `.pre-v3` file back over the shard. The backup is not deleted
+automatically; delete it manually after you are satisfied the upgrade succeeded (`rm
+<data-dir>/spans/<project-id>/<month>.db.pre-v3`). If disk space is tight, the backup is skipped and
+the upgrade proceeds anyway (the transaction rollback is the primary safety mechanism).
 
 ## Migration
 

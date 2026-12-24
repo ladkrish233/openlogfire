@@ -412,6 +412,52 @@ def test_v2_shard_upgrade_backfills_the_new_rollups(tmp_path):
     st.close()
 
 
+def test_v2_upgrade_creates_backup_and_is_idempotent(tmp_path, monkeypatch):
+    """A v2 shard is backed up to .pre-v3 before upgrading; if the upgrade fails partway, the backup exists
+    and the next open completes the upgrade (idempotent), with no data loss."""
+    st = Store(tmp_path / "traces.db")
+    st.upsert_spans(1, [
+        sp(1, 1, semantic_kind="agent", name="invoke_agent alpha", attributes=json.dumps({"gen_ai.agent.name": "alpha"})),
+        sp(1, 2, T0 + 10**6, parent=1, semantic_kind="llm", name="chat", model="gpt-4o", tokens_in=10, tokens_out=5, cost=0.001,
+           end_ns=T0 + 3 * 10**9, attributes=json.dumps({"gen_ai.system": "openai"})),
+    ])
+    path = st.partitions(1)[0]["path"]
+    st.close()
+    # rewind to v2
+    con = sqlite3.connect(path)
+    con.execute("DROP TABLE rollup_model")
+    con.execute("ALTER TABLE rollup_hourly DROP COLUMN dur_ms")
+    con.execute("ALTER TABLE rollup_hourly DROP COLUMN error_traces")
+    con.execute("PRAGMA user_version = 2")
+    con.commit()
+    con.close()
+    # first upgrade attempt: simulate a failure partway through by mocking rollup.rebuild_model to raise
+    def fail(*args, **kwargs):
+        raise RuntimeError("simulated upgrade failure")
+    monkeypatch.setattr(rollup, "rebuild_model", fail)
+    # the upgrade will fail, but the backup should already exist
+    try:
+        st = Store(tmp_path / "traces.db")  # opening upgrades every shard; this will fail
+        st.close()
+    except RuntimeError as e:
+        assert "simulated upgrade failure" in str(e)
+    # the backup should exist even though the upgrade failed
+    assert os.path.exists(path + ".pre-v3")
+    # the shard is still v2 (the transaction was rolled back)
+    assert sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0] == 2
+    # the data is still accessible (the spans table is intact)
+    con = sqlite3.connect(path)
+    assert con.execute("SELECT COUNT(*) FROM spans").fetchone()[0] == 2
+    con.close()
+    # second attempt: the backup already exists, so it is not recreated; the upgrade completes
+    monkeypatch.undo()
+    st = Store(tmp_path / "traces.db")
+    assert sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0] == SHARD_VERSION
+    # the rollups are correct
+    assert st.summary_models(1, T0 // 10**9 - 3600, T0 // 10**9 + 7200)
+    st.close()
+
+
 # -- compression -------------------------------------------------------------------------------------
 
 def test_content_compression_round_trip_and_legacy_text_rows(store):

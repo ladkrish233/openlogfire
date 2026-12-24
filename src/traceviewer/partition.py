@@ -10,7 +10,9 @@ cannot block the writer (WAL gives readers a snapshot).
 
 from __future__ import annotations
 
+import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -20,10 +22,36 @@ from pathlib import Path
 
 from . import rollup
 
+logger = logging.getLogger(__name__)
+
 SHARD_VERSION = 3  # 1 = spans, summaries, hourly rollups; 2 = + trace_summary.user_id, trace_tag, score, rollup_tool;
 # 3 = + rollup_hourly.dur_ms/.error_traces, rollup_model, rollup_agent, rollup_error
 MAX_WRITERS_OPEN = 64  # LRU cap on cached write connections (file descriptors)
 MAX_READERS_PER_THREAD = 12
+
+# Minimum free disk space (bytes) required to create a .pre-v3 backup before upgrading a shard.
+# A shard can be large; we require at least 1 GiB free to avoid filling the disk during the copy.
+_MIN_BACKUP_FREE_BYTES = 1 << 30
+
+
+def _backup_before_upgrade(path: str) -> None:
+    """Copy the shard file to <name>.pre-v3 before upgrading, once, if there is enough disk space.
+    This is a safety net: if the upgrade fails partway through, the user can restore from the backup.
+    The backup is created only once (if it already exists, we skip); it is not deleted automatically."""
+    backup = path + ".pre-v3"
+    if os.path.exists(backup):
+        return  # already backed up
+    try:
+        free = shutil.disk_usage(os.path.dirname(path) or ".")[1]  # free bytes
+        if free < _MIN_BACKUP_FREE_BYTES:
+            logger.warning("shard upgrade: skipping backup of %s (only %d MiB free, need %d MiB)",
+                           path, free // (1 << 20), _MIN_BACKUP_FREE_BYTES // (1 << 20))
+            return
+        shutil.copy2(path, backup)
+        logger.info("shard upgrade: backed up %s to %s", path, backup)
+    except OSError as e:
+        logger.warning("shard upgrade: backup of %s failed (%s); proceeding with upgrade", path, e)
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS spans (
@@ -152,6 +180,7 @@ def open_writer(path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=5.0, isolation_level=None, check_same_thread=False)
     _configure(conn, True)
     if conn.execute("PRAGMA user_version").fetchone()[0] < SHARD_VERSION:
+        _backup_before_upgrade(path)  # safety net: copy the shard before upgrading, once, if disk space allows
         conn.execute("BEGIN IMMEDIATE")
         try:
             upgrade(conn)

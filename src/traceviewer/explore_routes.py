@@ -184,6 +184,7 @@ ROOTS = "FROM records WHERE (parent_span_id IS NULL OR parent_span_id = '')"
 SERVICES_AGG = f"""SELECT service_name AS service, count(*) AS requests, sum(coalesce((SELECT max(c.is_exception) FROM records c WHERE c.trace_id = records.trace_id), 0)) AS errors,
   round(avg(duration_ms), 1) AS avg_ms, max(start_ns) AS last_ns {ROOTS} GROUP BY service_name"""
 SERVICES_SAMPLE = f"SELECT service_name AS service, duration_ms AS d {ROOTS} ORDER BY start_ns DESC"
+EXACT_PCT_MAX = 1000  # up to this many requests (the internal query row cap) Services shows exact p95/p99, not histogram edges
 BUCKET_SECS = {"1h": 300, "6h": 900, "24h": 3600}
 
 
@@ -224,7 +225,7 @@ def _chart(points: list[tuple[int, float]], kind: str, w: int = 960, h: int = 19
 
 
 @router.get("/services", response_class=HTMLResponse)
-def services_page(request: Request, theme: str = "", window: str = "24h", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+def services_page(request: Request, theme: str = "", window: str = "7d", q: str = "", view: str = "table", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
     needle = q.strip().lower()[:100]
     bsec = BUCKET_SECS.get(window, 86400)
@@ -236,7 +237,20 @@ def services_page(request: Request, theme: str = "", window: str = "24h", q: str
             for i, c in enumerate(r["latency_hist"]):
                 ghist[i] += c
         global_p95 = rollup._quantile(ghist, 0.95)  # bucket edge, not the exact percentile of a sample
+        approx = True
+        if sum(r["requests"] or 0 for r in rows) <= EXACT_PCT_MAX:  # small enough: exact percentiles from the spans themselves
+            lat: dict[str, list[float]] = {}
+            for r in _rows(store, scope, SERVICES_SAMPLE + f" LIMIT {EXACT_PCT_MAX}", window):
+                lat.setdefault(r["service"], []).append(r["d"] or 0)
+            for r in rows:
+                v = lat.get(r["service"], [])
+                if v:
+                    r["p95"], r["p99"] = _pct(v, 0.95), _pct(v, 0.99)
+            every = [x for v in lat.values() for x in v]
+            if every:
+                global_p95, approx = _pct(every, 0.95), False
     else:
+        approx = False
         rows = _rows(store, scope, SERVICES_AGG, window)
         lat: dict[str, list[float]] = {}
         for r in _rows(store, scope, SERVICES_SAMPLE + " LIMIT 1000", window):
@@ -265,7 +279,7 @@ def services_page(request: Request, theme: str = "", window: str = "24h", q: str
     series = sorted((b * bsec, t) for b, t in total.items())
     charts = {"requests": _chart([(t, v[0]) for t, v in series], "requests"), "errors": _chart([(t, v[1]) for t, v in series], "errors"),
               "latency": _chart([(t, v[2] / v[0]) for t, v in series if v[0]], "latency")}
-    return templates.TemplateResponse(request, "services.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS, "secs": _secs, "stats": stats, "charts": charts, "rollup": window in ROLLUP_WINDOWS})
+    return templates.TemplateResponse(request, "services.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS, "secs": _secs, "stats": stats, "charts": charts, "rollup": approx, "view": "cards" if view == "cards" else "table"})
 
 
 @router.get("/issues", response_class=HTMLResponse, include_in_schema=False)

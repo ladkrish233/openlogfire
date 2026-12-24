@@ -6,7 +6,7 @@
 <div class="ahead"><h1>Frontend</h1><span class="pill">Beta</span><span class="grow"></span>
 {% if apps %}<form method="get" action="{{ base }}/frontend{{ tq }}" class="inline">{% if scope.token %}<input type="hidden" name="token" value="{{ scope.token }}">{% endif %}<input type="hidden" name="tab" value="{{ tab }}">
 <select name="app" data-autosubmit aria-label="Application"><option value="0">All applications</option>{% for a in apps %}<option value="{{ a.id }}"{% if a.id == app %} selected{% endif %}>{{ a.name }}</option>{% endfor %}</select>
-<select name="window" data-autosubmit aria-label="Time range">{% for k, l in window_labels.items() %}<option value="{{ k }}"{% if window == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></form>{% endif %}
+<select name="window" data-autosubmit aria-label="Time range">{% for k, l in window_labels.items() %}<option value="{{ k }}"{% if window == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>{% include "_refresh.html" %}</form>{% endif %}
 {% if can_admin %}<button type="button" class="primarybtn" data-toggle="#new-app">Create application</button>{% endif %}</div>
 {% if can_admin %}<form method="post" action="{{ base }}/frontend/apps{{ tq }}" class="card panelform sloform" id="new-app" hidden><input type="hidden" name="csrf" value="{{ csrf }}">
 <label>Name <input name="name" required maxlength="100" placeholder="web-shop"></label>

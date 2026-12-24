@@ -793,3 +793,6 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
   .status{flex-wrap:wrap;row-gap:4px}.status #status{flex:1 0 100%}
   .cmdk-btn{min-width:36px;width:36px;padding:0;justify-content:center}.cmdk-btn span,.cmdk-btn kbd{display:none}
 }
+.refreshbtn{display:inline-grid;place-items:center;width:32px;height:32px;border:1px solid var(--bd);border-radius:6px;background:var(--surface);color:var(--text)}.refreshbtn:hover{background:var(--hover)}
+.hiwmenu{width:360px;padding:12px 14px;font-size:13px;line-height:1.5}.hiwmenu p{margin:0 0 8px}.hiw>summary{list-style:none}.hiw>summary::-webkit-details-marker{display:none}.hiw>summary::after{display:none}
+.svccards{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}.svccard{display:flex;flex-direction:column;gap:8px;padding:14px;color:var(--text);text-decoration:none}.svccard:hover{border-color:var(--accent)}.svccard .kv{grid-template-columns:repeat(3,1fr)}

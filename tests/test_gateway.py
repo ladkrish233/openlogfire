@@ -609,6 +609,8 @@ def test_playground_page_states_and_session_calls_through_the_gateway(w, up):
     for part in ('id="send"', 'id="pg-history"', 'id="pg-export"', 'id="pg-curl"', 'id="pg-samples"', 'id="temp"', 'class="gwbanner"', "No models</option>"):
         assert part in empty
     assert 'id="send" type="button" disabled' in empty
+    for part in ("Model &amp; provider settings", 'id="pg-mps"', 'id="topp"', 'id="seed"', 'id="pg-adv-add"', "Stream responses", "Expand tool calls", "Anonymize model responses", '<h1 class="sr-only">Playground</h1>'):
+        assert part in empty, part
     assert b.get(page).status_code == 404 and b.get("/o/beta/p/app/playground").status_code == 200 and a.get("/o/beta/p/app/playground").status_code == 404
     cid = a.post(CRED, json={"name": "prod", "base_url": u.url, "key": "k" * 12}).json()["id"]
     a.post("/o/acme/p/app/api/gateway/models", json={"name": "fast", "credential_id": cid, "model": "real"})

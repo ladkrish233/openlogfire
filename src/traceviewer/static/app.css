@@ -888,3 +888,9 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .newestbtn[hidden]{display:none}
 .histrow{margin:0 10px 8px;flex:none}.histrow .hist{margin:0}.zoomctl{white-space:nowrap}
 @media (max-width:760px){.agentcmd{flex-basis:100%;order:-1}.histnav{display:none}}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.pgdialog{border:1px solid var(--bd);border-radius:12px;padding:16px 18px;max-width:560px;width:calc(100% - 32px);background:var(--card);color:var(--text)}.pgdialog::backdrop{background:rgba(0,0,0,.35)}
+.rangeval{display:flex;gap:10px;align-items:center}.rangeval input[type=range]{flex:1}.mpsgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+.advrow{display:grid;grid-template-columns:1fr 1.4fr auto;gap:6px;margin-bottom:6px}.cvtools{margin-top:6px;font-size:12.5px}.cvtools pre{white-space:pre-wrap;font:12px var(--mono);background:var(--hover);padding:8px;border-radius:6px}
+.pgsettings .chk{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.cmprow .cmpmain{order:-1}

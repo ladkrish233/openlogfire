@@ -28,6 +28,36 @@
     if (meta) { var m = document.createElement("div"); m.className = "cvmeta"; var t = document.createElement("span"); t.textContent = "\u23F1 " + meta.text; m.appendChild(t); if (meta.trace) { var a = document.createElement("a"); a.href = base + "/traces/" + meta.trace + tq; a.textContent = "View trace"; m.appendChild(a); } col.appendChild(m); }
     if (entry) editable(d, b, av, entry);
     var hint = $("hint"); if (hint) hint.remove(); var exw = $("exwrap"); if (exw) exw.remove(); $("msg").placeholder = "Add message"; (into || thread).appendChild(d); d.scrollIntoView({ block: "nearest" });
+    return { d: d, b: b, col: col };
+  }
+  // Tool calls under a reply: open or folded, per Settings > Expand tool calls.
+  function toolBlock(col, calls) {
+    if (!calls || !calls.length) return;
+    var det = document.createElement("details"); det.className = "cvtools"; det.open = $("pg-expand").checked;
+    var sm = document.createElement("summary"); sm.textContent = "\uD83D\uDD27 " + calls.length + " tool call" + (calls.length === 1 ? "" : "s") + ": " + calls.map(function (c) { return (c.function || {}).name || "?"; }).join(", ");
+    var pre = document.createElement("pre"); pre.textContent = JSON.stringify(calls, null, 2);
+    det.appendChild(sm); det.appendChild(pre); col.appendChild(det);
+  }
+  function metaLine(col, meta) {
+    var m = document.createElement("div"); m.className = "cvmeta"; var t = document.createElement("span"); t.textContent = "\u23F1 " + meta.text; m.appendChild(t);
+    if (meta.trace) { var a = document.createElement("a"); a.href = base + "/traces/" + meta.trace + tq; a.textContent = "View trace"; m.appendChild(a); }
+    col.appendChild(m);
+  }
+  // Model & provider settings: every generation field the dialog holds, as request fields.
+  function params() {
+    var p = {}, num = function (id, int) { var v = $(id).value.trim(); if (v === "") return null; var n = int ? parseInt(v, 10) : parseFloat(v); if (isNaN(n)) throw new Error($(id).closest("label").firstChild.textContent.trim() + " must be a number"); return n; };
+    var t = num("temp"); if (t !== null) p.temperature = t;
+    var mt = num("maxt", true); if (mt) p.max_tokens = mt;
+    var tp = num("topp"); if (tp !== null) p.top_p = tp;
+    var fp = num("fpen"); if (fp !== null) p.frequency_penalty = fp;
+    var pp = num("ppen"); if (pp !== null) p.presence_penalty = pp;
+    var sd = num("seed", true); if (sd !== null) p.seed = sd;
+    var st = $("stop").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean); if (st.length) p.stop = st.slice(0, 4);
+    Array.prototype.forEach.call(document.querySelectorAll("#pg-adv .advrow"), function (r) {
+      var k = r.querySelector(".advk").value.trim(), v = r.querySelector(".advv").value.trim(); if (!k) return;
+      try { p[k] = JSON.parse(v); } catch (e) { p[k] = v; }
+    });
+    return p;
   }
   // Messages in the thread are the request: edit text in place, click the avatar to swap user/assistant, x to delete (as in Logfire).
   function editable(d, b, av, entry) {
@@ -75,9 +105,7 @@
     try {
       var msgs = []; var sys = $("t-sys").value.trim(); if (sys) msgs.push({ role: "system", content: sys });
       msgs = msgs.concat(history.map(function (h) { return { role: h.role, content: h.content }; }), resend ? [] : [{ role: "user", content: text }]);
-      body = { model: $("model").value, messages: msgs };
-      var t = parseFloat($("temp").value); if (!isNaN(t)) body.temperature = t;
-      var mt = parseInt($("maxt").value, 10); if (mt > 0) body.max_tokens = mt;
+      body = Object.assign({ model: $("model").value, messages: msgs }, params());
       var tools = json("t-tools", "Tools"); if (tools) body.tools = tools;
       var schema = json("t-schema", "Structured output"); if (schema) body.response_format = { type: "json_schema", json_schema: { name: "output", schema: schema, strict: true } };
     } catch (e) { show(e.message); return; }
@@ -92,21 +120,111 @@
         .then(function (x) {
           var m = x.ok && x.j.choices && x.j.choices[0] ? x.j.choices[0].message || {} : null, u = (x.j && x.j.usage) || {};
           var out = m ? (m.content || "") + (m.tool_calls ? "\n" + JSON.stringify(m.tool_calls, null, 2) : "") : ((x.j.error && x.j.error.message) || x.j.detail || "The request failed.");
-          bubble("assistant", out || "(empty reply)", { text: Math.round(performance.now() - s0) + " ms" + (u.prompt_tokens != null ? " - " + u.prompt_tokens + " in / " + u.completion_tokens + " out tokens" : ""), trace: tr2 }, cmp, row);
+          var anon = $("pg-anon").checked;
+          bubble("assistant", out || "(empty reply)", { text: Math.round(performance.now() - s0) + " ms" + (u.prompt_tokens != null ? " - " + u.prompt_tokens + " in / " + u.completion_tokens + " out tokens" : ""), trace: anon ? null : tr2 }, anon ? "Response B" : cmp, row);
         }).catch(function () { bubble("assistant", "Could not reach the server.", null, cmp, row); });
     }
+    var label = cmp ? ($("pg-anon").checked ? "Response A" : $("model").value) : "";
+    if ($("pg-stream").checked) { streamMain(body, t0, label, row); return; }
     fetch(base + "/gateway/v1/chat/completions" + tq, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
       .then(function (r) { trace = r.headers.get("x-openlogfire-trace-id"); return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (x) {
         $("send").disabled = false; stat.textContent = "";
         if (!x.ok) { show((x.j.error && x.j.error.message) || x.j.detail || "The request failed."); return; }
         var m = (x.j.choices && x.j.choices[0] && x.j.choices[0].message) || {}, u = x.j.usage || {};
-        var out = m.content || ""; if (m.tool_calls) out += (out ? "\n" : "") + JSON.stringify(m.tool_calls, null, 2);
         var ae = { role: "assistant", content: m.content || "" }; history.push(ae);
-        bubble("assistant", out || "(empty reply)", { text: Math.round(performance.now() - t0) + " ms" + (u.prompt_tokens != null ? " - " + u.prompt_tokens + " in / " + u.completion_tokens + " out tokens" : ""), trace: trace }, cmp ? $("model").value : "", row, cmp ? null : ae);
+        var anon = cmp && $("pg-anon").checked;
+        var bb = bubble("assistant", m.content || (m.tool_calls ? "" : "(empty reply)"), null, label, row, cmp ? null : ae);
+        if (row) bb.d.classList.add("cmpmain");
+        toolBlock(bb.col, m.tool_calls);
+        metaLine(bb.col, { text: Math.round(performance.now() - t0) + " ms" + (u.prompt_tokens != null ? " - " + u.prompt_tokens + " in / " + u.completion_tokens + " out tokens" : ""), trace: anon ? null : trace });
       })
       .catch(function () { $("send").disabled = false; stat.textContent = ""; show("Could not reach the server."); });
   }
+  // Stream responses: read the Gateway's server-sent events and grow the reply as tokens arrive.
+  function streamMain(body, t0, label, row) {
+    var b = Object.assign({}, body, { stream: true, stream_options: { include_usage: true } }), trace = null, text = "", calls = [], usage = {}, bb = null, buf = "";
+    var ae = { role: "assistant", content: "" };
+    var done = function (err) {
+      $("send").disabled = false; stat.textContent = "";
+      if (err && !bb) { show(err); return; }
+      if (!bb) bb = bubble("assistant", "", null, label, row, row ? null : ae);
+      if (!text && !calls.length) bb.b.textContent = err || "(empty reply)";
+      ae.content = text; if (!row) history.push(ae);
+      if (row) bb.d.classList.add("cmpmain");
+      toolBlock(bb.col, calls.filter(Boolean));
+      var anon = row && $("pg-anon").checked;
+      metaLine(bb.col, { text: Math.round(performance.now() - t0) + " ms" + (usage.prompt_tokens != null ? " - " + usage.prompt_tokens + " in / " + usage.completion_tokens + " out tokens" : "") + " - streamed", trace: anon ? null : trace });
+    };
+    fetch(base + "/gateway/v1/chat/completions" + tq, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(function (r) {
+      trace = r.headers.get("x-openlogfire-trace-id");
+      var ct = r.headers.get("content-type") || "";
+      if (!r.ok || ct.indexOf("text/event-stream") < 0 || !r.body) {  // an error, or a provider that answered in one piece
+        return r.json().then(function (j) {
+          if (!r.ok) { done((j.error && j.error.message) || j.detail || "The request failed."); return; }
+          var m = (j.choices && j.choices[0] && j.choices[0].message) || {}; text = m.content || ""; calls = m.tool_calls || []; usage = j.usage || {};
+          bb = bubble("assistant", text, null, label, row, row ? null : ae); done();
+        });
+      }
+      var reader = r.body.getReader(), dec = new TextDecoder(), sse = false, raw = "";
+      var pump = function () {
+        return reader.read().then(function (x) {
+          if (x.done) {
+            if (!sse && raw.trim().charAt(0) === "{") {  // the provider ignored stream: one JSON answer under an event-stream label
+              try { var j0 = JSON.parse(raw), m0 = (j0.choices && j0.choices[0] && j0.choices[0].message) || {}; text = m0.content || ""; calls = m0.tool_calls || []; usage = j0.usage || {};
+                bb = bubble("assistant", text, null, label, row, row ? null : ae); } catch (e) { /* fall through to empty */ }
+            }
+            done(); return;
+          }
+          var chunk = dec.decode(x.value, { stream: true }); if (!sse) raw += chunk;
+          buf += chunk;
+          var lines = buf.split("\n"); buf = lines.pop();
+          lines.forEach(function (ln) {
+            if (ln.indexOf("data:") !== 0) return;
+            sse = true;
+            var data = ln.slice(5).trim(); if (!data || data === "[DONE]") return;
+            var j; try { j = JSON.parse(data); } catch (e) { return; }
+            if (j.usage) usage = j.usage;
+            var dl = j.choices && j.choices[0] && j.choices[0].delta; if (!dl) return;
+            if (dl.content) { text += dl.content; if (!bb) bb = bubble("assistant", "", null, label, row, row ? null : ae); bb.b.textContent = text; }
+            (dl.tool_calls || []).forEach(function (tc) {
+              var i = tc.index || 0, c = calls[i] || (calls[i] = { id: tc.id, type: "function", function: { name: "", arguments: "" } });
+              if (tc.id) c.id = tc.id; if (tc.function) { if (tc.function.name) c.function.name += tc.function.name; if (tc.function.arguments) c.function.arguments += tc.function.arguments; }
+            });
+          });
+          return pump();
+        });
+      };
+      return pump();
+    }).catch(function () { done("Could not reach the server."); });
+  }
+  // Model & provider settings dialog, kept in this browser.
+  var MK = "olf.pg.settings", dlg = $("pg-mps");
+  function advRow(k, v) {
+    var r = document.createElement("div"); r.className = "advrow";
+    var ki = document.createElement("input"); ki.className = "advk"; ki.placeholder = "key"; ki.value = k || "";
+    var vi = document.createElement("input"); vi.className = "advv"; vi.placeholder = "value (JSON)"; vi.value = v || "";
+    var x = document.createElement("button"); x.type = "button"; x.className = "linkbtn"; x.textContent = "\u00D7"; x.setAttribute("aria-label", "Remove setting"); x.addEventListener("click", function () { r.remove(); saveSettings(); });
+    r.appendChild(ki); r.appendChild(vi); r.appendChild(x); $("pg-adv").appendChild(r);
+  }
+  var FIELDS = ["temp", "maxt", "topp", "fpen", "ppen", "seed", "stop"], TOGGLES = ["pg-stream", "pg-expand", "pg-anon"];
+  function saveSettings() {
+    var o = { adv: [] }; FIELDS.forEach(function (f) { o[f] = $(f).value; }); TOGGLES.forEach(function (f) { o[f] = $(f).checked; });
+    Array.prototype.forEach.call(document.querySelectorAll("#pg-adv .advrow"), function (r) { o.adv.push([r.querySelector(".advk").value, r.querySelector(".advv").value]); });
+    try { localStorage.setItem(MK, JSON.stringify(o)); } catch (e) { /* convenience only */ }
+  }
+  try {
+    var so = JSON.parse(localStorage.getItem(MK) || "null");
+    if (so) { FIELDS.forEach(function (f) { if (so[f] != null) $(f).value = so[f]; }); TOGGLES.forEach(function (f) { if (so[f] != null) $(f).checked = so[f]; }); (so.adv || []).forEach(function (a) { advRow(a[0], a[1]); }); }
+  } catch (e) { /* defaults */ }
+  $("temp-r").value = $("temp").value || 1;
+  $("temp-r").addEventListener("input", function () { $("temp").value = $("temp-r").value; saveSettings(); });
+  $("temp").addEventListener("input", function () { var v = parseFloat($("temp").value); if (!isNaN(v)) $("temp-r").value = v; });
+  $("pg-mps-open").addEventListener("click", function () { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", ""); });
+  dlg.addEventListener("change", saveSettings); dlg.addEventListener("close", saveSettings);
+  $("pg-adv-add").addEventListener("click", function () { advRow("", ""); });
+  $("pg-mps-reset").addEventListener("click", function () { FIELDS.forEach(function (f) { $(f).value = f === "temp" ? "1" : ""; }); $("temp-r").value = 1; $("pg-adv").textContent = ""; saveSettings(); });
+  TOGGLES.forEach(function (f) { $(f).addEventListener("change", saveSettings); });
   // header actions: Samples (jump to the examples), History (last prompts, kept in this browser), Export (JSON / cURL)
   var HK = "olf.pg.history";
   function pastPrompts() { try { return JSON.parse(localStorage.getItem(HK) || "[]"); } catch (e) { return []; } }
@@ -126,7 +244,8 @@
   }
   function requestBody() {
     var msgs = [], sys = $("t-sys").value.trim(); if (sys) msgs.push({ role: "system", content: sys });
-    return { model: $("model").value, messages: msgs.concat(history), temperature: parseFloat($("temp").value) || undefined };
+    var p = {}; try { p = params(); } catch (e) { /* export what is valid */ }
+    return Object.assign({ model: $("model").value, messages: msgs.concat(history) }, p);
   }
   $("pg-samples").addEventListener("click", function () { var g = document.querySelector(".exgrid"); if (g) g.scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("pg-export").addEventListener("click", function () {

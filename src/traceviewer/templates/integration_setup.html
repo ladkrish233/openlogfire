@@ -7,5 +7,7 @@
 <h2 class="inth">Connect your collector</h2>
 <p class="adesc">Send metrics to <code>{{ endpoint }}</code> (the OTLP port, which takes <code>/v1/metrics</code>). When login is on, add a write token as shown in the config.</p>
 {% if i.pre %}<h2 class="inth">1. Create a monitoring user</h2><div class="cfgblk"><button type="button" class="pgact" data-copy="pre">Copy</button><pre id="pre">{{ i.pre }}</pre></div><h2 class="inth">2. Scrape {{ i.name }} with the OpenTelemetry Collector</h2>{% else %}<h2 class="inth">Scrape {{ i.name }} with the OpenTelemetry Collector</h2>{% endif %}
-<div class="cfgblk"><button type="button" class="pgact" data-copy="cfg">Copy</button><pre id="cfg">{{ config }}</pre></div>
+{% if code %}<div class="cfgblk"><button type="button" class="pgact" data-copy="cfg">Copy</button><pre id="cfg">{{ code }}</pre></div>{% else %}<div class="cfgblk"><button type="button" class="pgact" data-copy="cfg">Copy</button><pre id="cfg">{{ config }}</pre></div>{% endif %}
+<h2 class="inth">What Install adds</h2><p class="adesc">A <b>{{ i.name }} health</b> dashboard and {{ alerts|length }} alert rule{{ "" if alerts|length == 1 else "s" }}, checked every 5 minutes. Add notification channels on the <a href="{{ base }}/alerts{{ tq }}">Alerts</a> page.</p>
+<div class="tcard"><table class="grid"><thead><tr><th>Alert</th><th>Fires when this query returns rows (last hour)</th></tr></thead><tbody>{% for a in alerts %}<tr><td><b>{{ a.name }}</b></td><td class="mono small">{{ a.sql }}</td></tr>{% endfor %}</tbody></table></div>
 </section><script src="/static/integrations.js?v={{ asset_v }}"></script>{% endblock %}

@@ -475,3 +475,31 @@ def test_variable_types_validate_values_and_sdk_push(srv):
     assert form("/o/acme/p/app/variables/types/FeatureConfig/delete").status_code == 422  # still used by "flags"
     assert form("/o/acme/p/app/variables/types/Free/delete").status_code == 303
     assert "New variable type" in a.get("/o/acme/p/app/variables/types/new").text
+
+
+def test_integrations_catalog_install_alerts_and_detect(srv):
+    """Every catalog item installs a dashboard plus alert rules whose SQL really runs; Detect and Install picks only the
+    integrations whose data is arriving; the toast says when nothing was found."""
+    from traceviewer.integrations_catalog import CATALOG, alert_rules
+    from traceviewer import alerts
+    assert len(CATALOG) >= 24 and all(alert_rules(i) for i in CATALOG)
+    a = srv.login("a@x.io")
+    form = lambda path, **d: a.post(path, data={"csrf": csrf_of(a.get("/account").text), **d})
+    r = form("/o/acme/p/app/integrations/detect")
+    assert r.status_code == 303 and "detected=none" in r.headers["location"]
+    assert "No supported infrastructure detected yet" in a.get(r.headers["location"]).text
+    with srv.store.catalog() as c:
+        c.execute("INSERT INTO metric_points (project_id, name, unit, service, ts_ns, value, attrs) VALUES (?, 'redis.keys.evicted', '', 'cache', ?, 5, '{}')", (srv.pid, time.time_ns()))
+    r = form("/o/acme/p/app/integrations/detect")
+    assert "detected=redis" in r.headers["location"]
+    page = a.get(r.headers["location"]).text
+    assert "Installed Redis" in page and "Detect and Install" in page and "Beta" in page and "alerts" in page
+    names = {x["name"] for x in alerts.list_rules(srv.store, srv.pid)}
+    assert "Redis stopped reporting" in names and "Redis evicting keys" in names
+    for item in CATALOG:  # each install runs every alert query through the SQL engine (create_rule rejects one that does not run)
+        assert form(f"/o/acme/p/app/integrations/{item['key']}/install").status_code == 303, item["key"]
+    assert len(alerts.list_rules(srv.store, srv.pid)) == sum(len(alert_rules(i)) for i in CATALOG)
+    assert form("/o/acme/p/app/integrations/redis/install").status_code == 303 and \
+        len(alerts.list_rules(srv.store, srv.pid)) == sum(len(alert_rules(i)) for i in CATALOG)  # idempotent
+    setup = a.get("/o/acme/p/app/integrations/fastapi/setup").text
+    assert "instrument_fastapi" in setup and "What Install adds" in setup

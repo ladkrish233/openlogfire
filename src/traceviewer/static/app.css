@@ -839,3 +839,4 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .typeform{padding:16px}.hintbox{border:1px solid var(--bd);border-radius:8px;padding:12px;margin-bottom:14px}.codeblock{background:var(--hover);border-radius:6px;padding:10px 12px;font:12.5px/1.5 var(--mono);overflow:auto;white-space:pre}
 .stackform{display:flex;flex-direction:column;gap:10px}.stackform label{display:flex;flex-direction:column;gap:4px;font-weight:500}.stackform textarea,.stackform input{width:100%}
 .howto{padding:0 16px 16px}.howto summary{cursor:pointer;color:var(--accent);font-size:13px}
+.toastnote{border:1px solid var(--bd);background:var(--card);border-radius:8px;padding:10px 14px;margin:0 0 12px;box-shadow:0 2px 10px rgba(0,0,0,.06)}

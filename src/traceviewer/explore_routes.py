@@ -12,8 +12,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup
 
-from . import agents_detail, dashboards, dockerwatch, logs as logs_mod, metrics, rollup, sqlai, sqlquery
-from .integrations_catalog import BY_KEY, CATALOG, TAGS, collector_config, dashboard_panels
+from . import agents_detail, alerts as alerts_mod, dashboards, dockerwatch, logs as logs_mod, metrics, rollup, sqlai, sqlquery
+from .integrations_catalog import BY_KEY, CATALOG, TAGS, alert_rules, collector_config, dashboard_panels
 from .gateway import GatewayError
 from .gateway_routes import get_gateway
 from .api import get_store, json_body
@@ -435,18 +435,57 @@ def _ingest_url(request: Request) -> str:
 
 
 def _receiving(store: Store, project_id: int) -> set[str]:
+    """Integrations whose data is arriving: metric names with the item's prefix, or (SDK integrations) spans from its scope."""
     with store.catalog() as c:
         names = [r[0] for r in c.execute("SELECT DISTINCT name FROM metric_points WHERE project_id = ?", (project_id,))]
-    return {i["key"] for i in CATALOG if any(n.startswith(i["prefix"]) for n in names)}
+    scopes: set[str] = set()
+    if any(i.get("scope") for i in CATALOG):
+        try:
+            r = sqlquery.run(store, project_id, "SELECT DISTINCT scope_name FROM records", "24h", 200, internal=True)
+            scopes = {x[0] for x in r["rows"]}
+        except sqlquery.QueryError:
+            pass
+    return {i["key"] for i in CATALOG if (i["scope"] in scopes if i.get("scope") else any(n.startswith(i["prefix"]) for n in names))}
+
+
+def _installed(store: Store, project_id: int) -> set[str]:
+    have = {d["name"] for d in dashboards.list_all(store, project_id)}
+    return {i["key"] for i in CATALOG if f"{i['name']} health" in have}
+
+
+def _install(store: Store, project_id: int, item: dict) -> dict:
+    """The item's dashboard and alert rules; running it again reuses what exists (matched by name)."""
+    name = f"{item['name']} health"
+    try:
+        d = dashboards.create(store, project_id, name, dashboard_panels(item))
+    except dashboards.DashboardError:  # already installed: open the one we made
+        d = next(x for x in dashboards.list_all(store, project_id) if x["name"] == name)
+    have = {r["name"] for r in alerts_mod.list_rules(store, project_id)}
+    for rule in alert_rules(item):
+        if rule["name"] not in have:
+            alerts_mod.create_rule(store, project_id, {**rule, "interval_min": 5})
+    return d
 
 
 @router.get("/integrations", response_class=HTMLResponse)
-def integrations_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
-    live = _receiving(store, scope.project_id)
+def integrations_page(request: Request, theme: str = "", detected: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    live, installed = _receiving(store, scope.project_id), _installed(store, scope.project_id)
     groups: dict[str, list] = {}
     for i in CATALOG:
-        groups.setdefault(i["group"], []).append({**i, "live": i["key"] in live})
-    return templates.TemplateResponse(request, "integrations.html", {"theme": _theme(theme), "groups": groups, "tags": TAGS})
+        groups.setdefault(i["group"], []).append({**i, "live": i["key"] in live, "installed": i["key"] in installed, "n_alerts": len(alert_rules(i))})
+    return templates.TemplateResponse(request, "integrations.html", {"theme": _theme(theme), "groups": groups, "tags": TAGS,
+                                                                     "detected": [BY_KEY[k]["name"] for k in detected.split(",") if k in BY_KEY], "detect_ran": bool(detected)})
+
+
+@router.post("/integrations/detect")
+async def integrations_detect(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    """Detect and Install: every integration whose data is already arriving gets its dashboard and alerts."""
+    need(scope, "member")
+    await read_form(request)
+    found = sorted(_receiving(store, scope.project_id) - _installed(store, scope.project_id))
+    for k in found:
+        _install(store, scope.project_id, BY_KEY[k])
+    return RedirectResponse(f"{scope.base}/integrations{scope.tq}{'&' if scope.tq else '?'}detected={','.join(found) or 'none'}", 303)
 
 
 @router.post("/integrations/{key}/install")
@@ -456,11 +495,7 @@ async def integration_install(request: Request, key: str, store: Store = Depends
     item = BY_KEY.get(key)
     if item is None:
         raise HTTPException(404, "unknown integration")
-    name = f"{item['name']} health"
-    try:
-        d = dashboards.create(store, scope.project_id, name, dashboard_panels(item))
-    except dashboards.DashboardError:  # already installed: open the one we made
-        d = next(x for x in dashboards.list_all(store, scope.project_id) if x["name"] == name)
+    d = _install(store, scope.project_id, item)
     return RedirectResponse(f"{scope.base}/dashboards/{d['id']}{scope.tq}", 303)
 
 
@@ -470,7 +505,8 @@ def integration_setup(request: Request, key: str, theme: str = "", store: Store 
     if item is None:
         raise HTTPException(404, "unknown integration")
     return templates.TemplateResponse(request, "integration_setup.html", {
-        "theme": _theme(theme), "i": item, "live": key in _receiving(store, scope.project_id), "can_admin": role_at_least(scope.role, "admin"), "config": collector_config(item, _ingest_url(request)), "endpoint": _ingest_url(request)})
+        "theme": _theme(theme), "i": item, "live": key in _receiving(store, scope.project_id), "can_admin": role_at_least(scope.role, "admin"), "config": collector_config(item, _ingest_url(request)), "endpoint": _ingest_url(request),
+        "alerts": alert_rules(item), "code": item.get("code", "").replace("{endpoint}", _ingest_url(request))})
 
 
 def _spark(vals: list[float], w: int = 140, h: int = 28) -> str:

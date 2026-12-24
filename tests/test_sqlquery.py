@@ -417,3 +417,30 @@ def test_agent_detail_tabs_icon_optimizer_and_annotation_export(srv):
     assert csv_.status_code == 200 and csv_.text.startswith("trace_id,verdict") and "attachment" in csv_.headers["content-disposition"]
     honey = a.get("/o/acme/p/app/agents", params={"view": "honeycomb", "color": "cost"}).text
     assert "Agent Honeycomb" in honey and 'class="hex' in honey and "$0.00" in honey and "OpenAI" in honey
+
+
+def test_logs_page_columns_timeline_shift_and_ai_summary(srv):
+    """Logs like Logfire: Choose columns (Time/Message defaults plus attribute columns), a histogram strip whose arrows shift the
+    window back and forward, and Summarize with AI (no Gateway model -> a clear 409, not a crash)."""
+    import time as _t
+    from traceviewer import logs as logs_mod
+    now = _t.time_ns()
+    old = now - 20 * 60 * 10**9
+    logs_mod.store_records(srv.app.state.ingest.db_path, srv.pid, [
+        (now - 10**9, "error", "hosts", "api", "payment provider returned 502", json.dumps({"http.route": "/pay"})),
+        (old, "info", "hosts", "api", "an older line", "{}")])
+    a = srv.login("a@x.io")
+    page = a.get("/o/acme/p/app/logs").text
+    for part in ("Summarize with AI", "Shift timeline back", "Choose columns", "Scroll to newest", 'class="loghist"', "http.route", "Default columns"):
+        assert part in page
+    assert "payment provider returned 502" in page and "an older line" not in page
+    cols = a.get("/o/acme/p/app/logs", params={"cols": "time,message,http.route"}).text
+    assert "<th>http.route</th>" in cols and ">/pay<" in cols
+    assert "<th>Time</th>" not in a.get("/o/acme/p/app/logs", params={"cols": "message"}).text  # Time switched off
+    back = a.get("/o/acme/p/app/logs", params={"window": "15m", "end": int(_t.time()) - 15 * 60}).text  # shifted one window back
+    assert "an older line" in back and "payment provider returned 502" not in back and "Shift timeline forward" in back
+    r = a.post("/o/acme/p/app/api/logs/summarize", json={"window": "5m"})
+    assert r.status_code == 409 and "Gateway" in r.json()["detail"]
+    assert a.post("/o/acme/p/app/api/logs/summarize", json={"window": "5m", "q": "nothing-matches"}).status_code == 404
+    msgs = logs_mod.summarize_prompt(logs_mod.query(srv.store, srv.pid, "all", "", "", now - 60 * 10**9))
+    assert "payment provider returned 502" in msgs[1]["content"] and "ERROR" in msgs[1]["content"]

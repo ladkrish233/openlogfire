@@ -1,3 +1,4 @@
-{% if docker_note %}<tr><td colspan="4" class="muted">{{ docker_note }}</td></tr>{% endif %}
-{% for r in rows %}<tr class="logrow lv-{{ r.level }}"><td class="mono nowrap">{{ r.ts_ns|clock }}</td><td><span class="lvl {{ r.level }}">{{ r.level }}</span></td><td class="muted nowrap">{{ r.service or r.source }}</td><td class="mono logmsg">{{ r.body }}</td></tr>
-{% else %}<tr><td colspan="4" class="logempty">No logs found in the selected range.</td></tr>{% endfor %}
+{% if docker_note %}<tr><td colspan="{{ ncols + 2 }}" class="muted">{{ docker_note }}</td></tr>{% endif %}
+{% for r in rows %}<tr class="logrow lv-{{ r.level }}">{% if "time" in cols %}<td class="mono nowrap">{{ r.ts_ns|clock }}</td>{% endif %}<td><span class="lvl {{ r.level }}">{{ r.level }}</span></td>
+{% for c in extra_cols %}<td class="muted nowrap small">{% if c == "service" %}{{ r.service }}{% elif c == "source" %}{{ r.source }}{% else %}{{ r.attrs.get(c, "") }}{% endif %}</td>{% endfor %}<td class="mono logmsg" colspan="2">{% if "message" in cols %}{{ r.body }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="{{ ncols + 2 }}" class="logempty">No logs found in the selected range.</td></tr>{% endfor %}

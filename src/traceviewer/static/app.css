@@ -823,3 +823,16 @@ details[open]>.menu,details[open]>.sub{animation:menuin .15s var(--ease)}
 .honeyadd{text-align:right;margin:8px 0 0}
 .runstable td,.runstable th{white-space:nowrap;padding-left:8px;padding-right:8px;font-size:13px}.runstable .runmsg{max-width:380px;width:100%}.runstable td.small{max-width:110px;overflow:hidden;text-overflow:ellipsis}
 .runstable .pill{white-space:nowrap}
+/* Logs like Logfire: grouped range + Live, timeline strip, column chooser, AI summary */
+.rangegrp{display:inline-flex;align-items:stretch}.rangegrp select{border-top-right-radius:0;border-bottom-right-radius:0}.rangegrp .livepill{border-top-left-radius:0;border-bottom-left-radius:0;margin-left:-1px}
+.livepill:disabled{opacity:.45;cursor:not-allowed}
+.logtimeline{display:flex;align-items:stretch;gap:4px;padding:6px 10px;border-bottom:1px solid var(--line2)}
+.tlshift{display:grid;place-items:center;width:18px;color:var(--muted);border-radius:4px;text-decoration:none}.tlshift:hover{background:var(--hover);color:var(--text)}.tlshift.off{opacity:.35}
+.tlbox{flex:1;border:1px solid var(--bd);border-radius:6px;padding:2px 8px 2px;min-width:0}.tltop{display:flex;justify-content:space-between;line-height:16px}
+.loghist{display:block;width:100%;height:34px}.loghist .hb-o{fill:var(--muted);opacity:.45}.loghist .hb-w{fill:#e0a100}.loghist .hb-e{fill:var(--danger)}.loghist .hb-z{fill:var(--bd)}
+.loghistax{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.logtable th.colpick{width:28px;text-align:right;position:relative}.colpick summary{list-style:none;cursor:pointer;color:var(--muted)}.colpick summary::-webkit-details-marker{display:none}.colpick summary::after{display:none}
+.colmenu{right:0;left:auto;min-width:260px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;text-align:left;font-weight:400;text-transform:none;letter-spacing:0}
+.colmenu label{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}.colhead{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
+.colfilter{width:100%}.collist{max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:4px}
+.logsum{margin:8px 10px;padding:10px 12px;border:1px solid rgba(229,32,233,.3);background:rgba(229,32,233,.04);border-radius:8px}.logsumbody{white-space:pre-wrap;font-size:13px;line-height:1.5}

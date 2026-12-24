@@ -3,7 +3,6 @@ enough, exactly like the trace API; the query itself is confined by ``sqlquery``
 
 from __future__ import annotations
 
-import os
 import re
 import time
 from urllib.parse import quote
@@ -187,12 +186,9 @@ async def agent_optimize(request: Request, name: str, store: Store = Depends(get
     need(scope, "member")
     await read_form(request)
     try:
-        names = gw.model_names(scope.project_id)
-    except GatewayError:
-        names = []
-    model = os.environ.get("OPENLOGFIRE_SQL_AI_MODEL", "").strip() or (names[0] if names else "")
-    if not model:
-        raise HTTPException(409, "add a model on the Gateway page first: the optimizer asks it to review the runs")
+        model = sqlai.default_model(gw, scope.project_id)
+    except sqlai.SqlAiError as e:
+        raise HTTPException(e.status, str(e)) from None
 
     def complete(m, msgs):
         try:
@@ -506,23 +502,90 @@ LOG_LABELS = {"5m": "Last 5 minutes", "15m": "Last 15 minutes", "1h": "Last hour
 
 
 @router.get("/logs", response_class=HTMLResponse)
-def logs_page(request: Request, theme: str = "", window: str = "5m", source: str = "all", level: str = "", q: str = "", frag: int = 0,
-              store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
-    window = window if window in LOG_WINDOWS else "5m"
-    source = source if source in ("all", *logs_mod.SOURCES) else "all"
-    level = level if level in logs_mod.LEVELS else ""
-    q = q.strip()[:200]
-    since = int((time.time() - LOG_WINDOWS[window]) * 1e9)
+def logs_page(request: Request, theme: str = "", window: str = "5m", source: str = "all", level: str = "", q: str = "", frag: int = 0, end: int = 0,
+              cols: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    f = _log_filters(window, source, level, q, end)
     extra, docker_note = [], ""
-    if role_at_least(scope.role, "admin") and source in ("all", "docker"):
+    if role_at_least(scope.role, "admin") and f["source"] in ("all", "docker") and not f["end"]:
         try:
-            extra = dockerwatch.container_logs(LOG_WINDOWS[window])
+            extra = dockerwatch.container_logs(LOG_WINDOWS[f["window"]])
         except dockerwatch.DockerError:
             docker_note = "Docker is not reachable from here, so container output is not shown."
-    rows = logs_mod.query(store, scope.project_id, source, level, q, since, 500, extra)
-    ctx = {"theme": _theme(theme), "rows": rows, "window": window, "windows": LOG_LABELS, "source": source, "level": level, "q": q, "docker_note": docker_note,
-           "sources": [("all", "All"), ("kubernetes", "Kubernetes"), ("docker", "Docker"), ("hosts", "Hosts")], "levels": logs_mod.LEVELS}
-    return templates.TemplateResponse(request, "logs_rows.html" if frag else "logs.html", ctx)
+    rows = logs_mod.query(store, scope.project_id, f["source"], f["level"], f["q"], f["since"], 500, extra, f["until"])
+    picked = [c for c in dict.fromkeys(x.strip() for x in cols.split(",")) if c and len(c) <= 120][:12] if cols else list(LOG_DEFAULT_COLS)
+    extra_cols = [c for c in picked if c not in ("time", "message")]
+    ctx = {"theme": _theme(theme), "rows": rows, "window": f["window"], "windows": LOG_LABELS, "source": f["source"], "level": f["level"], "q": f["q"],
+           "docker_note": docker_note, "sources": [("all", "All"), ("kubernetes", "Kubernetes"), ("docker", "Docker"), ("hosts", "Hosts")], "levels": logs_mod.LEVELS,
+           "cols": picked, "extra_cols": extra_cols, "ncols": 1 + ("time" in picked) + ("message" in picked) + len(extra_cols), "end": f["end"]}
+    if frag:
+        return templates.TemplateResponse(request, "logs_rows.html", ctx)
+    keys: dict[str, int] = {}
+    for r in rows:
+        for k in r["attrs"]:
+            keys[k] = keys.get(k, 0) + 1
+    hist = logs_mod.histogram(store, scope.project_id, f["source"], f["level"], f["q"], f["since"], f["until"] or time.time_ns())
+    span_s = LOG_WINDOWS[f["window"]]
+    now = int(time.time())
+    end_s = f["end"] or now
+    ctx.update(attr_keys=["service", "source"] + sorted(keys, key=lambda k: (-keys[k], k))[:60], hist=_log_hist_svg(hist, span_s), cols_csv=",".join(picked),
+               back_end=end_s - span_s, fwd_end=0 if end_s + span_s >= now else end_s + span_s, span_label=_dur_label(span_s),
+               end_label="Now" if not f["end"] else time.strftime("%b %d %H:%M", time.gmtime(end_s)))
+    return templates.TemplateResponse(request, "logs.html", ctx)
+
+
+LOG_DEFAULT_COLS = ("time", "message")
+
+
+def _log_filters(window: str, source: str, level: str, q: str, end: int) -> dict:
+    window = window if window in LOG_WINDOWS else "5m"
+    end = end if 0 < end < time.time() else 0  # 0 = up to now (live); a past end comes from the shift arrows
+    hi = end or time.time()
+    return {"window": window, "source": source if source in ("all", *logs_mod.SOURCES) else "all", "level": level if level in logs_mod.LEVELS else "",
+            "q": q.strip()[:200], "end": end, "since": int((hi - LOG_WINDOWS[window]) * 1e9), "until": int(end * 1e9) if end else None}
+
+
+def _dur_label(s: int) -> str:
+    return f"{s // 86400}d" if s >= 86400 else f"{s // 3600}h" if s >= 3600 else f"{s // 60}m"
+
+
+def _log_hist_svg(hist: list[dict], span_s: int, w: int = 1200, h: int = 34) -> Markup:
+    """The timeline strip: one bar per bucket (errors red, warnings amber, the rest grey) with five time labels."""
+    top = max((b["error"] + b["warn"] + b["other"] for b in hist), default=0) or 1
+    bw = w / len(hist)
+    parts = []
+    for i, b in enumerate(hist):
+        y = h
+        for k, cls in (("other", "hb-o"), ("warn", "hb-w"), ("error", "hb-e")):
+            if b[k]:
+                bh = max(1.5, (h - 2) * b[k] / top)
+                y -= bh
+                parts.append(f'<rect class="{cls}" x="{i * bw + 1:.1f}" y="{y:.1f}" width="{max(bw - 2, 1):.1f}" height="{bh:.1f}"><title>{b[k]} {k}</title></rect>')
+        if not (b["error"] or b["warn"] or b["other"]):
+            parts.append(f'<rect class="hb-z" x="{i * bw + 1:.1f}" y="{h - 1.5}" width="{max(bw - 2, 1):.1f}" height="1.5"/>')
+    fmt = "%H:%M:%S" if span_s <= 3600 else "%H:%M" if span_s <= 86400 else "%b %d"
+    labels = "".join(f'<span>{time.strftime(fmt, time.gmtime(hist[min(len(hist) - 1, j * (len(hist) - 1) // 4)]["t"] / 1e9))}</span>' for j in range(5)) if hist else ""
+    return Markup(f'<svg class="loghist" viewBox="0 0 {w} {h}" preserveAspectRatio="none" aria-hidden="true">{"".join(parts)}</svg><div class="loghistax">{labels}</div>')
+
+
+@router.post("/api/logs/summarize")
+async def api_logs_summarize(request: Request, scope: Scope = Depends(resolve_scope), store: Store = Depends(get_store), gw=Depends(get_gateway)) -> dict:
+    """``{"window","source","level","q","end"}`` -> ``{"summary","model","count"}``: a gateway model summarizes the newest 300 matching logs."""
+    need(scope, "member")
+    b = await json_body(request)
+    try:
+        end = int(b.get("end") or 0)
+    except (TypeError, ValueError):
+        end = 0
+    f = _log_filters(str(b.get("window") or "5m"), str(b.get("source") or "all"), str(b.get("level") or ""), str(b.get("q") or ""), end)
+    rows = logs_mod.query(store, scope.project_id, f["source"], f["level"], f["q"], f["since"], 300, None, f["until"])
+    if not rows:
+        raise HTTPException(404, "no logs in this range to summarize")
+    try:
+        model = sqlai.default_model(gw, scope.project_id)
+        text = await run_in_threadpool(sqlai._complete, gw, scope.project_id, model, logs_mod.summarize_prompt(rows), 700)
+    except sqlai.SqlAiError as e:
+        raise HTTPException(e.status, str(e)) from None
+    return {"summary": text.strip(), "model": model, "count": len(rows)}
 
 
 @router.get("/hosts", response_class=HTMLResponse)

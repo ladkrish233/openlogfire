@@ -84,20 +84,54 @@ def store_records(db_path: str, project_id: int, rows: list[tuple], now: float |
     return len(rows)
 
 
-def query(store, project_id: int, source: str, level: str, q: str, since_ns: int, limit: int = 500, extra: list[dict] | None = None) -> list[dict]:
-    """Newest first. ``extra`` rows (live Docker output) are merged in before filtering."""
-    sql, args = "SELECT ts_ns, level, source, service, body FROM log_records WHERE project_id = ? AND ts_ns >= ?", [project_id, since_ns]
+def _where(project_id: int, source: str, level: str, q: str, since_ns: int, until_ns: int | None) -> tuple[str, list]:
+    sql, args = "project_id = ? AND ts_ns >= ?", [project_id, since_ns]
+    if until_ns is not None:
+        sql += " AND ts_ns < ?"; args.append(until_ns)
     if source in SOURCES:
         sql += " AND source = ?"; args.append(source)
     if level in LEVELS:
         sql += " AND level = ?"; args.append(level)
     if q:
         sql += " AND body LIKE ? ESCAPE '\\'"; args.append("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
-    sql += " ORDER BY ts_ns DESC LIMIT ?"; args.append(limit)
+    return sql, args
+
+
+def query(store, project_id: int, source: str, level: str, q: str, since_ns: int, limit: int = 500, extra: list[dict] | None = None,
+          until_ns: int | None = None) -> list[dict]:
+    """Newest first. ``extra`` rows (live Docker output) are merged in before filtering. Each row carries its attributes."""
+    where, args = _where(project_id, source, level, q, since_ns, until_ns)
     with store.catalog() as c:
-        rows = [dict(zip(("ts_ns", "level", "source", "service", "body"), r)) for r in c.execute(sql, args)]
+        rows = []
+        for r in c.execute(f"SELECT ts_ns, level, source, service, body, attrs FROM log_records WHERE {where} ORDER BY ts_ns DESC LIMIT ?", [*args, limit]):
+            try:
+                attrs = json.loads(r[5]) if r[5] else {}
+            except ValueError:
+                attrs = {}
+            rows.append({"ts_ns": r[0], "level": r[1], "source": r[2], "service": r[3], "body": r[4], "attrs": attrs if isinstance(attrs, dict) else {}})
     for e in extra or []:
-        if e["ts_ns"] >= since_ns and (source not in SOURCES or e["source"] == source) and (level not in LEVELS or e["level"] == level) and (not q or q.lower() in e["body"].lower()):
-            rows.append(e)
+        if e["ts_ns"] >= since_ns and (until_ns is None or e["ts_ns"] < until_ns) and (source not in SOURCES or e["source"] == source) \
+                and (level not in LEVELS or e["level"] == level) and (not q or q.lower() in e["body"].lower()):
+            rows.append({"attrs": {}, **e})
     rows.sort(key=lambda r: -r["ts_ns"])
     return rows[:limit]
+
+
+def histogram(store, project_id: int, source: str, level: str, q: str, since_ns: int, until_ns: int, buckets: int = 60) -> list[dict]:
+    """Counts per time bucket (oldest first), split into errors, warnings and the rest, for the timeline strip."""
+    step = max(1, (until_ns - since_ns) // buckets)
+    out = [{"t": since_ns + i * step, "error": 0, "warn": 0, "other": 0} for i in range(buckets)]
+    where, args = _where(project_id, source, level, q, since_ns, until_ns)
+    with store.catalog() as c:
+        for b, lvl, n in c.execute(f"SELECT (ts_ns - ?) / ? AS b, level, count(*) FROM log_records WHERE {where} GROUP BY b, level", [since_ns, step, *args]):
+            if 0 <= b < buckets:
+                out[b]["error" if lvl == "error" else "warn" if lvl == "warn" else "other"] += n
+    return out
+
+
+def summarize_prompt(rows: list[dict]) -> list[dict]:
+    lines = [f"{time.strftime('%H:%M:%S', time.gmtime(r['ts_ns'] / 1e9))} {r['level'].upper():5} {r.get('service') or r['source']}: {r['body'][:300]}" for r in rows]
+    return [{"role": "system", "content": "You summarize application and infrastructure logs for an on-call engineer. In at most 8 short bullet points: what is "
+                                          "happening, the errors and warnings that matter (with counts and the services involved), and what to look at first. "
+                                          "Only state what the logs show."},
+            {"role": "user", "content": "Logs, newest first:\n" + "\n".join(lines)}]

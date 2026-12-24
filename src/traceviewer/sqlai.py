@@ -58,12 +58,8 @@ def _complete(gw: Gateway, project_id: int, model: str, msgs: list[dict], max_to
         raise SqlAiError("the model returned an unexpected answer", 502) from None
 
 
-def generate(gw: Gateway, project_id: int, question: str) -> dict:
-    question = (question or "").strip()
-    if not question:
-        raise SqlAiError("ask a question first")
-    if len(question) > MAX_QUESTION:
-        raise SqlAiError(f"a question is limited to {MAX_QUESTION} characters")
+def default_model(gw: Gateway, project_id: int) -> str:
+    """The model the built-in assistants (SQL, agent optimizer, log summary) use: OPENLOGFIRE_SQL_AI_MODEL or the first Gateway model."""
     try:
         names = gw.model_names(project_id)
     except GatewayError as e:
@@ -71,4 +67,14 @@ def generate(gw: Gateway, project_id: int, question: str) -> dict:
     model = os.environ.get("OPENLOGFIRE_SQL_AI_MODEL", "").strip() or (names[0] if names else "")
     if not model:
         raise SqlAiError("add a model on the Gateway page first (or set OPENLOGFIRE_SQL_AI_MODEL)", 409)
+    return model
+
+
+def generate(gw: Gateway, project_id: int, question: str) -> dict:
+    question = (question or "").strip()
+    if not question:
+        raise SqlAiError("ask a question first")
+    if len(question) > MAX_QUESTION:
+        raise SqlAiError(f"a question is limited to {MAX_QUESTION} characters")
+    model = default_model(gw, project_id)
     return {"sql": extract_sql(_complete(gw, project_id, model, messages(question))), "model": model}

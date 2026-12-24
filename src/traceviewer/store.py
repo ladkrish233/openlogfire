@@ -1264,7 +1264,7 @@ class Store:
             for r in conn.execute("SELECT agent, hour / ? AS b, SUM(runs) FROM rollup_agent WHERE hour >= ? AND hour < ? "
                                   "GROUP BY agent, b", (interval_s, lo_s, hi_s)):
                 usage.setdefault(r[0], []).append((r[1], r[2]))
-        rows = [{"agent": k[0], "provider": k[1], "model": v[7], "runs": v[0], "failed": v[1], "cost": v[2],
+        rows = [{"agent": k[0], "provider": None if k[1] == "unknown" else k[1], "model": v[7], "runs": v[0], "failed": v[1], "cost": v[2],
                  "tokens_in": v[3], "tokens_out": v[4], "avg_ms": round(v[5] / v[0], 1) if v[0] else None, "last_ns": v[6]}
                 for k, v in acc.items()]
         # usage lists must be in bucket order across shards: sort each agent's (bucket, count) pairs

@@ -817,3 +817,16 @@ def test_upgrade_backup_checks_free_space_and_captures_the_wal(tmp_path, monkeyp
     assert b.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     b.close()
     conn.close()
+
+
+def test_agents_summary_leaves_the_provider_empty_when_the_run_has_none(tmp_path):
+    """The rollup stores a missing provider as 'unknown'; the Agents page must see None (as the raw SQL gives), or every
+    provider-less agent grows an 'unknown' tag."""
+    st = Store(tmp_path / "traces.db")
+    st.upsert_spans(1, [sp(1, 1, semantic_kind="agent", name="invoke_agent solo", attributes=json.dumps({"gen_ai.agent.name": "solo"})),
+                        sp(2, 1, semantic_kind="agent", name="invoke_agent duo", attributes=json.dumps({"gen_ai.agent.name": "duo"})),
+                        sp(2, 2, T0 + 10**6, parent=1, semantic_kind="llm", name="chat", model="m", attributes=json.dumps({"gen_ai.system": "openai"}))])
+    rows, _usage = st.summary_agents(1, T0 // 10**9 - 3600, T0 // 10**9 + 7200, 3600)
+    got = {r["agent"]: r["provider"] for r in rows}
+    assert got == {"solo": None, "duo": "openai"}
+    st.close()

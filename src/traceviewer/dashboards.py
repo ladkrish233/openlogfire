@@ -12,6 +12,7 @@ from .store import Store
 
 MAX_NAME, MAX_PANELS, MAX_SQL, MAX_TITLE = 100, 24, 4000, 100
 KINDS = ("stat", "table", "bar", "line")
+SIZES = ("s", "m", "l")  # a third, half or the full width of the dashboard grid
 WINDOWS = ("1h", "6h", "24h", "7d", "30d", "90d", "all")
 
 
@@ -33,7 +34,10 @@ def _panels(raw: Any) -> list[dict]:
         kind, win = p.get("kind", "table"), p.get("window", "24h")
         if kind not in KINDS or win not in WINDOWS:
             raise DashboardError(f"kind must be one of {', '.join(KINDS)} and window one of {', '.join(WINDOWS)}")
-        out.append({"title": str(p.get("title") or "Untitled")[:MAX_TITLE], "sql": p["sql"].strip(), "kind": kind, "window": win})
+        size = p.get("size") or "m"
+        if size not in SIZES:
+            raise DashboardError(f"size must be one of {', '.join(SIZES)}")
+        out.append({"title": str(p.get("title") or "Untitled")[:MAX_TITLE], "sql": p["sql"].strip(), "kind": kind, "window": win, "size": size})
     return out
 
 

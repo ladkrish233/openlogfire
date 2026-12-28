@@ -6,9 +6,10 @@
 <form id="panel-form" class="card panelform" hidden>
 <div class="fgrid"><label>Title<input type="text" name="title" maxlength="100" placeholder="Spans per hour"></label>
 <label>Display as<select name="kind">{% for k in kinds %}<option value="{{ k }}">{{ k|capitalize }}</option>{% endfor %}</select></label>
+<label>Width<select name="size"><option value="s">Small (a third)</option><option value="m" selected>Medium (half)</option><option value="l">Wide (full)</option></select></label>
 <label>Time window<select name="window">{% for w in windows %}<option value="{{ w }}"{% if w == '24h' %} selected{% endif %}>{{ window_labels[w] }}</option>{% endfor %}</select></label>
 <label class="wide">SQL<textarea name="sql" rows="5" spellcheck="false" maxlength="4000" required placeholder="SELECT service_name, count(*) AS spans FROM records GROUP BY service_name"></textarea></label>
-<p class="hint small muted wide">Stat shows the first value. Bar and line use the first column as the label and the second as the number.</p>
+<p class="hint small muted wide">Drag a panel by its header to move it. Stat shows the first value. Bar and line use the first column as the label and the second as the number.</p>
 <div class="factions wide"><button type="submit" class="primarybtn">Save panel</button><button type="button" id="panel-cancel">Cancel</button><span class="err small" id="panel-err" role="alert"></span></div></div></form>
 <div id="panels" class="panels"></div>
 <p class="muted dashempty" id="no-panels" hidden>This dashboard has no panels yet.{% if can_write %} Use <b>Add panel</b> to chart a SQL query.{% endif %}</p>

@@ -10,7 +10,7 @@ from tenancy_helpers import Server
 from traceviewer import dashboards, tenancy
 from traceviewer.store import Store
 
-PANEL = {"title": "Spans", "sql": "SELECT count(*) AS n FROM records", "kind": "stat", "window": "24h"}
+PANEL = {"title": "Spans", "sql": "SELECT count(*) AS n FROM records", "kind": "stat", "window": "24h", "size": "m"}
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +38,7 @@ def test_create_validates_and_names_are_unique_per_project(store):
 
 
 @pytest.mark.parametrize("panels", ["nope", [1], [{"sql": ""}], [{"sql": "x" * 4001}], [{"sql": "select 1", "kind": "pie"}],
-                                    [{"sql": "select 1", "window": "forever"}], [PANEL] * 25])
+                                    [{"sql": "select 1", "window": "forever"}], [{"sql": "select 1", "size": "xl"}], [PANEL] * 25])
 def test_bad_panels_are_refused(store, panels):
     with pytest.raises(dashboards.DashboardError):
         dashboards.create(store, 1, "d", panels)
@@ -46,8 +46,9 @@ def test_bad_panels_are_refused(store, panels):
 
 def test_panel_defaults_and_title_are_cleaned(store):
     d = dashboards.create(store, 1, "d", [{"sql": " SELECT 1 "}, {"title": "t" * 300, "sql": "select 2", "kind": "bar", "window": "7d"}])
-    assert d["panels"][0] == {"title": "Untitled", "sql": "SELECT 1", "kind": "table", "window": "24h"}
+    assert d["panels"][0] == {"title": "Untitled", "sql": "SELECT 1", "kind": "table", "window": "24h", "size": "m"}  # medium width by default
     assert len(d["panels"][1]["title"]) == 100 and d["panels"][1]["kind"] == "bar"
+    assert dashboards.create(store, 1, "w", [{"sql": "select 1", "size": "l"}])["panels"][0]["size"] == "l"  # a panel's width is kept
 
 
 def test_update_get_and_delete_are_project_scoped(store):

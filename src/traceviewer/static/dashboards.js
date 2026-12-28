@@ -32,6 +32,11 @@
   var panels = JSON.parse(root.dataset.panels || "[]"), labels = JSON.parse(root.dataset.labels || "{}");
   var grid = $("panels"), pform = $("panel-form"), perr = $("panel-err"), editing = -1;
 
+  var dragFrom = -1;
+  function move(from, to) {
+    if (to < 0 || to >= panels.length || from === to) return;
+    var n = panels.slice(), p = n.splice(from, 1)[0]; n.splice(to, 0, p); persist(n);
+  }
   function persist(next) {
     return api(base2, tq2, "/" + id, "PUT", { panels: next }).then(function (d) { panels = d.panels; draw(); });
   }
@@ -83,19 +88,30 @@
   function draw() {
     grid.textContent = ""; $("no-panels").hidden = panels.length > 0;
     panels.forEach(function (p, i) {
-      var card = el("article", "card panelcard kind-" + p.kind), head = el("header"), body = el("div", "pbody");
+      var card = el("article", "card panelcard kind-" + p.kind + " size-" + (p.size || "m")), head = el("header"), body = el("div", "pbody");
       head.appendChild(el("h3", "", p.title)); head.appendChild(el("span", "pill scope", p.kind)); head.appendChild(el("span", "muted small", labels[p.window] || p.window)); head.appendChild(el("span", "grow"));
       if (canWrite) {
+        head.appendChild(iconBtn("◀", "Move earlier", function () { move(i, i - 1); }));
+        head.appendChild(iconBtn("▶", "Move later", function () { move(i, i + 1); }));
+        head.appendChild(iconBtn("⇔", "Change width", function () { var n = panels.slice(); n[i] = Object.assign({}, p, { size: { s: "m", m: "l", l: "s" }[p.size || "m"] }); persist(n); }));
         head.appendChild(iconBtn("✎", "Edit panel", function () { openForm(i); }));
         head.appendChild(iconBtn("✕", "Delete panel", function () { if (confirm("Delete this panel?")) persist(panels.filter(function (_, j) { return j !== i; })); }));
+      }
+      if (canWrite) {  // drag the header to move the panel, as in Logfire's dashboard editor
+        head.draggable = true; head.title = "Drag to move";
+        head.addEventListener("dragstart", function (e) { dragFrom = i; card.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); });
+        head.addEventListener("dragend", function () { card.classList.remove("dragging"); grid.querySelectorAll(".dropat").forEach(function (c) { c.classList.remove("dropat"); }); });
+        card.addEventListener("dragover", function (e) { if (dragFrom < 0 || dragFrom === i) return; e.preventDefault(); card.classList.add("dropat"); });
+        card.addEventListener("dragleave", function () { card.classList.remove("dropat"); });
+        card.addEventListener("drop", function (e) { e.preventDefault(); var from = dragFrom; dragFrom = -1; if (from >= 0 && from !== i) move(from, i); });
       }
       card.appendChild(head); card.appendChild(body); grid.appendChild(card); runPanel(p, body);
     });
   }
   function openForm(i) {
     editing = i; perr.textContent = "";
-    var p = i >= 0 ? panels[i] : { title: "", kind: "table", window: "24h", sql: "" };
-    ["title", "kind", "window", "sql"].forEach(function (k) { pform.elements[k].value = p[k]; });
+    var p = i >= 0 ? panels[i] : { title: "", kind: "table", window: "24h", sql: "", size: "m" };
+    ["title", "kind", "window", "sql", "size"].forEach(function (k) { pform.elements[k].value = p[k] || (k === "size" ? "m" : ""); });
     pform.hidden = false; pform.elements.title.focus();
   }
   if (canWrite) {
@@ -103,7 +119,7 @@
     $("panel-cancel").addEventListener("click", function () { pform.hidden = true; });
     pform.addEventListener("submit", function (e) {
       e.preventDefault(); perr.textContent = "";
-      var p = { title: pform.elements.title.value, kind: pform.elements.kind.value, window: pform.elements.window.value, sql: pform.elements.sql.value };
+      var p = { title: pform.elements.title.value, kind: pform.elements.kind.value, window: pform.elements.window.value, sql: pform.elements.sql.value, size: pform.elements.size.value };
       var next = panels.slice(); if (editing >= 0) next[editing] = p; else next.push(p);
       persist(next).then(function () { pform.hidden = true; }).catch(function (x) { perr.textContent = x.message; });
     });

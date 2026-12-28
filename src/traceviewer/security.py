@@ -14,6 +14,12 @@ from .config import Config
 logger = logging.getLogger(__name__)
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 EXAMPLE_SECRETS = ("change-me", "changeme", "secret", "test-secret")
+def _frame_src(request) -> str:
+    """Custom panels embed the organization's allowed panel hosts (set by the page while rendering); nothing else may be framed."""
+    hosts = [h for h in getattr(request.state, "frame_hosts", None) or [] if h == "*" or h.startswith(("https://", "http://"))]
+    return ("; frame-src 'self' " + " ".join(hosts)) if hosts else ""
+
+
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "base-uri 'none'; object-src 'none'; form-action 'self'")
 
@@ -65,6 +71,6 @@ def install(app: FastAPI, config: Config, browser: bool = True) -> None:
             elif existing.startswith("frame-ancestors"):  # the embed route decides who may frame it
                 h["Content-Security-Policy"] = existing.rstrip("; ") + "; " + CSP
             elif not existing:
-                h["Content-Security-Policy"] = "frame-ancestors 'none'; " + CSP
+                h["Content-Security-Policy"] = "frame-ancestors 'none'; " + CSP + _frame_src(request)
                 h["X-Frame-Options"] = "DENY"
         return resp

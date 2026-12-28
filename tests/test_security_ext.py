@@ -200,6 +200,9 @@ def test_project_settings_sections_public_traces_and_custom_panels(srv):
     tid, sid = (7).to_bytes(16, "big").hex(), (7).to_bytes(8, "big").hex()
     frag = srv.v.get(f"{base}/traces/{tid}/spans/{sid}/fragment").text
     assert f"https://admin.example.com/t/{tid}?s=shop%20api" in frag and ">Panels<" in frag
+    assert f'<iframe src="https://admin.example.com/t/{tid}?s=shop%20api"' in frag  # drawn inside the page, like Logfire
+    csp = srv.v.get(f"{base}/").headers["content-security-policy"]
+    assert "frame-src 'self' https://*.example.com" in csp  # only the allowed panel hosts may be framed
     with srv.store.catalog() as c:
         c.execute("INSERT INTO trace_shares (token, project_id, trace_id, created_at) VALUES ('tok123', ?, ?, 1)", (srv.pid, tid))
     assert "tok123" in srv.a.get(f"{base}/settings/public").text

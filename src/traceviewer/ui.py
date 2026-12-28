@@ -74,6 +74,12 @@ def _nav(request: Request) -> dict:
     nav["prefs_json"] = page_json(request)
     if scope:
         from . import sqlquery
+        try:  # custom panels: let this page frame the org's allowed panel hosts (security middleware reads it)
+            from .project_settings import list_panels, panel_hosts
+            if list_panels(request.app.state.store, scope.project_id):
+                request.state.frame_hosts = panel_hosts(a.accounts, scope.org_id)
+        except Exception:  # panels must never break a page
+            pass
         nav["nav_env"] = sqlquery.ENV.get()
         nav["nav_envs"] = _project_envs(request, scope.project_id)
     try:
@@ -735,7 +741,9 @@ def _agent_ctx(span, attrs: dict, raw: dict, trace: list) -> dict:
 @router.get("/traces/{trace_id}/spans/{span_id}", response_class=HTMLResponse)
 def span_detail(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store),
                 scope: Scope = Depends(ui_scope)):
-    return templates.TemplateResponse(request, "span.html", _span_ctx(trace_id, span_id, store, scope, True))
+    ctx = _span_ctx(trace_id, span_id, store, scope, True)
+    _add_panels(request, store, scope, ctx, trace_id, span_id)
+    return templates.TemplateResponse(request, "span.html", ctx)
 
 
 @router.get("/traces/{trace_id}/spans/{span_id}/fragment", response_class=HTMLResponse)
@@ -746,6 +754,12 @@ def span_fragment(request: Request, trace_id: str, span_id: str, store: Store = 
         with store.catalog() as c:
             r = c.execute("SELECT token FROM trace_shares WHERE project_id = ? AND trace_id = ?", (scope.project_id, trace_id)).fetchone()
         ctx["share_url"] = f"{request.base_url}share/{r[0]}" if r else ""
+    _add_panels(request, store, scope, ctx, trace_id, span_id)
+    return templates.TemplateResponse(request, "span_fragment.html", ctx)
+
+
+def _add_panels(request: Request, store: Store, scope: Scope, ctx: dict, trace_id: str, span_id: str) -> None:
+    """Custom panels for this span (Project settings > Custom panels), drawn inside the span view."""
     from .project_settings import panel_links
     sp = ctx.get("span")
     try:
@@ -753,4 +767,3 @@ def span_fragment(request: Request, trace_id: str, span_id: str, store: Store = 
                                          {"trace_id": trace_id, "span_id": span_id, "service_name": getattr(sp, "service_name", ""), "span_name": getattr(sp, "name", "")})
     except Exception:  # a broken panel must not break the span view
         ctx["panel_links"] = []
-    return templates.TemplateResponse(request, "span_fragment.html", ctx)

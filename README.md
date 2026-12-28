@@ -433,9 +433,8 @@ Honest gaps against Logfire:
 
 - **Scale:** one process and one box (about 7,000 spans/s ingest; see [Scaling and limits](#scaling-and-limits)). No
   replication or failover, and no cross-region data.
-- **Custom panels** open as links from a span (with its ids and service filled in), not as panels drawn inside the page.
 - **Environment picker**: a picked environment makes the overview pages read span rows instead of hourly rollups (exact, slower on very large projects). Metric points sent before this version carry no environment, so they drop out when one is picked.
-- **Only Logfire's pages are in the menus.** Earlier extras (Users, API health, org-wide Retention, Audit log) are off the menus; their old links still work so existing API health probes and retention settings stay manageable. Retention now lives in Project settings > General.
+- **Only Logfire's pages.** Earlier extras are gone: API health probes, the Docker Security tab, the Users page (Live's user filter covers it), the org-wide Retention page (retention is per project in Project settings > General) and the Audit log page (events are still recorded; admins read them at `/o/<org>/api/audit`).
 - **Hosted extras:** no billing or plans (everything is on), no Pydantic-hosted AI. The AI features (SQL assistant, Live
   agent command, Summarize logs, agent Optimize, Playground) use any model you add on the Gateway page; they were checked
   with a local reasoning model and a stand-in.

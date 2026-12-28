@@ -174,3 +174,33 @@ def test_add_data_page_options_guides_and_key(srv):
     assert "OTEL_EXPORTER_OTLP_ENDPOINT=http" in ts and "authorization=Bearer%20&lt;write token&gt;" in ts and "{endpoint}" not in ts
     assert "Create a write token" in srv.v.get(base, params={"setup": "key"}).text
     assert "Agent frameworks" in srv.v.get(base, params={"setup": "manual"}).text
+
+
+def test_project_settings_sections_public_traces_and_custom_panels(srv):
+    """Project settings like Logfire: every section renders; public traces can be revoked; custom panels need an allowed panel
+    host and show (filled in) on a span's details."""
+    import time as _t
+    from traceviewer.models import Span
+    base = "/o/acme/p/app"
+    for sec, needle in [("general", "Delete project"), ("members", "admin@a.test"), ("security", "New API key"), ("public", "No public traces"),
+                        ("delivery", "Recent deliveries"), ("panels", "Allowed panel hosts")]:
+        page = srv.a.get(f"{base}/settings/{sec}").text
+        assert needle in page and "Exit project settings" in page, sec
+    assert srv.a.get(f"{base}/settings").headers.get("location", "").endswith("/settings/general") or srv.a.get(f"{base}/settings", follow_redirects=False).status_code == 303
+    assert srv.a.get(f"{base}/settings/nope").status_code == 404
+    r = form(srv.a, f"{base}/settings/panels", name="Admin", url="https://admin.example.com/t/{trace_id}?s={service_name}")
+    assert "not+an+allowed" in r.headers["location"] or "not%20an%20allowed" in r.headers["location"]
+    assert form(srv.a, f"{base}/settings/panels/hosts", hosts="ftp://bad").headers["location"].count("error=") == 1
+    assert form(srv.a, f"{base}/settings/panels/hosts", hosts="https://*.example.com").status_code == 303
+    assert form(srv.a, f"{base}/settings/panels", name="Admin", url="https://admin.example.com/t/{trace_id}?s={service_name}").status_code == 303
+    assert form(srv.v, f"{base}/settings/panels", name="X", url="https://x.example.com/").status_code == 403
+    now = _t.time_ns()
+    srv.store.upsert_spans(srv.pid, [Span(trace_id=(7).to_bytes(16, "big"), span_id=(7).to_bytes(8, "big"), name="checkout", kind=1, start_ns=now, end_ns=now + 10**6,
+                                          status=0, service_name="shop api", attributes="{}", resource="{}", received_at=1, error=False)])
+    tid, sid = (7).to_bytes(16, "big").hex(), (7).to_bytes(8, "big").hex()
+    frag = srv.v.get(f"{base}/traces/{tid}/spans/{sid}/fragment").text
+    assert f"https://admin.example.com/t/{tid}?s=shop%20api" in frag and ">Panels<" in frag
+    with srv.store.catalog() as c:
+        c.execute("INSERT INTO trace_shares (token, project_id, trace_id, created_at) VALUES ('tok123', ?, ?, 1)", (srv.pid, tid))
+    assert "tok123" in srv.a.get(f"{base}/settings/public").text
+    assert form(srv.a, f"{base}/settings/public/tok123/revoke").status_code == 303 and "tok123" not in srv.a.get(f"{base}/settings/public").text

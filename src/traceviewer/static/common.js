@@ -271,3 +271,12 @@ document.addEventListener("submit", function (e) {
   addEventListener("popstate", function (e) { if (e.state && e.state.olfTab) swap(location.href, false); });
   if (!history.state) history.replaceState({ olfTab: 1 }, "", location.href);
 })();
+
+// Environment picker (sidebar, every page): remembered in a cookie the server reads, so every page filters by it.
+(function () {
+  var fv = document.getElementById("f-env"); if (!fv) return;
+  fv.addEventListener("change", function () {
+    document.cookie = "olf_env=" + encodeURIComponent(fv.value) + "; path=/; max-age=" + (fv.value ? 31536000 : 0) + "; samesite=lax";
+    if (!document.getElementById("frame")) location.reload();  // Live and trace pages filter in place
+  });
+})();

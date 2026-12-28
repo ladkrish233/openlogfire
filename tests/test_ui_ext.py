@@ -665,3 +665,27 @@ def test_live_agent_command_writes_a_checked_condition(srv, monkeypatch):
     page = srv.m.get("/o/acme/p/app/").text
     for part in ('id="fp-ai"', 'Write a filter', 'data-tab="saved"', "Shift timeline back", "Shift timeline forward", "View history", "Scroll to newest"):
         assert part in page
+
+
+def test_environment_picker_filters_every_page(srv):
+    """The sidebar Environment picker (cookie olf_env) is on every page and filters the span-based views; pages that read
+    hourly rollups switch to the spans so the filter applies; token (API/MCP) calls ignore it."""
+    import json as _j
+    import time as _t
+    from traceviewer.models import Span
+    now = _t.time_ns()
+
+    def sp(n, service, env):
+        res = {"service.name": service, "deployment.environment.name": env}
+        return Span(trace_id=n.to_bytes(16, "big"), span_id=n.to_bytes(8, "big"), name="GET /", kind=2, start_ns=now - n * 10**9, end_ns=now - n * 10**9 + 10**6,
+                    status=0, service_name=service, attributes="{}", resource=_j.dumps(res), received_at=1, error=False)
+    srv.store.upsert_spans(srv.pid, [sp(1, "api-prod", "production"), sp(2, "api-staging", "staging")])
+    base = "/o/acme/p/app"
+    page = srv.v.get(f"{base}/services", params={"window": "7d"}).text
+    assert 'id="f-env"' in page and ">production<" in page and ">staging<" in page and "api-prod" in page and "api-staging" in page
+    srv.v.cookies.set("olf_env", "production")
+    prod = srv.v.get(f"{base}/services", params={"window": "7d"}).text
+    assert "api-prod" in prod and "api-staging" not in prod and '<option selected>production</option>' in prod
+    assert 'id="f-env"' in srv.v.get(f"{base}/integrations").text
+    srv.v.cookies.delete("olf_env")
+    assert "api-staging" in srv.v.get(f"{base}/services", params={"window": "7d"}).text

@@ -94,6 +94,11 @@ FROM records WHERE model IS NOT NULL AND kind = 'llm' GROUP BY model, provider""
 _SORTS = {"runs": "runs", "cost": "cost", "recent": "last_ns", "name": "agent"}
 
 
+def _use_rollup(window: str) -> bool:
+    """Hourly rollups have no environment column, so a picked environment reads the spans (exact, slower on huge projects)."""
+    return window in ROLLUP_WINDOWS and not sqlquery.ENV.get()
+
+
 def _win(w: str) -> str:
     return w if w in sqlquery.WINDOWS else "24h"
 
@@ -131,7 +136,7 @@ def agents_page(request: Request, theme: str = "", window: str = "7d", sort: str
                 dir: str = "desc", view: str = "grid", color: str = "tokens", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window, sort = _win(window), sort if sort in _SORTS else "runs"
     bsec = BUCKET_SECS.get(window, 3600 if window == "24h" else 86400)
-    if window in ROLLUP_WINDOWS:  # a day or more: read the hourly agent rollup instead of scanning spans
+    if _use_rollup(window):  # a day or more: read the hourly agent rollup instead of scanning spans
         lo_s, hi_s = _rollup_window(window)
         rows, usage = store.summary_agents(scope.project_id, lo_s, hi_s, bsec)
     else:
@@ -316,7 +321,7 @@ def services_page(request: Request, theme: str = "", window: str = "7d", q: str 
     window = _win(window)
     needle = q.strip().lower()[:100]
     bsec = BUCKET_SECS.get(window, 86400)
-    if window in ROLLUP_WINDOWS:  # a day or more: read the hourly service rollup instead of scanning spans
+    if _use_rollup(window):  # a day or more: read the hourly service rollup instead of scanning spans
         lo_s, hi_s = _rollup_window(window)
         rows, buckets = store.summary_services(scope.project_id, lo_s, hi_s, bsec)
         ghist = [0] * rollup.N_BUCKETS
@@ -380,7 +385,7 @@ def errors_page(request: Request, theme: str = "", window: str = "24h", q: str =
               "can_admin": role_at_least(scope.role, "admin"), "counts": issues_mod.counts(store, scope.project_id) if enabled else {}}
     if enabled and view != "all":
         return templates.TemplateResponse(request, "errors.html", {**common, "issues": issues_mod.list_issues(store, scope.project_id, view, q.strip()[:100]), "rows": []})
-    if window in ROLLUP_WINDOWS:  # a day or more: read the hourly error rollup instead of scanning spans
+    if _use_rollup(window):  # a day or more: read the hourly error rollup instead of scanning spans
         lo_s, hi_s = _rollup_window(window)
         rows = store.summary_errors(scope.project_id, lo_s, hi_s)
     else:
@@ -440,7 +445,7 @@ def llms_page(request: Request, theme: str = "", window: str = "24h", tab: str =
               store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
     needle = q.strip().lower()[:100]
-    if window in ROLLUP_WINDOWS:  # a day or more: read the hourly model rollup instead of scanning spans
+    if _use_rollup(window):  # a day or more: read the hourly model rollup instead of scanning spans
         lo_s, hi_s = _rollup_window(window)
         models = store.summary_models(scope.project_id, lo_s, hi_s)
     else:

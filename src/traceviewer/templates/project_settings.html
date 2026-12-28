@@ -1,0 +1,63 @@
+{% extends "base.html" %}{% block title %}Project settings - {{ scope.project_name }}{% endblock %}
+{% macro pnav(href, label, icon, on) %}<a class="nl{{ ' on' if on }}" href="{{ href }}"{% if on %} aria-current="page"{% endif %}><svg class="ic" aria-hidden="true"><use href="#i-{{ icon }}"/></svg><span class="t">{{ label }}</span></a>{% endmacro %}
+{% block sidebar %}<aside class="side" id="side">
+<details class="swt proj"><summary title="Project"><span class="ib"><svg class="ic" aria-hidden="true"><use href="#i-project"/></svg></span><span class="lbl"><small>Project</small>{{ scope.project_name }}</span></summary><div class="menu">
+{% for p in projects %}<a href="/o/{{ org.org_slug }}/p/{{ p.slug }}/settings/{{ psection }}"{% if p.slug == scope.project_slug %} aria-current="true"{% endif %}>{{ p.name }}</a>{% endfor %}</div></details>
+<a class="nl back" href="{{ base }}/{{ tq }}"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg><span class="t">Exit project settings</span></a>
+<nav class="navs" aria-label="Project settings">
+<div class="ngroup2"><span class="t">Overview: {{ scope.project_name }}</span></div>
+{{ pnav(base ~ '/settings/general' ~ tq, 'General', 'settings', psection == 'general') }}{{ pnav(base ~ '/settings/members' ~ tq, 'Members', 'users', psection == 'members') }}{{ pnav(base ~ '/settings/security' ~ tq, 'Security & access', 'shield', psection == 'security') }}
+<div class="ngroup2"><span class="t">Data</span></div>
+{{ pnav(base ~ '/settings/setup' ~ tq, 'Add Data', 'add', false) }}{{ pnav(base ~ '/settings/fleet' ~ tq, 'Fleet', 'nodes', false) }}{{ pnav(base ~ '/settings/public' ~ tq, 'Public traces', 'compass', psection == 'public') }}
+<div class="ngroup2"><span class="t">Notifications</span></div>
+{{ pnav(base ~ '/settings/delivery' ~ tq, 'Delivery', 'alerts', psection == 'delivery') }}
+<div class="ngroup2"><span class="t">Customize</span></div>
+{{ pnav(base ~ '/settings/panels' ~ tq, 'Custom panels', 'dashboard', psection == 'panels') }}
+<div class="ngroup2"><span class="t">Other settings</span></div>
+{{ pnav('/o/' ~ org.org_slug ~ '/settings', 'Go to org settings', 'org', false) }}{% if not local %}{{ pnav('/account', 'Go to account settings', 'users', false) }}{% endif %}
+</nav></aside>{% endblock %}
+{% block body %}<section class="pane psettings">
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+{% if psection == 'general' %}
+<h1>General</h1>
+<div class="tcard pcard"><dl class="kv"><dt>Project</dt><dd>{{ scope.project_name }}</dd><dt>Slug</dt><dd class="mono">{{ scope.project_slug }}</dd><dt>Organization</dt><dd>{{ scope.org_name }}</dd>
+<dt>Keeps data</dt><dd>{% if days %}{{ days }} days{% if err_days %} (errors {{ err_days }} days){% endif %}{% else %}the server default{% endif %}{% if max_bytes %}, up to {{ (max_bytes / 1e9)|round(1) }} GB{% endif %} &middot; <a href="/o/{{ org.org_slug }}/settings/retention?project={{ scope.project_slug }}">Change retention</a></dd>
+<dt>Data</dt><dd>{{ 'Receiving traces' if traces else 'No traces yet' }} &middot; <a href="{{ base }}/settings/setup{{ tq }}">Add data</a></dd></dl></div>
+{% if can_admin %}<h2>Delete project</h2><p class="adesc">Deletes the project and all of its data. This cannot be undone.</p>
+<form method="post" action="/o/{{ org.org_slug }}/settings/projects/{{ scope.project_slug }}/delete" class="inline" data-confirm="Delete project {{ scope.project_name }} and all its data?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete project</button></form>{% endif %}
+{% elif psection == 'members' %}
+<h1>Members</h1>
+{% if local %}<p class="adesc">Local mode has one user (you). Run the viewer with <code>--auth</code> to add members.</p>
+{% else %}<p class="adesc">Everyone in {{ scope.org_name }} can open this project with their organization role. <a href="/o/{{ org.org_slug }}/settings/members">Manage members</a></p>
+<div class="tcard"><table class="grid"><thead><tr><th>Member</th><th>Role</th><th>Status</th></tr></thead><tbody>{% for m in members %}<tr><td>{{ m.email }}</td><td>{{ m.role }}</td><td>{{ 'Active' if m.is_active else 'Disabled' }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% elif psection == 'security' %}
+<h1>Security &amp; access</h1>
+{% if local %}<p class="adesc">Local mode needs no tokens: anything on this machine can send to <code>{{ request.url.hostname }}</code>.</p>
+{% else %}<p class="adesc">This project's API keys. Write tokens send telemetry; read tokens query it (API, embeds, MCP).</p>
+<div class="tcard"><table class="grid"><thead><tr><th>Name</th><th>Kind</th><th>Token</th><th>Created</th><th>Expires</th><th>Last used</th></tr></thead><tbody>
+{% for t in tokens %}<tr{% if t.revoked_at %} class="muted"{% endif %}><td>{{ t.name }}</td><td>{{ t.kind }}</td><td class="mono">{{ t.token_prefix }}…</td><td>{{ (t.created_at * 1000000000)|when }}</td><td>{% if t.expires_at %}{{ (t.expires_at * 1000000000)|when }}{% else %}never{% endif %}</td><td>{% if t.revoked_at %}revoked{% elif t.last_used_at %}{{ (t.last_used_at * 1000000000)|when }}{% else %}never{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">No tokens yet.</td></tr>{% endfor %}</tbody></table></div>
+{% if can_admin %}<p><a class="btnlink primary" href="/o/{{ org.org_slug }}/settings/tokens?project={{ scope.project_slug }}">New API key</a></p>{% endif %}{% endif %}
+{% elif psection == 'public' %}
+<h1>Public traces</h1><p class="adesc">Traces shared with a link. Anyone with the link sees a read-only copy (names, timings, status, attributes; no message bodies). Share a trace from its details panel.</p>
+<div class="tcard"><table class="grid"><thead><tr><th>Trace</th><th>Link</th><th>Shared</th><th></th></tr></thead><tbody>
+{% for s in shares %}<tr><td class="mono"><a href="{{ base }}/traces/{{ s.trace_id }}{{ tq }}">{{ s.trace_id[:16] }}…</a></td><td class="mono small"><a href="{{ share_base }}{{ s.token }}" target="_blank" rel="noopener">{{ share_base }}{{ s.token[:10] }}…</a></td><td>{{ (s.created_at * 1000000000)|when }}</td>
+<td class="r">{% if can_write %}<form method="post" action="{{ base }}/settings/public/{{ s.token }}/revoke{{ tq }}" class="inline" data-confirm="Stop sharing this trace?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Stop sharing</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">No public traces.</td></tr>{% endfor %}</tbody></table></div>
+{% elif psection == 'delivery' %}
+<h1>Delivery</h1><p class="adesc">Where alerts, new Issues and gateway health notices go, and what was sent. <a href="{{ base }}/alerts{{ tq }}#channels">Add a channel</a> &middot; <a href="/o/{{ org.org_slug }}/settings/connections">Connections</a></p>
+<h2>Channels</h2><div class="tcard"><table class="grid"><thead><tr><th>Name</th><th>Type</th><th>Enabled</th></tr></thead><tbody>{% for h in hooks %}<tr><td>{{ h.name }}</td><td>{{ kinds.get(h.kind, h.kind) }}</td><td>{{ 'Yes' if h.enabled else 'No' }}</td></tr>{% else %}<tr><td colspan="3" class="muted">No channels yet.</td></tr>{% endfor %}</tbody></table></div>
+<h2>Recent deliveries</h2><div class="tcard"><table class="grid"><thead><tr><th>When</th><th>Channel</th><th>Event</th><th>Status</th><th>Attempts</th></tr></thead><tbody>
+{% for d in deliveries %}<tr><td>{{ (d.created_at * 1000000000)|when }}</td><td>{{ d.webhook or '(deleted)' }}</td><td class="mono small">{{ d.event }}</td><td><span class="pill{{ ' ok' if d.status == 'ok' }}">{{ d.status }}</span>{% if d.error %} <span class="err small">{{ d.error }}</span>{% endif %}</td><td>{{ d.attempts }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">Nothing sent yet.</td></tr>{% endfor %}</tbody></table></div>
+{% elif psection == 'panels' %}
+<h1>Custom panels</h1><p class="adesc">Links from a span's details to your own tools, with the record's fields in the URL: <code>{trace_id}</code> <code>{span_id}</code> <code>{service_name}</code> <code>{span_name}</code>. They show under <b>Panels</b> when you open a span.</p>
+<div class="tcard"><table class="grid"><thead><tr><th>Name</th><th>URL</th><th></th></tr></thead><tbody>
+{% for p in panels %}<tr><td>{{ p.name }}</td><td class="mono small">{{ p.url }}</td><td class="r">{% if can_admin %}<form method="post" action="{{ base }}/settings/panels/{{ p.id }}/delete{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="3" class="muted">No custom panels yet.</td></tr>{% endfor %}</tbody></table></div>
+{% if can_admin %}<h2>New panel</h2><form method="post" action="{{ base }}/settings/panels{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name<input name="name" required maxlength="60" placeholder="Customer admin"></label><label class="wide">URL<input name="url" required placeholder="https://admin.example.com/traces/{trace_id}"></label><button class="primary" type="submit">Add panel</button></form>
+<h2>Allowed panel hosts</h2><p class="adesc">Shared by every project in {{ scope.org_name }}. Panels can only point at these hosts.</p>
+<form method="post" action="{{ base }}/settings/panels/hosts{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="wide">Hosts<textarea name="hosts" rows="3" placeholder="https://admin.example.com&#10;https://*.example.com">{{ hosts|join('\n') }}</textarea></label><button type="submit">Save hosts</button></form>{% endif %}
+{% endif %}
+</section>{% endblock %}

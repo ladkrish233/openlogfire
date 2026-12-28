@@ -14,6 +14,13 @@
 <label class="chk"><input type="checkbox" name="mcp_enabled" value="1"{% if sec.mcp_enabled %} checked{% endif %}> Allow MCP clients (Claude Code, Cursor, Codex...) to connect</label>
 <button class="primary" type="submit">Save</button></form>
 <p class="muted small">MCP endpoint: <code>{{ url }}/mcp</code>. Clients sign in with OAuth in the browser, or send a read token.</p>
+{% elif tab == 'hosts' %}
+<h2>Custom panel hosts</h2>
+<p class="adesc">Custom panels receive the fields of the record a member opens (trace and span ids, service, span name). Panels can send that data only to the hosts on this list, in every project of this organization.</p>
+<form method="post" action="/o/{{ org.org_slug }}/settings/security/hosts" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="wide">Allowed hosts<textarea name="hosts" rows="4" placeholder="https://api.example.com&#10;https://*.example.com">{{ panel_hosts|join('\n') }}</textarea></label>
+<p class="muted small">Use origins such as https://api.example.com or https://*.example.com, wss:// for WebSockets, or * for any host. {% if not panel_hosts %}No hosts: custom panels cannot send record data anywhere.{% endif %}</p>
+<button class="primary" type="submit">Save hosts</button></form>
 {% elif tab == 'trust' %}
 <p class="adesc">Give continuous integration (CI) and cloud workloads short-lived access without storing an API key. A job sends its OIDC token to <code>{{ url }}/v1/token/exchange</code> and gets a project token that expires on its own.</p>
 {% if trust %}<div class="sectbl"><table class="grid"><thead><tr><th>Name</th><th>Project</th><th>Issuer</th><th>Audience / subject</th><th>Access</th><th>Lifetime</th><th>Last used</th><th></th></tr></thead><tbody>

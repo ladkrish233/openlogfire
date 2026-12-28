@@ -10,12 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from . import security_ext as sx
+from .project_settings import panel_hosts
 from .admin import FLASH_COOKIE, _go, _page, _server_only, pop_flash
 from .auth import OrgCtx, current_user, need, read_form, resolve_org
 from .tenancy import role_at_least
 
 router = APIRouter()
-TABS = ("keys", "mcp", "trust", "oauth")
+TABS = ("keys", "mcp", "hosts", "trust", "oauth")
 
 
 def _base(request: Request) -> str:
@@ -33,7 +34,7 @@ def security_page(request: Request, tab: str = "keys", org: OrgCtx = Depends(res
         "section": "security", "org": org, "tab": tab, "can_admin": True, "is_owner": org.role == "owner", "local": a.local, "base": "", "tq": "",
         "title": "Security & access", "error": request.query_params.get("error"), "sec": sx.settings(a.accounts, org.org_id), "key_days": sx.KEY_DAYS,
         "trust": sx.list_trust(a.accounts, org.org_id) if tab == "trust" else [], "apps": sx.list_apps(a.accounts, org.org_id) if tab == "oauth" else [],
-        "projects": [dict(p) for p in a.accounts.projects(org.org_id)], "scopes": sx.SCOPES, "flash": pop_flash(request), "url": _base(request)})
+        "projects": [dict(p) for p in a.accounts.projects(org.org_id)], "scopes": sx.SCOPES, "panel_hosts": panel_hosts(a.accounts, org.org_id), "flash": pop_flash(request), "url": _base(request)})
     resp.delete_cookie(FLASH_COOKIE, path="/")
     return resp
 
@@ -52,6 +53,12 @@ async def security_save(request: Request, what: str, org: OrgCtx = Depends(resol
             sx.save_settings(a.accounts, org.org_id, max_key_days=int(d.get("max_key_days", "0") or 0))
         elif what == "mcp":
             sx.save_settings(a.accounts, org.org_id, mcp_enabled=d.get("mcp_enabled") == "1")
+        elif what == "hosts":
+            from .project_settings import PanelError, save_panel_hosts
+            try:
+                save_panel_hosts(a.accounts, org.org_id, d.get("hosts", ""))
+            except PanelError as e:
+                raise sx.SecurityError(str(e)) from None
         elif what == "trust":
             p = a.accounts.project(org.org_id, d.get("project", ""))
             if p is None:

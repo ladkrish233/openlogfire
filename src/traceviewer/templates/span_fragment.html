@@ -3,6 +3,7 @@
 <header class="ph"><svg class="k k-{{ k }}{{ ' err' if span.error }}" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>
   {% if tool %}<h1 class="toolh">{{ tool.name }}</h1><span class="pill tool">tool</span>{% else %}{% if is_agent %}<h1><b>Agent run:</b> {{ span.name or "(unnamed)" }}</h1>{% else %}<div class="ttl"><span class="mlabel">message</span><h1>{{ message }}</h1></div>{% endif %}{% endif %}
   {% if not standalone %}<span class="grow"></span>
+  {% if panel_links %}<details class="swt sharemenu panelmenu"><summary class="sharebtn">Panels</summary><div class="menu right">{% for n, u in panel_links %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ n }}</a>{% endfor %}</div></details>{% endif %}
   {% if share_url is defined %}<details class="swt sharemenu"><summary class="sharebtn">{{ "Shared" if share_url else "Private" }}</summary><div class="menu right">
     <form method="post" action="{{ base }}/traces/{{ trace_id }}/{{ 'unshare' if share_url else 'share' }}{{ tq }}"><input type="hidden" name="csrf" value="{{ csrf }}">
     <p class="muted small">{{ "Anyone with the link can view this trace." if share_url else "Only people in this project can see this trace." }}</p>

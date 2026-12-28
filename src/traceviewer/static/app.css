@@ -1002,3 +1002,5 @@ select + .refreshbtn{margin-left:calc(-1 * var(--g, 8px) - 1px);border-top-left-
 .setupans{white-space:pre-wrap;background:var(--surface);border:1px solid var(--bd);border-radius:8px;padding:12px;font:13px/1.5 var(--font)}
 html[data-theme=dark] .setupopt.hero{background:rgba(229,32,233,.08)}
 .setupopt{text-align:left}.setupopts{gap:8px}
+.psettings{max-width:960px}.pcard{padding:14px 18px}.kv{display:grid;grid-template-columns:140px 1fr;gap:8px 16px;margin:0}.kv dt{color:var(--muted);font-size:12px}.kv dd{margin:0}
+.panelmenu .menu a{display:block;padding:6px 10px;border-radius:4px;color:var(--text);text-decoration:none}.panelmenu .menu a:hover{background:var(--hover)}

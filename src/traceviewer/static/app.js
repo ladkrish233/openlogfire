@@ -206,9 +206,9 @@
     history.replaceState(null, "", u.href); refresh();
   });
   var fv = $("f-env");  // Environment selector in the sidebar; remembered in this browser
-  if (fv) {
-    try { var sv0 = localStorage.getItem("olf.env"); if (sv0 && fv.querySelector('option[value="' + sv0.replace(/"/g, "") + '"]')) { fv.value = sv0; env = sv0; layout(); } } catch (e) { /* storage may be blocked */ }
-    fv.addEventListener("change", function () { env = fv.value; try { localStorage.setItem("olf.env", env); } catch (e) { /* ignore */ } layout(); });
+  if (fv) {  // the picked environment comes from the server (cookie olf_env, set by common.js); Live filters in place
+    if (fv.value) { env = fv.value; layout(); }
+    fv.addEventListener("change", function () { env = fv.value; layout(); });
   }
   if (fs) fs.addEventListener("change", function () { svc = fs.value; layout(); });
   if (fe) fe.addEventListener("change", function () { errOnly = fe.checked; layout(); });

@@ -35,6 +35,30 @@ WHATS_NEW = [
 ]
 
 
+_ENV_CACHE: dict[tuple, tuple[float, list[str]]] = {}
+
+
+def _project_envs(request: Request, project_id: int) -> list[str]:
+    """Environments seen in the last 30 days, for the sidebar picker (cached a minute per project)."""
+    import time as _t
+    from . import sqlquery
+    store = request.app.state.store
+    key = (str(getattr(store, "db_path", id(store))), project_id)
+    hit = _ENV_CACHE.get(key)
+    if hit and hit[0] > _t.time():
+        return hit[1]
+    tok = sqlquery.ENV.set("")  # list every environment, not just the picked one
+    try:
+        r = sqlquery.run(store, project_id, f"SELECT DISTINCT {sqlquery.ENV_SQL} AS e FROM records WHERE e IS NOT NULL LIMIT 50", "30d", 50, internal=True)
+        envs = sorted(str(x[0]) for x in r["rows"] if x[0])
+    except Exception:  # the picker must never break a page
+        envs = []
+    finally:
+        sqlquery.ENV.reset(tok)
+    _ENV_CACHE[key] = (_t.time() + 60, envs)
+    return envs
+
+
 def _nav(request: Request) -> dict:
     """Template globals on every page: tenancy breadcrumb/switchers, CSRF token, link base."""
     a = get_auth(request)
@@ -48,6 +72,10 @@ def _nav(request: Request) -> dict:
         return nav
     from .prefs import page_json
     nav["prefs_json"] = page_json(request)
+    if scope:
+        from . import sqlquery
+        nav["nav_env"] = sqlquery.ENV.get()
+        nav["nav_envs"] = _project_envs(request, scope.project_id)
     try:
         if a.local:
             nav["orgs"] = [{"slug": "local", "name": "local"}]
@@ -717,4 +745,11 @@ def span_fragment(request: Request, trace_id: str, span_id: str, store: Store = 
         with store.catalog() as c:
             r = c.execute("SELECT token FROM trace_shares WHERE project_id = ? AND trace_id = ?", (scope.project_id, trace_id)).fetchone()
         ctx["share_url"] = f"{request.base_url}share/{r[0]}" if r else ""
+    from .project_settings import panel_links
+    sp = ctx.get("span")
+    try:
+        ctx["panel_links"] = panel_links(store, get_auth(request).accounts, scope.org_id, scope.project_id,
+                                         {"trace_id": trace_id, "span_id": span_id, "service_name": getattr(sp, "service_name", ""), "span_name": getattr(sp, "name", "")})
+    except Exception:  # a broken panel must not break the span view
+        ctx["panel_links"] = []
     return templates.TemplateResponse(request, "span_fragment.html", ctx)

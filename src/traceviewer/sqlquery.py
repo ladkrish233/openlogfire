@@ -17,6 +17,7 @@ rate limit. The data shows up as two views:
 
 from __future__ import annotations
 
+import contextvars
 import sqlite3
 import threading
 import time
@@ -69,8 +70,18 @@ def _rate(project_id: int) -> None:
 _TS = "strftime('%Y-%m-%dT%H:%M:%fZ', {c} / 1e9, 'unixepoch')"
 
 
+# The sidebar's Environment picker (cookie olf_env, set per request by the app): records and traces only show spans whose
+# resource says deployment.environment(.name) = that value. Empty = every environment.
+ENV = contextvars.ContextVar("olf_env", default="")
+ENV_SQL = "coalesce(json_extract(resource, '$.\"deployment.environment.name\"'), json_extract(resource, '$.\"deployment.environment\"'))"
+
+
 def _views(alias: list[str], lo_ns: int | None) -> tuple[str, str]:
-    where = f" WHERE start_ns >= {int(lo_ns)}" if lo_ns is not None else ""
+    conds = [f"start_ns >= {int(lo_ns)}"] if lo_ns is not None else []
+    env = ENV.get()
+    if env:
+        conds.append(f"{ENV_SQL} = '{env.replace(chr(39), chr(39) * 2)}'")
+    where = (" WHERE " + " AND ".join(conds)) if conds else ""
     recs = " UNION ALL ".join(
         f"SELECT lower(hex(trace_id)) AS trace_id, lower(hex(span_id)) AS span_id, lower(hex(parent_span_id)) AS parent_span_id, "
         f"{_TS.format(c='start_ns')} AS start_timestamp, {_TS.format(c='end_ns')} AS end_timestamp, start_ns, end_ns, (end_ns - start_ns) / 1e6 AS duration_ms, "
@@ -78,8 +89,15 @@ def _views(alias: list[str], lo_ns: int | None) -> tuple[str, str]:
         f"session_id, attributes, resource FROM {a}.spans{where}" for a in alias)
     trs = " UNION ALL ".join(
         f"SELECT lower(hex(trace_id)) AS trace_id, root_name, service_name, session_id, user_id, start_ns, end_ns, (end_ns - start_ns) / 1e6 AS duration_ms, "
-        f"span_count, error_count, tokens_in, tokens_out, cost, is_agent FROM {a}.trace_summary{where}" for a in alias)
+        f"span_count, error_count, tokens_in, tokens_out, cost, is_agent FROM {a}.trace_summary{_trace_where(a, lo_ns, env)}" for a in alias)
     return recs, trs
+
+
+def _trace_where(a: str, lo_ns: int | None, env: str) -> str:
+    conds = [f"start_ns >= {int(lo_ns)}"] if lo_ns is not None else []
+    if env:  # trace_summary has no resource: keep traces with a span from that environment
+        conds.append(f"trace_id IN (SELECT trace_id FROM {a}.spans WHERE {ENV_SQL} = '{env.replace(chr(39), chr(39) * 2)}')")
+    return (" WHERE " + " AND ".join(conds)) if conds else ""
 
 
 def _authorizer(action, a1, a2, db, source):

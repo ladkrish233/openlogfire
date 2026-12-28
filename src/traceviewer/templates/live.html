@@ -38,7 +38,7 @@
       <label>Sort <select name="sort"><option value="">Newest</option><option value="score_desc"{% if facets.get('sort') == 'score_desc' %} selected{% endif %}>Score high first</option>
         <option value="score_asc"{% if facets.get('sort') == 'score_asc' %} selected{% endif %}>Score low first</option></select></label>
       <span class="grow"></span><button type="submit">Apply</button> <a class="linkbtn" href="{{ base }}/{{ tq }}">Clear</a></form>{% endif %}
-    {% if embed %}<label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label>{% endif %}</div></details>{% if org and not embed %}<a class="linkbtn act" href="/o/{{ org.org_slug }}/settings" title="Project and organization settings"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>Settings</a>{% endif %}</div>
+    {% if embed %}<label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label>{% endif %}</div></details>{% if org and not embed %}<a class="linkbtn act" href="{{ base }}/settings/general{{ tq }}" title="Project settings"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>Settings</a>{% endif %}</div>
 {% if first_run and not embed %}<div class="firstrun" id="firstrun"><h2>Send your first trace</h2>
 {% if auth_local %}<p class="muted">Project <b>{{ scope.project_name }}</b>. Local mode needs no token.</p>
 {% with token="", project_slug=scope.project_slug %}{% include "_snippet.html" %}{% endwith %}

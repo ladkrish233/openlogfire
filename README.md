@@ -25,7 +25,7 @@ infrastructure, frontend monitoring with session replays, and an MCP server for 
 | **MCP** | A read-only MCP server at `/mcp` for Claude Code, Cursor, Codex and others; setup for 11 clients, a skill file, Dev Sessions |
 | **Organizations** | Organizations, projects, roles, audit log, and **Security & access**: API keys with expiry, Key policy, SSO (OIDC), MCP access, Trust policies (CI tokens without stored keys), OAuth apps. See [docs/security.md](docs/security.md) |
 
-Favorites, What's new, log columns, Playground settings and the theme are saved on your account, so they follow you
+Every project has Logfire's **Project settings** (General, Members, Security & access, Add data, Fleet, Public traces, Delivery, Custom panels) and an **Add data** page (set up with your coding agent, step-by-step guides, or just an API key, plus Ask AI). The sidebar's Environment picker filters every page. Favorites, What's new, log columns, Playground settings and the theme are saved on your account, so they follow you
 across browsers. Tabs, filters and time ranges switch in place without reloading the page.
 
 Switching an app from Logfire: [docs/switch-from-logfire.md](docs/switch-from-logfire.md). Deploy with one container and
@@ -433,7 +433,8 @@ Honest gaps against Logfire:
 
 - **Scale:** one process and one box (about 7,000 spans/s ingest; see [Scaling and limits](#scaling-and-limits)). No
   replication or failover, and no cross-region data.
-- **Custom panels** (Logfire's record panels that call your own hosts) are not built, so there is no Panel hosts setting.
+- **Custom panels** open as links from a span (with its ids and service filled in), not as panels drawn inside the page.
+- **Environment picker**: a picked environment makes the overview pages read span rows instead of hourly rollups (exact, slower on very large projects); Metrics and Logs are not filtered by it.
 - **Hosted extras:** no billing or plans (everything is on), no Pydantic-hosted AI. The AI features (SQL assistant, Live
   agent command, Summarize logs, agent Optimize, Playground) use any model you add on the Gateway page; they were checked
   with a local reasoning model and a stand-in.

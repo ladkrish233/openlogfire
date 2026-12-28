@@ -26,6 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     mig = subparsers.add_parser("migrate-storage", help="move a single-file database onto per-project monthly partitions")
     mig.add_argument("--delete-backup", action="store_true", help="remove the backup once counts are verified")
     subparsers.add_parser("rebuild-rollups", help="recompute the hourly rollup tables from span data")
+    subparsers.add_parser("cold-compact", help="move days older than OPENLOGFIRE_HOT_DAYS to Parquet now (needs the [cold] extra)")
     return parser
 
 
@@ -124,6 +125,15 @@ def main(argv: Sequence[str] | None = None, *, server=None) -> int:
     if args.command == "rebuild-rollups":
         with Store(config.db_path) as store:
             print(f"rebuilt {store.rebuild_rollups()} rollup rows")
+        return 0
+
+    if args.command == "cold-compact":
+        from . import coldstore
+        if not coldstore.available():
+            print('the cold tier needs DuckDB and PyArrow: pip install "openlogfire[cold]"')
+            return 1
+        with Store(config.db_path) as store:
+            print(f"moved {coldstore.compact(store, max_days=10_000)} spans to Parquet (days older than {coldstore.hot_days()})")
         return 0
 
     return 1

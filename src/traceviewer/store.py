@@ -22,7 +22,7 @@ import zlib
 from collections import OrderedDict
 from pathlib import Path
 
-from . import identity, rollup
+from . import coldstore, identity, rollup
 from .agentrun import AGENT_KINDS, AGENT_OPS
 from .models import SessionSummary, Span, TraceFilter, TraceSummary
 from .normalizer import resolve_sessions
@@ -394,6 +394,13 @@ CREATE TABLE IF NOT EXISTS mcp_sessions (
     calls INTEGER NOT NULL DEFAULT 0,
     last_tool TEXT,
     PRIMARY KEY (project_id, session)
+);
+CREATE TABLE IF NOT EXISTS cold_days (
+    project_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    spans INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (project_id, day)
 );
 CREATE TABLE IF NOT EXISTS opamp_agents (
     id INTEGER PRIMARY KEY,
@@ -1127,7 +1134,17 @@ class Store:
             conn = POOL.reader(self.path_of(project_id, m))
             if conn is not None:
                 out += [_span_from_row(r) for r in conn.execute(f"SELECT {_SPAN_COLUMNS} FROM spans WHERE trace_id = ?", (trace_id,))]
+        if coldstore.has_cold(self, project_id):  # older days live in Parquet; hot rows win over a cold copy of the same span
+            have = {s.span_id for s in out}
+            for r in coldstore.trace_rows(self, project_id, trace_id, self._cold_days_of(project_id, trace_id)):
+                if r["span_id"] not in have:
+                    have.add(r["span_id"])
+                    out.append(_span_from_row(r))
         return sorted(out, key=lambda s: (s.start_ns if s.start_ns is not None else -1, s.span_id))
+
+    def _cold_days_of(self, project_id: int, trace_id: bytes) -> list[str]:
+        s = self.get_trace_summary(project_id, trace_id)
+        return coldstore.days_between(s.start_ns, s.end_ns) if s is not None else []
 
     def service_spans(self, project_id: int, service: str | None, limit: int = 5000) -> list[Span]:
         """Newest agent spans of one service (stats window); newest shards first, stops at ``limit``."""
@@ -1149,6 +1166,8 @@ class Store:
             r = conn and conn.execute(f"SELECT {col} FROM span_content WHERE trace_id = ? AND span_id = ?", (trace_id, span_id)).fetchone()
             if r:
                 return r[0]
+        if coldstore.has_cold(self, project_id):
+            return coldstore.content_row(self, project_id, trace_id, span_id, self._cold_days_of(project_id, trace_id), col)
         return None
 
     def get_span_content(self, project_id: int, trace_id: bytes, span_id: bytes) -> str | None:
@@ -1585,6 +1604,9 @@ class Store:
         for p in self.partitions(project_id):
             POOL.drop(p["path"])
         shutil.rmtree(self.spans_dir / str(int(project_id)), ignore_errors=True)
+        shutil.rmtree(coldstore.root(self) / str(int(project_id)), ignore_errors=True)
+        with self.catalog() as c:
+            c.execute("DELETE FROM cold_days WHERE project_id = ?", (int(project_id),))
         with self.catalog() as c:
             c.execute("DELETE FROM partitions WHERE project_id = ?", (project_id,))
             c.execute("DELETE FROM dataset_items WHERE dataset_id IN (SELECT id FROM datasets WHERE project_id = ?)", (project_id,))
@@ -1640,6 +1662,8 @@ class Store:
             cut_e = now - max(err_days if err_days is not None else days, days) * DAY_NS
             for m in sorted(self.months(pid)):
                 removed += self._retain_shard(pid, m, cut_n, cut_e, min_idle_s)
+            if coldstore.has_cold(self, pid):  # whole cold days past both cutoffs go as files
+                coldstore.drop_before(self, pid, cut_e)
         # per-project byte caps (issue #27 step A): whole old shards first, then trim the oldest live shard
         for pid, cap in caps.items():
             removed += self._enforce_max_bytes(cap, min_idle_s, pid)

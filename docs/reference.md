@@ -350,6 +350,14 @@ Beyond that, the span-storage surface is one small interface (`traceviewer/spans
 batch, get a trace, list traces, sessions, content, metrics, retention. Another backend (Postgres, ClickHouse)
 implements it; [docs/storage.md](storage.md) says how each method maps. Nothing else in the app touches storage.
 
+**Cold storage (optional, for large data).** With `pip install "openlogfire[cold]"` and `OPENLOGFIRE_COLD=1`, spans and message
+bodies of days older than `OPENLOGFIRE_HOT_DAYS` (default 7) move each hour from the SQLite shards into one Parquet folder per day
+under `cold/<project>/`, read back with DuckDB. Lists, summaries, metrics and scores stay in SQLite, so pages are unchanged; opening
+an old trace reads Parquet (about 2 ms, against 0.1 ms hot). Rows leave SQLite only after the Parquet copy is read back and counted,
+and retention deletes whole cold days as folders. `traceviewer cold-compact` runs it once by hand. For now SQL Workbench queries
+cover the hot days only (the page says when older days are cold). Measured: 42,000 spans/s moved; at 50M spans a trace opens in
+18 ms p95 and a 7-day group-by takes 27 ms ([scale-parquet.md](scale-parquet.md)).
+
 Upgrading from an older single-file database is automatic (backup `traces.db.bak-<time>` kept; counts are compared
 before anything is dropped); `openlogfire migrate-storage` does it on demand and `openlogfire rebuild-rollups` recomputes
 the metric tables from span data.

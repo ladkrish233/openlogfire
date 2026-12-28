@@ -58,6 +58,9 @@ class Scheduler:
             return
         self._next_retention = now + RETENTION_INTERVAL_S
         self.store.cleanup()
+        from . import coldstore
+        if coldstore.enabled():  # move days older than the hot window to Parquet (scale step B)
+            coldstore.compact(self.store, now)
 
     def sweep_evals(self, now: float) -> int:
         """Submit a 'new traces' run for each enabled eval with no active run and no recent failure. Returns submitted."""

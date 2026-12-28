@@ -137,3 +137,19 @@ def test_oauth_app_code_flow_with_secret_and_pkce_public_client(srv):
     h = {"authorization": f"Bearer {r.json()['access_token']}"}
     res = c.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "trace_link", "arguments": {"trace_id": "a" * 32}}})
     assert res.status_code == 200 and "/traces/" + "a" * 32 in res.text
+
+
+def test_preferences_follow_the_user_across_browsers(srv):
+    """Favorites, log columns and the like are stored on the account; every page carries them in <head> (with "<" escaped)."""
+    tok = csrf_of(srv.a.get("/account").text)
+    h = {"X-CSRF-Token": tok}
+    assert srv.client().put("/api/prefs/olf.favs", content="[]").status_code == 401
+    assert srv.login("admin@a.test", api_csrf=False).put("/api/prefs/olf.favs", content="[]").status_code == 403  # no CSRF header
+    assert srv.a.put("/api/prefs/olf.secret", content="x", headers=h).status_code == 404
+    assert srv.a.put("/api/prefs/olf.favs", content='["/logs","</script><b>"]', headers=h).status_code == 200
+    other_browser = srv.login("admin@a.test")
+    page = other_browser.get("/o/acme/p/app/logs").text
+    assert 'id="olf-prefs"' in page and '\\"/logs\\"' in page and "</script><b>" not in page and "\\u003c/script>" in page
+    assert "olf.favs" not in srv.v.get("/o/acme/p/app/logs").text  # another user's are not shown
+    assert srv.a.put("/api/prefs/olf.favs", content="", headers=h).status_code == 200
+    assert "olf.favs" not in other_browser.get("/o/acme/p/app/logs").text

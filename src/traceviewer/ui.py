@@ -46,6 +46,8 @@ def _nav(request: Request) -> dict:
            "sso_enabled": bool(not a.local and a.config.oidc_issuer and a.config.oidc_client_id), "whats_new": WHATS_NEW}
     if scope and scope.token:  # read-token (embed) view: no switchers, no way out of the project
         return nav
+    from .prefs import page_json
+    nav["prefs_json"] = page_json(request)
     try:
         if a.local:
             nav["orgs"] = [{"slug": "local", "name": "local"}]
@@ -61,7 +63,7 @@ def _nav(request: Request) -> dict:
 
 templates = Jinja2Templates(directory=HERE / "templates", context_processors=[_nav])
 static = StaticFiles(directory=HERE / "static")
-templates.env.globals["asset_v"] = __import__("hashlib").sha1(b"".join((HERE / "static" / f).read_bytes() for f in ("app.css", "app.js", "common.js", "sql.js", "playground.js"))).hexdigest()[:10]  # cache-buster: browsers must not keep old CSS/JS after an upgrade
+templates.env.globals["asset_v"] = __import__("hashlib").sha1(b"".join(f.read_bytes() for f in sorted((HERE / "static").glob("*.[jc]s*")))).hexdigest()[:10]  # cache-buster: browsers must not keep old CSS/JS after an upgrade
 router = APIRouter()
 
 

@@ -300,6 +300,13 @@ CREATE TABLE IF NOT EXISTS rum_events (
     attrs TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS rum_events_by_time ON rum_events (project_id, ts_ns);
+CREATE TABLE IF NOT EXISTS user_prefs (
+    user_key TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_key, key)
+);
 CREATE TABLE IF NOT EXISTS org_security (
     org_id INTEGER PRIMARY KEY,
     max_key_days INTEGER NOT NULL DEFAULT 0,

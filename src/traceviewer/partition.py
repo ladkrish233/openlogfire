@@ -153,8 +153,11 @@ CREATE INDEX IF NOT EXISTS idx_score_name ON score (name, value);
 """ + rollup.DDL + rollup.TOOL_DDL + rollup.MODEL_DDL + rollup.AGENT_DDL + rollup.ERROR_DDL
 
 
+MAX_GMTIME_S = 32503679999  # 2999-12-31: Windows' gmtime rejects later dates (and negative ones); callers pass "far future" bounds
+
+
 def month_of_ns(ns: int) -> str:
-    t = time.gmtime(ns // 10**9)
+    t = time.gmtime(min(max(ns // 10**9, 0), MAX_GMTIME_S))
     return f"{t.tm_year:04d}-{t.tm_mon:02d}"
 
 
@@ -245,6 +248,7 @@ class ShardPool:
         self._inodes: dict[str, int] = {}
         self._tl = threading.local()
         self._gen = 0  # bumped by drop/close so cached readers reopen
+        self._readers: dict[str, set] = {}  # every open read connection per shard, so drop() can close them (Windows cannot delete an open file)
 
     def wlock(self, path: str) -> threading.RLock:
         with self._lock:
@@ -297,6 +301,8 @@ class ShardPool:
             return hit[1]
         if hit is not None:
             hit[1].close()
+            with self._lock:
+                self._readers.get(path, set()).discard(hit[1])
         try:
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0, isolation_level=None, check_same_thread=False)
             _configure(conn, False)
@@ -306,8 +312,13 @@ class ShardPool:
         except sqlite3.Error:
             return None
         cache[path] = (ino, conn, self._gen)
+        with self._lock:
+            self._readers.setdefault(path, set()).add(conn)
         while len(cache) > MAX_READERS_PER_THREAD:
-            cache.popitem(last=False)[1][1].close()
+            old_path, (_, old, _) = cache.popitem(last=False)
+            old.close()
+            with self._lock:
+                self._readers.get(old_path, set()).discard(old)
         return conn
 
     def drop(self, path: str) -> int:
@@ -315,16 +326,25 @@ class ShardPool:
         with self.wlock(path):
             with self._lock:
                 conn = self._writers.pop(path, None)
+                readers = self._readers.pop(path, set())
                 self._gen += 1
             if conn is not None:
                 conn.close()
+            for r in readers:  # other threads' cached readers: on Windows an open handle blocks the delete
+                try:
+                    r.close()
+                except sqlite3.Error:
+                    pass
             freed = 0
             for suffix in ("", "-wal", "-shm"):
                 try:
-                    freed += os.stat(path + suffix).st_size
+                    size = os.stat(path + suffix).st_size
                     os.remove(path + suffix)
-                except OSError:
+                    freed += size
+                except FileNotFoundError:
                     pass
+                except OSError as e:  # still open elsewhere (another process on Windows): say so instead of silently keeping the data
+                    logging.getLogger(__name__).warning("could not delete %s: %s", path + suffix, e)
             return freed
 
     def close_under(self, directory: str) -> None:
@@ -333,6 +353,12 @@ class ShardPool:
             for p in [p for p in self._writers if p.startswith(prefix)]:
                 with self.wlock(p):
                     self._writers.pop(p).close()
+            for p in [p for p in self._readers if p.startswith(prefix)]:
+                for r in self._readers.pop(p):
+                    try:
+                        r.close()
+                    except sqlite3.Error:
+                        pass
             self._gen += 1
 
 

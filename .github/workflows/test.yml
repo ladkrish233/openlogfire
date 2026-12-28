@@ -24,11 +24,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Install
+      - name: Install (pinned)
+        if: matrix.python != '3.10'
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
           python -m pip install -e .
+      - name: Install (unpinned, as a Python 3.10 user gets it; some pins need 3.11+)
+        if: matrix.python == '3.10'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pytest httpx opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
       - name: Test
         run: python -m pytest -q -p no:cacheprovider
         env:

@@ -67,6 +67,7 @@ def test_docker_error_when_socket_missing(monkeypatch, tmp_path):
         dw.inspect_all()
 
 
+@pytest.mark.skipif(not hasattr(__import__("socket"), "AF_UNIX"), reason="no Unix sockets here (Docker on Windows uses a named pipe)")
 def test_reads_over_a_real_unix_socket_and_only_sends_get(monkeypatch, tmp_path):
     import json, socket, threading
     path = str(tmp_path / "d.sock")

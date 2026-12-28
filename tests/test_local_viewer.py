@@ -44,6 +44,7 @@ def test_is_local(url, local):
 
 
 # --- data dir -------------------------------------------------------------------------------------------------
+@pytest.mark.skipif(sys.platform == "win32", reason="the POSIX data dir; Windows uses %LOCALAPPDATA%")
 def test_data_dir_posix(home, monkeypatch):
     monkeypatch.setattr(_viewer, "is_windows", lambda: False)
     assert _viewer.data_dir() == home / ".local" / "share" / "openlogfire"
@@ -120,7 +121,7 @@ def test_spawns_detached_viewer_on_default_endpoint(spawn, home, monkeypatch):
     assert kw["env"]["OTLP_LISTEN_ADDR"] == "127.0.0.1:4318"
     assert kw["env"]["UI_LISTEN_ADDR"] == "127.0.0.1:8765"
     assert kw["env"]["DB_PATH"] == str(_viewer.data_dir() / "traces.db")
-    assert kw["start_new_session"] is True and kw["stdin"] == subprocess.DEVNULL
+    assert all(kw[k] == v for k, v in _viewer.detach_kwargs().items()) and kw["stdin"] == subprocess.DEVNULL  # new session / detached process
     state = json.loads((_viewer.data_dir() / "state.json").read_text())
     assert state["pid"] == 4242 and state["ingest_port"] == 4318 and state["ui_port"] == 8765
 

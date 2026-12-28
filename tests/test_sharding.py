@@ -660,6 +660,7 @@ def test_readers_are_read_only_and_not_blocked_by_an_open_write_transaction(stor
         w.execute("ROLLBACK")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not let another process delete an open file, so this cannot happen there")
 def test_writer_survives_its_shard_being_dropped_by_another_process(store, tmp_path):
     store.upsert_spans(1, [sp(1, 1)])
     path = store.path_of(1, store.months(1)[0])

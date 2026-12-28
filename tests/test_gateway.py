@@ -517,7 +517,8 @@ def test_crypto_detects_tampering_and_garbage():
 def test_master_key_is_generated_once_with_private_permissions(tmp_path):
     k1 = crypto.master_key(str(tmp_path / "d" / "t.db"))
     assert crypto.master_key(str(tmp_path / "d" / "t.db")) == k1 and len(k1) >= 32
-    assert oct((tmp_path / "d" / "secret.key").stat().st_mode & 0o777) == "0o600"
+    if sys.platform != "win32":  # Windows has no POSIX modes; the file sits in the user's profile
+        assert oct((tmp_path / "d" / "secret.key").stat().st_mode & 0o777) == "0o600"
     assert crypto.master_key(str(tmp_path / "t.db"), "from-env") == b"from-env"
 
 

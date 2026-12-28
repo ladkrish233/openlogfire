@@ -586,3 +586,25 @@ def test_issues_enable_fingerprint_states_regression_and_notify(srv):
     assert issues.sweep(srv.store) == 0  # nothing new
     assert form(f"/o/acme/p/app/errors/issues/{iid}/state", state="bogus").status_code == 422
     assert form("/o/acme/p/app/errors/issues/disable").status_code == 303 and "Enable Issues" in a.get("/o/acme/p/app/errors").text
+
+
+def test_assistant_reports_a_reasoning_model_that_wrote_no_answer():
+    """Reasoning models spend max_tokens on thinking; the assistants get headroom, and an empty answer is an error, not a blank."""
+    import json as _json
+    from types import SimpleNamespace
+    from traceviewer import sqlai
+    sent = {}
+
+    class Gw:
+        def __init__(self, reply):
+            self.reply = reply
+
+        def handle(self, pid, path, raw, meta):
+            sent.update(_json.loads(raw))
+            return SimpleNamespace(status=200, body=_json.dumps(self.reply).encode())
+
+    empty = {"choices": [{"finish_reason": "length", "message": {"content": "", "reasoning_content": "thinking..."}}]}
+    with pytest.raises(sqlai.SqlAiError, match="ran out of tokens while thinking"):
+        sqlai._complete(Gw(empty), 1, "qwen", [{"role": "user", "content": "x"}], 700)
+    assert sent["max_tokens"] == 700 + sqlai.REASONING_ROOM
+    assert sqlai._complete(Gw({"choices": [{"message": {"content": "ok"}}]}), 1, "m", [], 10) == "ok"

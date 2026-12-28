@@ -53,9 +53,9 @@
 
 {% else %}
 <div class="card optcard"><div class="chhead"><div><h2 class="sech">Optimize this Agent</h2><p class="muted small">We analyze this agent's recent runs for failures and improvements and suggest a prompt change when one would help. Suggestions are advisory: nothing here changes the running agent.</p></div>
-{% if can_write %}<form method="post" action="{{ self }}/optimize{{ tq }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="primarybtn">Run optimizer</button></form>{% endif %}</div>
+{% if can_write %}<form method="post" action="{{ self }}/optimize{{ tq }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="primarybtn nowrap">Run optimizer</button></form>{% endif %}</div>
 {% if not opts %}<div class="aempty plain dashedbox"><h2>No optimization runs yet</h2><p>Run the optimizer to review the newest runs with a model from your Gateway and get prompt suggestions.</p></div>{% endif %}
 {% for o in opts %}<div class="optrun"><div class="muted small">{{ (o.created_at * 1000000000)|when }} &middot; {{ o.model }} &middot; {{ o.runs }} runs reviewed{% if o.author %} &middot; {{ o.author }}{% endif %}</div>
-<h3>Findings</h3><pre class="optfind">{{ o.findings or "(none)" }}</pre>{% if o.suggestion %}<h3>Suggested system prompt</h3><pre class="sysprompt">{{ o.suggestion }}</pre>{% endif %}</div>{% endfor %}</div>
+<h3>Findings</h3>{% set items = o.findings.split("\n")|map("trim")|select|list if o.findings else [] %}{% if items %}<ul class="optfind">{% for ln in items %}<li>{{ ln.lstrip("-*• ").replace("**", "") }}</li>{% endfor %}</ul>{% else %}<p class="muted">(none)</p>{% endif %}{% if o.suggestion %}<h3>Suggested system prompt</h3><pre class="sysprompt">{{ o.suggestion }}</pre>{% endif %}</div>{% endfor %}</div>
 {% endif %}
 </section>{% endblock %}

@@ -928,3 +928,4 @@ body.side-collapsed .nbadge{display:none}.nlw .nbadge{margin-right:18px}
 .sectbl table { min-width: 640px; }
 .settings.one .pane { min-width: 0; }
 .adesc code, .pane p code { overflow-wrap: anywhere; }
+ul.optfind { white-space: normal; font: inherit; margin: 0 0 8px; padding: 10px 12px 10px 30px; line-height: 1.5; } ul.optfind li { margin: 3px 0; }

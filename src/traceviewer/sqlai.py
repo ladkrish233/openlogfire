@@ -44,18 +44,26 @@ def extract_sql(text: str) -> str:
     return sql
 
 
+REASONING_ROOM = 4000  # reasoning models (o-series, Qwen, DeepSeek R1) spend max_tokens on thinking before the answer
+
+
 def _complete(gw: Gateway, project_id: int, model: str, msgs: list[dict], max_tokens: int = 600) -> str:
-    raw = json.dumps({"model": model, "messages": msgs, "temperature": 0, "max_tokens": max_tokens}).encode()
+    raw = json.dumps({"model": model, "messages": msgs, "temperature": 0, "max_tokens": max_tokens + REASONING_ROOM}).encode()
     try:
         r = gw.handle(project_id, "chat/completions", raw, {"user": "sql-assistant"})
         data = json.loads(r.body or b"{}")
         if r.status >= 400:
             raise SqlAiError((data.get("error") or {}).get("message", f"the model answered HTTP {r.status}") if isinstance(data, dict) else "the model call failed", 502)
-        return data["choices"][0]["message"]["content"] or ""
+        choice = data["choices"][0]
+        text = choice["message"].get("content") or ""
     except GatewayError as e:
         raise SqlAiError(str(e), 502) from None
-    except (KeyError, IndexError, TypeError, ValueError):
+    except (KeyError, IndexError, TypeError, AttributeError, json.JSONDecodeError):
         raise SqlAiError("the model returned an unexpected answer", 502) from None
+    if not text.strip():
+        why = "it ran out of tokens while thinking" if choice.get("finish_reason") == "length" else "it returned an empty answer"
+        raise SqlAiError(f"{model} wrote no answer: {why}. Try again or pick another model.", 502)
+    return text
 
 
 def default_model(gw: Gateway, project_id: int) -> str:

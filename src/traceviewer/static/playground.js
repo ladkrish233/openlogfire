@@ -137,13 +137,14 @@
         var bb = bubble("assistant", m.content || (m.tool_calls ? "" : "(empty reply)"), null, label, row, cmp ? null : ae);
         if (row) bb.d.classList.add("cmpmain");
         toolBlock(bb.col, m.tool_calls);
-        metaLine(bb.col, { text: Math.round(performance.now() - t0) + " ms" + (u.prompt_tokens != null ? " - " + u.prompt_tokens + " in / " + u.completion_tokens + " out tokens" : ""), trace: anon ? null : trace });
+        var cut = x.j.choices && x.j.choices[0] && x.j.choices[0].finish_reason === "length" ? " - cut off at max tokens" : "";
+        metaLine(bb.col, { text: Math.round(performance.now() - t0) + " ms" + (u.prompt_tokens != null ? " - " + u.prompt_tokens + " in / " + u.completion_tokens + " out tokens" : "") + cut, trace: anon ? null : trace });
       })
       .catch(function () { $("send").disabled = false; stat.textContent = ""; show("Could not reach the server."); });
   }
   // Stream responses: read the Gateway's server-sent events and grow the reply as tokens arrive.
   function streamMain(body, t0, label, row) {
-    var b = Object.assign({}, body, { stream: true, stream_options: { include_usage: true } }), trace = null, text = "", calls = [], usage = {}, bb = null, buf = "";
+    var b = Object.assign({}, body, { stream: true, stream_options: { include_usage: true } }), trace = null, text = "", calls = [], usage = {}, bb = null, buf = "", finish = null;
     var ae = { role: "assistant", content: "" };
     var done = function (err) {
       $("send").disabled = false; stat.textContent = "";
@@ -154,7 +155,7 @@
       if (row) bb.d.classList.add("cmpmain");
       toolBlock(bb.col, calls.filter(Boolean));
       var anon = row && $("pg-anon").checked;
-      metaLine(bb.col, { text: Math.round(performance.now() - t0) + " ms" + (usage.prompt_tokens != null ? " - " + usage.prompt_tokens + " in / " + usage.completion_tokens + " out tokens" : "") + " - streamed", trace: anon ? null : trace });
+      metaLine(bb.col, { text: Math.round(performance.now() - t0) + " ms" + (usage.prompt_tokens != null ? " - " + usage.prompt_tokens + " in / " + usage.completion_tokens + " out tokens" : "") + " - streamed" + (finish === "length" ? " - cut off at max tokens" : ""), trace: anon ? null : trace });
     };
     fetch(base + "/gateway/v1/chat/completions" + tq, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(function (r) {
       trace = r.headers.get("x-openlogfire-trace-id");
@@ -185,6 +186,7 @@
             var data = ln.slice(5).trim(); if (!data || data === "[DONE]") return;
             var j; try { j = JSON.parse(data); } catch (e) { return; }
             if (j.usage) usage = j.usage;
+            if (j.choices && j.choices[0] && j.choices[0].finish_reason) finish = j.choices[0].finish_reason;
             var dl = j.choices && j.choices[0] && j.choices[0].delta; if (!dl) return;
             if (dl.content) { text += dl.content; if (!bb) bb = bubble("assistant", "", null, label, row, row ? null : ae); bb.b.textContent = text; }
             (dl.tool_calls || []).forEach(function (tc) {

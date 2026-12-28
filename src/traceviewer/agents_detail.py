@@ -5,6 +5,7 @@ prompt change; nothing here changes the running agent)."""
 from __future__ import annotations
 
 import json
+import re
 import time
 import zlib
 
@@ -176,6 +177,9 @@ def optimize(store: Store, project_id: int, name: str, complete, model: str, aut
               {"role": "user", "content": f"Agent: {name}\n\nCurrent system prompt:\n{system or '(none recorded)'}\n\nRecent runs (newest first):\n" + "\n".join(lines)}]
     text = complete(model, prompt) or ""
     findings, _, suggestion = text.partition("---")
+    # models like to title part 2 ("**Revised system prompt**"); the suggestion is meant to be copied as-is
+    suggestion = re.sub(r"^\s*(#+\s*|\*\*)?(revised|suggested|new|improved)?\s*system prompt\s*:?\s*(\*\*)?\s*\n", "", suggestion.strip(), flags=re.I)
+    findings = re.sub(r"^\s*(#+\s*|\*\*)?(part 1|findings|problems)[^\n]*\n", "", findings.strip(), flags=re.I)
     row = {"agent": name, "model": model, "runs": len(recent), "findings": findings.strip()[:8000], "suggestion": suggestion.strip()[:12000], "author": author,
            "created_at": int(time.time())}
     with store.catalog() as c:

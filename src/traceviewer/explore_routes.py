@@ -244,7 +244,8 @@ def agent_page(request: Request, name: str, theme: str = "", window: str = "7d",
     if tab == "metrics":
         bsec = BUCKET_SECS.get(window, 86400)
         s = agents_detail.series(runs, bsec)
-        ctx["charts"] = {k: _chart(v, "latency" if k in ("cost", "cost_per_run", "latency") else "requests" if k == "runs" else "errors") for k, v in s.items()}
+        ctx["charts"] = {k: _chart(v, "latency" if k in ("cost", "cost_per_run", "latency") else "requests" if k == "runs" else "errors", span_s=WINDOW_SECS.get(window))
+                         for k, v in s.items()}
     elif tab == "runs":
         shown = runs
         if q.strip():
@@ -312,12 +313,13 @@ def _chart(points: list[tuple[int, float]], kind: str, w: int = 960, h: int = 19
         lo_t = min(lo_t, hi_t - span_s)
     span = (hi_t - lo_t) or 1
     top = 26 if multi else 14
-    pl, pb = 36, 18
+    labels = [f"{hi * (4 - i) / 4:.3g}" for i in range(5)]
+    pl, pb = max(36, 12 + 6 * max(len(t) for t in labels)), 18  # room for the longest axis number (0.000568)
     pw, ph = w - pl - 8, h - pb - top
     x = lambda t: pl + pw * (t - lo_t) / span
     y = lambda v: top + ph - ph * v / hi
     grid = "".join(f'<line x1="{pl}" x2="{w - 8}" y1="{top + ph * i / 4:.1f}" y2="{top + ph * i / 4:.1f}" class="gl"/>'
-                   f'<text x="{pl - 6}" y="{top + 3 + ph * i / 4:.1f}" class="gt" text-anchor="end">{hi * (4 - i) / 4:.3g}</text>' for i in range(5))
+                   f'<text x="{pl - 6}" y="{top + 3 + ph * i / 4:.1f}" class="gt" text-anchor="end">{labels[i]}</text>' for i in range(5))
     body, legend = [], []
     for i, (name, pts) in enumerate(series.items()):
         col = "var(--danger,#d33)" if kind == "errors" and not multi else PALETTE[i % len(PALETTE)]
@@ -339,7 +341,7 @@ def _chart(points: list[tuple[int, float]], kind: str, w: int = 960, h: int = 19
             cx += 18 + 6.2 * len(n)
     fmt = "%H:%M" if span <= 86400 else "%b %d %H:%M" if span < 3 * 86400 else "%b %d"
     ticks = "".join(f'<text x="{x(lo_t + span * i / 7):.1f}" y="{h - 3}" class="gt" text-anchor="{"start" if i == 0 else "end" if i == 7 else "middle"}">'
-                    f'{time.strftime(fmt, time.localtime(lo_t + span * i / 7))}</text>' for i in range(8))
+                    f'{time.strftime(fmt, time.gmtime(lo_t + span * i / 7))}</text>' for i in range(8))  # UTC, like the row clocks
     return Markup(f'<svg viewBox="0 0 {w} {h}" class="actsvg" role="img" aria-label="{kind} over time">{leg}{grid}{"".join(body)}{ticks}</svg>')
 
 

@@ -1145,3 +1145,4 @@ html[data-theme=dark] .dangerbox{background:rgba(229,32,43,.12);border-color:rgb
 #hist .brush.full{border-color:var(--bd)}
 .hist-now{position:absolute;right:12px;top:4px;font:500 10px var(--font);color:var(--muted);z-index:2;pointer-events:none}
 #hist .hist-x{font:10px var(--font)}#hist .brush::before{color:var(--text);opacity:.7}
+.hist-now{right:26px;top:2px}

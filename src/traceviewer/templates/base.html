@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %}><head><meta charset="utf-8"><link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ asset_v }}"><meta name="viewport" content="width=device-width,initial-scale=1">{% if csrf %}<meta name="csrf-token" content="{{ csrf }}">{% endif %}
+<html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %}><head><meta charset="utf-8"><link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ asset_v }}"><link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png?v={{ asset_v }}"><link rel="apple-touch-icon" href="/static/favicon-180.png?v={{ asset_v }}"><meta name="viewport" content="width=device-width,initial-scale=1">{% if csrf %}<meta name="csrf-token" content="{{ csrf }}">{% endif %}
 <title>{% block title %}traceviewer{% endblock %}</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Ccircle cx=%278%27 cy=%278%27 r=%277%27 fill=%27%23e520e9%27/%3E%3C/svg%3E"><link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">{% if prefs_json %}<script type="application/json" id="olf-prefs">{{ prefs_json|safe }}</script>{% endif %}<script src="/static/theme.js?v={{ asset_v }}"></script></head>
 <body class="{% block bodyclass %}{% endblock %}">

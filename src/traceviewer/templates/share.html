@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %}><head><meta charset="utf-8"><link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ asset_v }}"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %}><head><meta charset="utf-8"><link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ asset_v }}"><link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png?v={{ asset_v }}"><link rel="apple-touch-icon" href="/static/favicon-180.png?v={{ asset_v }}"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Shared trace {{ trace_id[:8] }}</title><link rel="stylesheet" href="/static/app.css?v={{ asset_v }}"></head>
 <body><main style="display:block;width:100%;max-width:1000px;margin:0 auto;padding:24px 16px;box-sizing:border-box">
 <h1 style="font-size:20px">Shared trace <span class="mono">{{ trace_id[:16] }}</span></h1>

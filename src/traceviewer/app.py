@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
 from urllib.parse import urlencode
 import queue
 import secrets
@@ -379,6 +380,11 @@ def create_app(config: Config | None = None, store: Store | None = None,
         if need:
             resp.set_cookie(NONCE_COOKIE, request.state.nonce, httponly=True, samesite="lax", secure=config.cookie_secure)
         return resp
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():  # browsers ask for this on their own (JSON pages, bookmarks); PNG content is accepted here
+        from fastapi.responses import FileResponse
+        return FileResponse(Path(__file__).parent / "static" / "favicon-32.png", media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/healthz")
     def healthz() -> dict[str, str | int]:

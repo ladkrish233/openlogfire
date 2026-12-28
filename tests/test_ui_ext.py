@@ -821,3 +821,13 @@ def test_logfire_sdk_reads_managed_variables(srv):
     assert c.get("/v1/variables/", headers={"Authorization": f"bearer {read}", "If-None-Match": r.headers["etag"]}).status_code == 304
     variables.set_rollout(srv.store, srv.pid, "greeting", 2, 0)
     assert c.get("/v1/variables/", headers={"Authorization": f"bearer {read}"}).json()["variables"]["greeting"]["rollout"] == {"labels": {"production": 1.0}}
+
+
+def test_tab_icons_are_served_without_login(srv):
+    c = srv.client()  # signed out, server mode
+    r = c.get("/favicon.ico")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:8] == b"\x89PNG\r\n\x1a\n"
+    for path in ("/static/favicon.svg", "/static/favicon-32.png", "/static/favicon-180.png"):
+        assert c.get(path).status_code == 200
+    page = srv.a.get("/o/acme/p/app/").text
+    assert 'rel="icon" type="image/svg+xml"' in page and 'sizes="32x32"' in page and 'rel="apple-touch-icon"' in page

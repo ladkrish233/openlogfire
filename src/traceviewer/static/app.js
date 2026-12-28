@@ -66,30 +66,70 @@
     box.appendChild(row);
   }
 
-  // Span count over time, error part in red. Buckets span the selected window (or the data extent for "all").
+  // Logfire's timeline: every record in the window counted by the server (not just the traces on screen), ~120 bars
+  // sitting on fixed clock boundaries so the strip slides with time, empty buckets as grey dashes, ticks at round times.
+  var tl = { key: "", map: null, at: 0, busy: false };
+  var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var STEPS = [6e4, 12e4, 3e5, 6e5, 9e5, 18e5, 36e5, 72e5, 108e5, 216e5, 432e5, 864e5, 1728e5, 6048e5];
+  var urlSql = new URLSearchParams(location.search).get("sql") || "", urlTok = new URLSearchParams(location.search).get("token") || "";
+  function dur(ms) { var m = Math.round(ms / 6e4); return m < 60 ? m + "m" : m < 1440 ? Math.round(m / 60) + "h" : Math.round(m / 1440) + "d"; }
+  function fetchCounts(lo, hi, w, key) {
+    if (tl.busy) return; tl.busy = true;
+    var u = location.pathname.replace(/\/$/, "") + "/api/timeline?lo=" + Math.floor(lo - w) + "&hi=" + Math.ceil(hi + w) + "&w=" + w + (urlSql ? "&sql=" + encodeURIComponent(urlSql) : "") + (urlTok ? "&token=" + encodeURIComponent(urlTok) : "");
+    fetch(u, { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      tl.busy = false; tl.at = Date.now();
+      if (!d) return;
+      var m = {}; d.b.forEach(function (x) { m[x[0]] = x; }); tl.map = m; tl.key = key; redraw();
+    }).catch(function () { tl.busy = false; tl.at = Date.now(); });
+  }
+  var lastCut = 0, lastUpper = 0;
+  function redraw() { histogram(lastCut, lastUpper); }
   function histogram(cut, upper) {
     var svgEl = $("hist-svg"); if (!svgEl) return;
-    var pts = [], lo = Infinity, hi = -Infinity;
-    tree().querySelectorAll(".grp:not(.out) .row").forEach(function (r) { var ts = +r.dataset.ts; pts.push([ts, r.dataset.error === "true"]); lo = Math.min(lo, ts); hi = Math.max(hi, ts); });
-    var now = upper || Date.now(); if (cut) { lo = cut; hi = now; } else if (!pts.length) { lo = now - 6e4; hi = now; }
-    if (hi - lo < 6e4) { hi = lo + 6e4; }
+    lastCut = cut; lastUpper = upper;
+    var now = upper || Date.now(), lo = cut, hi = now, local = {};
+    var rowsTs = [];
+    tree().querySelectorAll(".grp:not(.out) .row").forEach(function (r) { rowsTs.push([+r.dataset.ts, r.dataset.error === "true"]); });
+    if (!cut) { lo = rowsTs.reduce(function (m, p) { return Math.min(m, p[0]); }, now - 36e5); }
+    if (hi - lo < 6e4) hi = lo + 6e4;
     view = { lo: lo, hi: hi }; drawBrush();
-    var N = 80, w = (hi - lo) / N, tot = new Array(N).fill(0), err = new Array(N).fill(0);
-    pts.forEach(function (p) { var i = Math.min(N - 1, Math.floor((p[0] - lo) / w)); if (i < 0) return; tot[i]++; if (p[1]) err[i]++; });
-    var max = Math.max.apply(null, tot.concat([1])), out = "", bw = 1000 / N;
-    tot.forEach(function (n, i) {
-      if (!n) return;
-      var h = 52 * n / max, eh = 52 * err[i] / max, x = i * bw + 1;
-      out += '<rect class="hb" x="' + x + '" y="' + (56 - h) + '" width="' + (bw - 2) + '" height="' + h + '"/>';
-      if (err[i]) out += '<rect class="hb e" x="' + x + '" y="' + (56 - eh) + '" width="' + (bw - 2) + '" height="' + eh + '"/>';
-    });
+    var N = 120, w = Math.max(1000, Math.round((hi - lo) / N / 1000) * 1000);
+    var key = w + "|" + urlSql + "|" + (cut ? "r" : "a");
+    if (key !== tl.key || Date.now() - tl.at > 5000) fetchCounts(lo, hi, w, key);
+    var server = tl.key === key ? tl.map : null;
+    if (!server) rowsTs.forEach(function (p) { var k = Math.floor(p[0] / w), x = local[k] || (local[k] = [k, 0, 0]); x[1]++; if (p[1]) x[2]++; });
+    var src = server || local, b0 = Math.floor(lo / w), b1 = Math.floor(hi / w), max = 1, k;
+    for (k = b0; k <= b1; k++) if (src[k]) max = Math.max(max, src[k][1]);
+    var span = hi - lo, bw = 1000 * w / span, out = "";
+    for (k = b0; k <= b1; k++) {
+      var x = 1000 * (k * w - lo) / span, c = src[k], n = c ? c[1] : 0;
+      if (x + bw < 0 || x > 1000) continue;
+      if (!n) { out += '<rect class="hb z" x="' + (x + bw * 0.15).toFixed(1) + '" y="54.5" width="' + (bw * 0.7).toFixed(1) + '" height="1.5"/>'; continue; }
+      var h = Math.max(2, 52 * n / max), eh = c[2] ? Math.max(2, 52 * c[2] / max) : 0;
+      out += '<rect class="hb" x="' + (x + bw * 0.1).toFixed(1) + '" y="' + (56 - h).toFixed(1) + '" width="' + (bw * 0.8).toFixed(1) + '" height="' + h.toFixed(1) + '"/>';
+      if (eh) out += '<rect class="hb e" x="' + (x + bw * 0.1).toFixed(1) + '" y="' + (56 - eh).toFixed(1) + '" width="' + (bw * 0.8).toFixed(1) + '" height="' + eh.toFixed(1) + '"/>';
+    }
     svgEl.innerHTML = out; $("hist-max").textContent = max;
-    var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    var ax = "", fmt = function (ms) { var d = new Date(ms); return MON[d.getUTCMonth()] + " " + pad(d.getUTCDate()) + ", " + hms(ms).slice(0, 5); };  // Logfire's "Dec 03, 05:30"
-    for (var i = 0; i < 5; i++) ax += "<span>" + fmt(lo + (hi - lo) * i / 4) + "</span>";
+    var hm = function (ms) { return hms(ms).slice(0, 5); };
+    var day = function (ms) { var d = new Date(ms); return MON[d.getUTCMonth()] + " " + pad(d.getUTCDate()); };
+    var edge = function (ms) { return span > 2 * 864e5 ? day(ms) + ", " + hm(ms) : hm(ms); };
+    var step = STEPS.filter(function (st) { return span / st <= 7; })[0] || STEPS[STEPS.length - 1];
+    var ax = '<span style="left:0">' + edge(lo) + '</span><span style="left:100%;transform:translateX(-100%)">' + edge(hi) + "</span>";
+    for (var t = Math.ceil(lo / step) * step; t < hi; t += step) {
+      var f = (t - lo) / span; if (f < 0.06 || f > 0.94) continue;
+      ax += '<span style="left:' + (100 * f).toFixed(2) + '%;transform:translateX(-50%)">' + (step >= 864e5 ? day(t) : hm(t)) + "</span>";
+    }
     $("hist-x").innerHTML = ax;
+    var nowEl = $("hist-now"); if (nowEl) nowEl.hidden = !!shift || !cut;
+    if (brush) brush.setAttribute("data-label", win ? dur(win[1] - win[0]) : dur(span));
     var tot = $("total"); if (tot) tot.textContent = rangeEl ? rangeEl.options[rangeEl.selectedIndex].text.replace("Last ", "").replace(/^hour$/, "1 hour") : "";
   }
+  // The strip moves with the clock while Live is on: redraw every second, re-filter the list every 10.
+  var tick = 0;
+  setInterval(function () {
+    if (!live || shift || !range || document.hidden) return;
+    if (++tick % 10 === 0) layout(); else histogram(Date.now() - range * 1000, Date.now());
+  }, 1000);
 
   // Drag on the chart to pick a window (Logfire's timeline brush); a plain click clears it. Zoom steps through the range list.
   var hist = $("hist"), brush = $("brush"), hsvg = $("hist-svg");

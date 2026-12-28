@@ -767,3 +767,19 @@ def test_logfire_range_links_work(tmp_path):
     r = c.get("/o/local/p/default/services?last=30d&q=x", follow_redirects=False)
     assert r.status_code == 307 and r.headers["location"].endswith("services?q=x&window=30d")
     assert 'value="30d" selected' in c.get(r.headers["location"]).text
+
+
+def test_live_timeline_counts_every_record_in_fixed_buckets(srv):
+    """Live's timeline counts records on the server (not just the traces on screen), on buckets aligned to w so it can slide."""
+    import time as _t
+    from traceviewer.models import Span
+    now_ms = _t.time_ns() // 10**6
+    w = 60_000
+    t0 = (now_ms // w - 2) * w + 1000  # inside a bucket two minutes ago
+    spans = [Span(trace_id=bytes([i + 1]) * 16, span_id=(i + 1).to_bytes(8, "big"), name="op", kind=1, start_ns=(t0 + i) * 10**6, end_ns=(t0 + i + 1) * 10**6,
+                  status=2 if i == 0 else 0, service_name="api", attributes="{}", resource="{}", received_at=1, error=i == 0) for i in range(3)]
+    srv.store.upsert_spans(srv.pid, spans)
+    r = srv.v.get("/o/acme/p/app/api/timeline", params={"lo": now_ms - 600_000, "hi": now_ms, "w": w}).json()
+    assert r["w"] == w and [t0 // w, 3] == r["b"][0][:2]
+    assert srv.v.get("/o/acme/p/app/api/timeline", params={"lo": now_ms - 600_000, "hi": now_ms, "w": w, "sql": "service_name = 'nope'"}).json()["b"] == []
+    assert srv.v.get("/o/acme/p/app/api/timeline", params={"lo": 0, "hi": now_ms, "w": 1000}).status_code == 400  # too many buckets

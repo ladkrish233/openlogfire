@@ -1138,3 +1138,10 @@ html[data-theme=dark] .dangerbox{background:rgba(229,32,43,.12);border-color:rgb
 .addagentrow{display:inline-flex;align-items:center;height:32px;padding:0 14px;border:1px dashed var(--bd);border-radius:6px;background:var(--hover);color:var(--muted);font-size:12.5px}
 .provname{display:flex;gap:8px;align-items:flex-start}.provname>.ic{width:14px;height:14px;margin-top:2px;color:var(--muted);flex:none}
 .llmtable td .err,.llmtable td.err{color:#d4202a}.agtable summary.iconbtn{border:0;background:none}
+/* Live timeline, like Logfire's: ticks placed at their time, grey dashes for empty buckets, "1h" on the selection, "Now" at the edge */
+#hist .hist-x{display:block;height:12px}#hist .hist-x span{position:absolute;white-space:nowrap}
+.hb.z{fill:var(--bd)}
+#hist .brush::before{content:attr(data-label);position:absolute;top:1px;left:50%;transform:translateX(-50%);font:500 10px var(--font);color:var(--muted)}
+#hist .brush.full{border-color:var(--bd)}
+.hist-now{position:absolute;right:12px;top:4px;font:500 10px var(--font);color:var(--muted);z-index:2;pointer-events:none}
+#hist .hist-x{font:10px var(--font)}#hist .brush::before{color:var(--text);opacity:.7}

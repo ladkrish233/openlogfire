@@ -208,6 +208,31 @@ def _facets(request: Request) -> dict:
                 sort=q.get("sort") if score and q.get("sort") in ("score_desc", "score_asc") else None)
 
 
+@router.get("/api/timeline")
+def live_timeline(lo: int, hi: int, w: int, sql: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)) -> dict:
+    """Records per time bucket for Live's timeline (as Logfire counts them: every record in the window, not just the
+    traces on screen). lo/hi/w are ms; buckets sit on multiples of w so the strip can slide without moving counts.
+    ``sql`` is Live's search condition. Answer: {"w": w, "b": [[bucket, records, errors], ...]}."""
+    from . import sqlquery
+    w = max(int(w), 1000)
+    if hi <= lo or (hi - lo) / w > 400:
+        raise HTTPException(400, "too many buckets")
+    back = time.time() - lo / 1000
+    window = next((k for k, v in sqlquery.WINDOWS.items() if v is None or v >= back), "all")
+    cond = f" AND ({sql})" if sql.strip() else ""
+    q = (f"SELECT start_ns / {w * 1_000_000} AS b, count(*) AS n, sum(is_exception) AS e FROM records "
+         f"WHERE start_ns >= {int(lo) * 1_000_000} AND start_ns < {int(hi) * 1_000_000}{cond} GROUP BY b ORDER BY b")
+    try:
+        r = sqlquery.run(store, scope.project_id, q, window, 1000, internal=True)
+    except sqlquery.QueryError as e:
+        raise HTTPException(400, str(e)) from None
+    acc: dict[int, list[int]] = {}
+    for b, n, e in r["rows"]:  # a window over several shards can return a bucket once per shard
+        a = acc.setdefault(int(b), [0, 0])
+        a[0] += int(n); a[1] += int(e or 0)
+    return {"w": w, "b": [[b, n, e] for b, (n, e) in sorted(acc.items())]}
+
+
 LIVE_RANGES = {"1h": "3600", "6h": "21600", "24h": "86400", "7d": "604800", "30d": "2592000", "all": "0"}  # ?window= (or Logfire's ?last=) -> Live's range
 
 

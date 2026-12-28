@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/ladkrish233/openlogfire/master/src/traceviewer/static/favicon.svg" width="72" alt="openlogfire logo"></p>
+
 # openlogfire
 
 Free, self-hosted observability with the same pages and workflow as Pydantic Logfire, in **one container on SQLite**.
@@ -25,14 +27,25 @@ infrastructure, frontend monitoring with session replays, and an MCP server for 
 | **MCP** | A read-only MCP server at `/mcp` for Claude Code, Cursor, Codex and others; setup for 11 clients, a skill file, Dev Sessions |
 | **Organizations** | General, Projects, Members, Connections, and **Security & access** (with Roles): API keys with expiry, Key policy, SSO (OIDC), MCP access, Trust policies (CI tokens without stored keys), OAuth apps. See [docs/security.md](docs/security.md) |
 
-Every project has Logfire's **Project settings** (General, Members, Security & access, Add data, Fleet, Public traces, Delivery, Custom panels) and an **Add data** page (set up with your coding agent, step-by-step guides, or just an API key, plus Ask AI). The sidebar's Environment picker filters every page. Favorites, What's new, log columns, Playground settings and the theme are saved on your account, so they follow you
-across browsers. Tabs, filters and time ranges switch in place without reloading the page.
+Every project has Logfire's **Project settings** (General with rename, description and a danger zone, Members, Security & access, Add data, Fleet, Public traces, Delivery for alert channels, Custom panels) and an **Add data** page (set up with your coding agent, step-by-step guides, or just an API key, plus Ask AI). The sidebar's Environment picker filters every page. Favorites, What's new, log columns, Playground settings and the theme are saved on your account, so they follow you
+across browsers. Every link switches pages in place without reloading, as in Logfire, and the sidebar keeps its scroll position.
+**Search or jump to** (`Ctrl+K`) finds pages, traces, services, agents, dashboards, alerts, issues, prompts and settings, and runs a query with a leading `!`.
+Logfire-style links such as `?last=30d` open the same time range.
 
 Switching an app from Logfire: [docs/switch-from-logfire.md](docs/switch-from-logfire.md). Deploy with one container and
 a volume: [docs/deploy.md](docs/deploy.md). See [What it does not do](#what-it-does-not-do) for the gaps.
 
-> **Status:** v0.3.1, on PyPI. One package, no Docker needed: `pip install openlogfire` includes the
+> **Status:** v0.3.1, on PyPI and GHCR. One package, no Docker needed: `pip install openlogfire` includes the
 > viewer and the client. Docker is optional, for a shared viewer.
+
+### What's new
+
+- **0.3.1**: new logo (the flame with a dot) in the top bar and as the browser tab icon.
+- **0.3.0**: every Logfire sidebar page, with Logfire's layout and look; in-place navigation; Ctrl+K search across the
+  project; a real, moving Live timeline (every record counted on the server, sliding with the clock, 7 and 30 day ranges);
+  Services chart per service; Agents list table; integration pages with brand logos, numbered setup steps and plain-English
+  alerts; project rename and description; Organization overview; alert channels moved to Project settings > Delivery;
+  per-project retention, hourly rollups and storage format v3 (upgraded automatically with a backup).
 
 ## Quickstart
 
@@ -45,7 +58,7 @@ pip install "openlogfire[fastapi,httpx]"  # + any web framework / client / DB in
 
 If `pip` is not found (common on Windows or in a venv without pip), run it through
 Python: `python -m pip install openlogfire`. With uv: `uv pip install openlogfire` or
-`uv add openlogfire`. Python 3.12 or newer. It does not install pydantic-ai:
+`uv add openlogfire`. Python 3.10 or newer. It does not install pydantic-ai:
 `instrument_pydantic_ai()` uses the one you already have.
 
 Add three lines to your agent:
@@ -245,7 +258,7 @@ docker run --rm \
   ghcr.io/ladkrish233/openlogfire:latest
 ```
 
-The image `ghcr.io/ladkrish233/openlogfire:latest` (also tagged `0.2.0`) is built from this
+The image `ghcr.io/ladkrish233/openlogfire:latest` (also tagged `0.3.1` and `0.3`) is built from this
 single package. From a checkout you can also run
 `docker compose up`, or build it with `docker build -t openlogfire-viewer .`. Ports bind
 to `127.0.0.1` in the example and the UI has **no auth** unless you set `OPENLOGFIRE_AUTH=1` (add `-e OPENLOGFIRE_AUTH=1 -e OPENLOGFIRE_SECRET_KEY=...`, then create the first admin with `docker exec -it <container> openlogfire admin create --email ...`); do not expose it without that to an untrusted
@@ -343,8 +356,10 @@ the metric tables from span data.
 
 ## What the UI shows
 
-- **Live view**: search (press `/`), time range, filters, a span-count histogram,
-  and one monospace row per span. Traces start collapsed to their root row with a
+- **Live view**: search (press `/`), time range from 5 minutes to 30 days, filters, and a timeline like Logfire's: it
+  counts every record in the window on the server (following the environment and search), slides with the clock while
+  Live is on, and lets you drag to pick a window or shift it back. Traces are grouped under the day they happened, one
+  monospace row per span. Traces start collapsed to their root row with a
   `+N` child count. Rows carry a service pill, `LLM` and token badges (`∑` sums
   the children), a scope pill, and a red `exception` pill on errors.
 - **Details panel** (click a row; the divider is draggable):
@@ -357,7 +372,7 @@ the metric tables from span data.
   a Tool panel for arguments, result and any traceback.
 - **Embeddable**: `/sessions/<session-id>/embed?theme=dark|light` is a chrome-free
   page for one conversation. Allowed parent sites come from `EMBED_ORIGINS`.
-- Light and dark themes follow the OS setting.
+- Light and dark themes follow the OS setting, or pick one in the profile menu (top right).
 
 Only agent, LLM, tool, retriever and embedding spans are shown by default. Error
 spans are never hidden. Details for the sections below: [docs/features.md](docs/features.md).
@@ -371,7 +386,7 @@ hidden, and several top rows grouped under one row named after the agent run) an
 
 `user.id` / `langfuse.user.id`, `session.id` / `langfuse.session.id` / `gen_ai.conversation.id`, tags and metadata are
 read from OpenTelemetry attributes. Filter the list by user, tag or session (Filter menu, or
-`/api/traces?user=&tag=&session=`); the **Users** page shows traces, errors, tokens, cost and last seen per user.
+`/api/traces?user=&tag=&session=`).
 
 ### Scores and feedback
 
@@ -379,10 +394,11 @@ Thumbs up/down on a trace or span, or any numeric / boolean / categorical score 
 `POST .../api/traces/<id>/scores` (session as member, or the project's write token). Filter and sort the list by score
 (`?score=feedback&score_min=1&sort=score_desc`).
 
-### Dashboard
+### Dashboards
 
-`/o/<org>/p/<project>/dashboard`: traces, errors, latency p50/p95, tokens and cost by model over time, top tools, top
-users. Built from the rollups (no span scan), drawn as inline SVG, no chart library.
+Build your own dashboards from SQL panels, or install the prebuilt ones that come with each integration. The overview at
+`/o/<org>/p/<project>/dashboard` (traces, errors, latency p50/p95, tokens and cost by model, top tools, top users) reads the
+rollups, so it needs no span scan. Charts are inline SVG, no chart library.
 
 ### Datasets
 
@@ -390,7 +406,7 @@ Collect traces or spans as (input, expected output) items, edit them, and export
 (`.../api/datasets/<id>/export?format=csv`; big ones through `POST .../api/jobs {"kind":"export_dataset",...}`).
 Items copy their data, so they outlive retention.
 
-## Prompts, evals, alerts, SSO (phase 3)
+## Prompts, evals, alerts, SSO
 
 Four optional features, all per project (SSO per server), off until you use them. Details in `docs/`.
 
@@ -400,7 +416,7 @@ Four optional features, all per project (SSO per server), off until you use them
 - **Evals** ([docs/evals.md](docs/evals.md)): LLM-as-judge scoring through any OpenAI-compatible endpoint set in the
   viewer's environment (`OPENLOGFIRE_JUDGE_URL`, `OPENLOGFIRE_JUDGE_KEY`; the key is env-only, never stored). Runs on new
   traces or on demand over a dataset and writes scores with source `eval`. *Tested only against a local fake server.*
-- **Alerts and webhooks** ([docs/alerts.md](docs/alerts.md)): rules on error rate, p95 latency, cost or trace count over
+- **Alerts and webhooks** ([docs/alerts.md](docs/alerts.md)): channels live in Project settings > Delivery; rules on error rate, p95 latency, cost or trace count over
   hour-aligned windows (read from the rollups), cooldowns, HMAC-signed JSON / Slack / Teams webhooks, PagerDuty (Events API v2,
   one incident per rule), email, retries with
   backoff, a delivery log and a "Test webhook" button. Outbound calls are SSRF-guarded (link-local and metadata
@@ -516,19 +532,20 @@ python -m venv .venv
 Tests that need pydantic-ai or the OpenInference instrumentors skip when those packages
 are not installed.
 
-## Publishing
-
-- **PyPI**: `openlogfire` 0.2.0 is the single package (client + viewer). A fix needs a new
-  version, because PyPI does not allow re-uploading a version.
-- **Image**: built and pushed to GHCR on version tags (`.github/workflows/publish.yml`),
-  `linux/amd64` only. `v0.2.0` is published.
-
-## License
-
-MIT, see [LICENSE](LICENSE).
-
 ## LLM gateway
 
 Point any OpenAI client at `<viewer>/o/<org>/p/<project>/gateway/v1` with the project's write token and every call is traced: model list and aliases, load balancing,
 retries, fallbacks, rate limit, daily budget, cache, streaming, and a daily health check that notifies your webhooks. See [docs/gateway.md](docs/gateway.md)
 and, for running it on a server, [docs/deploy.md](docs/deploy.md).
+
+## Publishing
+
+- **PyPI**: `openlogfire` is the single package (client + viewer); the latest is 0.3.1. A fix needs a new version,
+  because PyPI does not allow re-uploading one. Release: bump the version in `pyproject.toml` and
+  `src/traceviewer/__init__.py`, `uv build`, `twine upload`, then tag `vX.Y.Z`.
+- **Image**: built and pushed to GHCR on version tags (`.github/workflows/publish.yml`), `linux/amd64` only.
+  `v0.3.1` is published (`latest`, `0.3.1`, `0.3`).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

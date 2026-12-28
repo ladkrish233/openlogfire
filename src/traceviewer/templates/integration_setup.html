@@ -1,13 +1,25 @@
 {% extends "base.html" %}{% block title %}Set up {{ i.name }} - {{ scope.project_name }}{% endblock %}
 {% block body %}<section class="pane agentspage intpage">
 <p class="muted" style="margin:0 0 6px"><a href="{{ base }}/integrations{{ tq }}">Integrations</a> / {{ i.name }}</p>
-<div class="ahead"><h1>{{ i.name }}</h1><span class="pill{{ ' ok' if live }}">{{ 'Receiving data' if live else 'Available' }}</span><span class="grow"></span>{% if can_write %}<form method="post" action="{{ base }}/integrations/{{ i.key }}/install{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btnlink primary" title="Create a dashboard for this integration's metrics">Install dashboard</button></form>{% endif %}<a class="docsbtn" href="{{ base }}/metrics{{ tq }}">View metrics</a></div>
+<div class="ahead"><h1>{{ i.name }}</h1>{% if i.beta %}<span class="pill beta">Beta</span>{% endif %}<span class="pill{{ ' ok' if live }}">{{ 'Receiving data' if live else 'Available' }}</span>{% if installed %}<span class="pill ok">Installed</span>{% endif %}<span class="grow"></span>{% if can_write %}<form method="post" action="{{ base }}/integrations/{{ i.key }}/install{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="btnlink primary" title="Add this integration's dashboards and alerts">{{ 'Open dashboard' if installed else 'Install' }}</button></form>{% endif %}<a class="docsbtn" href="{{ base }}/metrics{{ tq }}">View metrics</a></div>
+{% set self = base ~ '/integrations/' ~ i.key ~ '/setup' ~ tq ~ ('&' if tq else '?') %}
+<nav class="utabs" aria-label="{{ i.name }} integration"><a href="{{ self }}tab=setup"{% if tab == 'setup' %} aria-current="page"{% endif %}>Set up</a><a href="{{ self }}tab=dashboards"{% if tab == 'dashboards' %} aria-current="page"{% endif %}>Dashboards ({{ dashes|length }})</a><a href="{{ self }}tab=alerts"{% if tab == 'alerts' %} aria-current="page"{% endif %}>Alerts ({{ alerts|length }})</a></nav>
+<p class="adesc">{{ i.about or i.desc }}</p>
+{% if tab == 'setup' %}
 {% if i.key == "postgresql" and can_admin %}<p class="adesc"><a href="{{ base }}/databases{{ tq }}">Browse tables and rows</a> in a Postgres database (set <code>OPENLOGFIRE_PG_DSN</code>).</p>{% endif %}
-<p class="adesc">{{ i.desc }} Point the collector at your {{ i.name }} instance, then watch the metrics arrive.</p>
-<h2 class="inth">Connect your collector</h2>
-<p class="adesc">Send metrics to <code>{{ endpoint }}</code> (the OTLP port, which takes <code>/v1/metrics</code>). When login is on, add a write token as shown in the config.</p>
-{% if i.pre %}<h2 class="inth">1. Create a monitoring user</h2><div class="cfgblk"><button type="button" class="pgact" data-copy="pre">Copy</button><pre id="pre">{{ i.pre }}</pre></div><h2 class="inth">2. Scrape {{ i.name }} with the OpenTelemetry Collector</h2>{% else %}<h2 class="inth">Scrape {{ i.name }} with the OpenTelemetry Collector</h2>{% endif %}
-{% if code %}<div class="cfgblk"><button type="button" class="pgact" data-copy="cfg">Copy</button><pre id="cfg">{{ code }}</pre></div>{% else %}<div class="cfgblk"><button type="button" class="pgact" data-copy="cfg">Copy</button><pre id="cfg">{{ config }}</pre></div>{% endif %}
-<h2 class="inth">What Install adds</h2><p class="adesc">A <b>{{ i.name }} health</b> dashboard and {{ alerts|length }} alert rule{{ "" if alerts|length == 1 else "s" }}, checked every 5 minutes. Add notification channels on the <a href="{{ base }}/alerts{{ tq }}">Alerts</a> page.</p>
-<div class="tcard"><table class="grid"><thead><tr><th>Alert</th><th>Fires when this query returns rows (last hour)</th></tr></thead><tbody>{% for a in alerts %}<tr><td><b>{{ a.name }}</b></td><td class="mono small">{{ a.sql }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="adesc">Send {{ i.name }} telemetry to <code>{{ endpoint }}</code> (the OTLP port), then install the content. When login is on, add a write token as shown.</p>
+{% if i.steps %}{% for title, text, snippet in i.steps %}<h2 class="inth">{{ loop.index }}. {{ title }}</h2><p class="adesc">{{ text }}</p>{% if snippet %}<div class="cfgblk"><button type="button" class="pgact" data-copy="step{{ loop.index }}">Copy</button><pre id="step{{ loop.index }}">{{ snippet|replace("{endpoint}", endpoint) }}</pre></div>{% endif %}{% endfor %}
+{% else %}
+{% if i.pre %}<h2 class="inth">1. Create a monitoring user</h2><div class="cfgblk"><button type="button" class="pgact" data-copy="pre">Copy</button><pre id="pre">{{ i.pre }}</pre></div><h2 class="inth">2. Scrape {{ i.name }} with the OpenTelemetry Collector</h2>{% elif code %}<h2 class="inth">Instrument your app</h2>{% else %}<h2 class="inth">Scrape {{ i.name }} with the OpenTelemetry Collector</h2>{% endif %}
+<div class="cfgblk"><button type="button" class="pgact" data-copy="cfg">Copy</button><pre id="cfg">{{ code or config }}</pre></div>
+{% endif %}
+{% elif tab == 'dashboards' %}
+<p class="adesc">Install this integration to add these dashboards to your project. They are ready to use as soon as they are added.</p>
+<div class="intlist">{% for name, desc, panels in dashes %}<div class="tcard intcard"><div><b>{{ name }}</b><p class="muted small">{{ desc }} {{ panels|length }} panels.</p></div><span class="pill{{ ' ok' if name in have_dash }}">{{ 'Added' if name in have_dash else 'Not added' }}</span></div>{% endfor %}</div>
+{% else %}
+<p class="adesc">Installing adds these alerts to your project. They start checking your data straight away (every 5 minutes), but they cannot reach you until you add a notification channel on the <a href="{{ base }}/alerts{{ tq }}">Alerts</a> page.</p>
+{% for off, label, note in [(false, 'On by default', 'The problems worth interrupting someone for, so these switch on as soon as they are installed. They are ordinary project alerts afterwards, so the Alerts page is where you change or silence one.'), (true, 'Off by default', 'These fire often enough that having them on all the time would mostly be noise, but they are useful when you are chasing a specific problem. Turn on any you want from the Alerts page.')] %}{% set group = alerts|selectattr('off', 'equalto', off)|list %}{% if group %}
+<h2 class="inth">{{ label }}</h2><p class="adesc">{{ note }}</p>
+<div class="intlist">{% for a in group %}<div class="tcard intcard"><div><b>{{ a.name }}</b><p class="muted small mono">{{ a.sql }}</p></div><span class="pill{{ ' ok' if a.name in have_rules }}">{{ 'Installed' if a.name in have_rules else 'Not installed' }}</span></div>{% endfor %}</div>{% endif %}{% endfor %}
+{% endif %}
 </section><script src="/static/integrations.js?v={{ asset_v }}"></script>{% endblock %}

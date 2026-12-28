@@ -502,7 +502,14 @@ def test_integrations_catalog_install_alerts_and_detect(srv):
     assert form("/o/acme/p/app/integrations/redis/install").status_code == 303 and \
         len(alerts.list_rules(srv.store, srv.pid)) == sum(len(alert_rules(i)) for i in CATALOG)  # idempotent
     setup = a.get("/o/acme/p/app/integrations/fastapi/setup").text
-    assert "instrument_fastapi" in setup and "What Install adds" in setup
+    assert "instrument_fastapi" in setup and "Dashboards (1)" in setup
+    # RunsOn: two dashboards, the stale rule on and the rest installed switched off (Logfire's "Off by default")
+    rules = {x["name"]: x for x in alerts.list_rules(srv.store, srv.pid)}
+    assert rules["No RunsOn control-plane telemetry"]["enabled"] and not rules["RunsOn provisioning failures"]["enabled"]
+    tab = a.get("/o/acme/p/app/integrations/runs_on/setup?tab=alerts").text
+    assert "Off by default" in tab and "RunsOn cost estimate coverage is low" in tab and "Not installed" not in tab
+    assert "RunsOn Runner Resources" in a.get("/o/acme/p/app/integrations/runs_on/setup?tab=dashboards").text
+    assert "otel_exporter_temporality" in a.get("/o/acme/p/app/integrations/runs_on/setup").text
 
 
 def test_mcp_server_initialize_tools_and_read_token_scope(srv):

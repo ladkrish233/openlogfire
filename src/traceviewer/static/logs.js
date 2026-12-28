@@ -5,12 +5,12 @@
   // Remember the chosen columns per browser, like Logfire. A URL without ?cols= picks up the saved choice.
   try {
     var saved = localStorage.getItem(KEY);
-    if (saved && !/[?&]cols=/.test(location.search) && saved !== colsIn.value) { colsIn.value = saved; form.submit(); return; }
+    if (saved && !/[?&]cols=/.test(location.search) && saved !== colsIn.value) { colsIn.value = saved; form.requestSubmit(); return; }
   } catch (e) { /* storage blocked: defaults */ }
   function setCols(list) {
     colsIn.value = list.join(",");
     try { localStorage.setItem(KEY, colsIn.value); } catch (e) { /* ignore */ }
-    form.submit();
+    form.requestSubmit();
   }
   var menu = document.getElementById("log-colmenu");
   menu.addEventListener("change", function (e) {
@@ -22,7 +22,7 @@
   });
   document.getElementById("log-cols-reset").addEventListener("click", function () {
     try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ }
-    colsIn.value = "time,message"; form.submit();
+    colsIn.value = "time,message"; form.requestSubmit();
   });
   var filter = document.getElementById("log-colfilter"), list = document.getElementById("log-collist");
   filter.addEventListener("input", function () {
@@ -33,7 +33,7 @@
 
   src.addEventListener("click", function (e) {
     var b = e.target.closest("[data-src]"); if (!b) return;
-    document.getElementById("log-source").value = b.getAttribute("data-src"); form.submit();
+    document.getElementById("log-source").value = b.getAttribute("data-src"); form.requestSubmit();
   });
   document.getElementById("log-find").addEventListener("click", function () { var q = document.getElementById("log-q"); q.focus(); q.select(); });
   var scroller = document.getElementById("logscroll");

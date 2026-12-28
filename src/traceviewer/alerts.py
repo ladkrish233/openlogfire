@@ -136,6 +136,11 @@ def create_rule(store: Store, project_id: int, b: dict) -> dict:
     return _rule(store, project_id, rid)
 
 
+def set_rule_enabled(store: Store, project_id: int, rule_id: int, enabled: bool) -> bool:
+    with store.catalog() as c:
+        return c.execute("UPDATE alert_rules SET enabled = ? WHERE id = ? AND project_id = ?", (int(enabled), rule_id, project_id)).rowcount > 0
+
+
 def _rule(store: Store, project_id: int, rule_id: int) -> dict | None:
     with store.catalog() as c:
         r = c.execute("SELECT * FROM alert_rules WHERE id = ? AND project_id = ?", (rule_id, project_id)).fetchone()

@@ -82,6 +82,42 @@ CATALOG = [
     {"key": "ray", "name": "Ray", "group": "Infrastructure", "tags": ["Distributed compute", "Machine learning", "Model serving"], "prefix": "ray_", "beta": True,
      "desc": "Ray cluster, task, actor, object store, Serve, Data and Train metrics from Ray's Prometheus endpoint.",
      "receiver": "prometheus", "config": "    config:\n      scrape_configs:\n        - job_name: ray\n          scrape_interval: 30s\n          static_configs:\n            - targets: [\"localhost:8080\"]  # ray start --metrics-export-port=8080"},
+    {"key": "runs_on", "name": "RunsOn", "group": "Infrastructure", "tags": ["CI", "GitHub Actions", "AWS", "Runners"], "prefix": "runs_on_", "beta": True,
+     "desc": "GitHub Actions jobs, queueing, cost and runner resources from RunsOn Flex and Fleet.",
+     "about": "Track CI reliability and cost across RunsOn Flex and Fleet. Use runner telemetry to find queueing bottlenecks and rightsize CPU, memory, storage and network capacity by workflow.",
+     "stale_name": "No RunsOn control-plane telemetry",
+     "steps": [
+         ("Configure RunsOn with Terraform or OpenTofu", "Use RunsOn v3.5.0 or later. Set the endpoint to the OTLP base URL without /v1/traces, /v1/metrics or /v1/logs. When login is on, use a write token; RunsOn copies it into runner configuration, so keep it in your secret store. Delta export makes counters easy to alert on.",
+          'otel_exporter_endpoint    = "{endpoint}"\notel_exporter_headers     = "authorization=Bearer <write token>"\notel_exporter_temporality = "delta"\notel_logs_enabled         = true\notel_traces_enabled       = true'),
+         ("Or use CloudFormation for a Flex stack", "For an existing CloudFormation-managed Flex stack, set these parameters instead. Supply the header as a protected stack parameter.",
+          'OtelExporterEndpoint: "{endpoint}"\nOtelExporterHeaders: "authorization=Bearer <write token>"\nOtelExporterTemporality: "delta"'),
+         ("Enable host telemetry on Flex runners", "Add the otel runner extra to each Flex label or pool runner whose CPU, memory, disk and network you want on the Runner Resources dashboard, or add otel to the module's mandatory_extras. Control-plane metrics do not need it.",
+          "jobs:\n  build:\n    runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64/extras=otel"),
+         ("Enable host telemetry on Fleet runners", "Fleet workflows cannot opt in per job. Add otel to the Terraform runner definition so every fleet using that runner exports host telemetry.",
+          'runners = {\n  linux-small = {\n    # Keep the rest of the runner definition here.\n    extras = ["otel"]\n  }\n}'),
+         ("Verify telemetry", "Run a workflow and let it finish, then look for runs_on_jobs_total and system.cpu.utilization in Metrics. Flex exports workflow step spans; Fleet does not.", ""),
+     ],
+     "dashboards": [
+         ("RunsOn Operations", "Jobs, queueing, provisioning, pools, Spot capacity and cost estimates from the RunsOn Flex and Fleet control planes.", [
+             {"title": "Jobs by status", "kind": "bar", "window": "24h", "sql": "SELECT coalesce(json_extract(attributes, '$.status'), 'unknown') AS status, sum(scalar_value) AS jobs FROM metrics WHERE metric_name = 'runs_on_jobs_total' GROUP BY status ORDER BY jobs DESC"},
+             {"title": "Jobs in progress", "kind": "stat", "window": "1h", "sql": "SELECT max(scalar_value) AS jobs FROM metrics WHERE metric_name = 'runs_on_jobs_in_progress'"},
+             {"title": "Runner instances by state", "kind": "bar", "window": "1h", "sql": "SELECT coalesce(json_extract(attributes, '$.state'), 'unknown') AS state, max(scalar_value) AS instances FROM metrics WHERE metric_name = 'runs_on_runner_instances' GROUP BY state"},
+             {"title": "Provisioning failures by stage", "kind": "bar", "window": "24h", "sql": "SELECT coalesce(json_extract(attributes, '$.provisioning_stage'), 'unknown') AS stage, sum(scalar_value) AS failures FROM metrics WHERE metric_name = 'runs_on_provisioning_failures_total' GROUP BY stage ORDER BY failures DESC"},
+             {"title": "Pool instances by state", "kind": "table", "window": "1h", "sql": "SELECT json_extract(attributes, '$.pool_name') AS pool, json_extract(attributes, '$.state') AS state, max(scalar_value) AS instances FROM metrics WHERE metric_name = 'runs_on_pool_instances' GROUP BY pool, state ORDER BY pool"},
+             {"title": "Spot circuit breaker", "kind": "stat", "window": "1h", "sql": "SELECT max(scalar_value) AS active FROM metrics WHERE metric_name = 'runs_on_spot_circuit_breaker_active'"},
+             {"title": "Pool cost per hour (USD)", "kind": "stat", "window": "1h", "sql": "SELECT round(sum(scalar_value), 2) AS usd_per_hour FROM (SELECT max(scalar_value) AS scalar_value FROM metrics WHERE metric_name = 'runs_on_pool_estimated_cost_usd_per_hour' GROUP BY attributes)"},
+         ]),
+         ("RunsOn Runner Resources", "CPU, memory, filesystem, disk and network of RunsOn runners, from the runner's OpenTelemetry (extras=otel).", [
+             {"title": "CPU utilization (peak)", "kind": "stat", "window": "24h", "sql": "SELECT round(max(scalar_value) * 100, 1) AS cpu_pct FROM metrics WHERE metric_name = 'system.cpu.utilization' AND service_name = 'runs-on-agent'"},
+             {"title": "Memory utilization (peak)", "kind": "stat", "window": "24h", "sql": "SELECT round(max(scalar_value) * 100, 1) AS mem_pct FROM metrics WHERE metric_name = 'system.memory.utilization' AND service_name = 'runs-on-agent' AND json_extract(attributes, '$.state') = 'used'"},
+             {"title": "Filesystem utilization by mount", "kind": "bar", "window": "24h", "sql": "SELECT json_extract(attributes, '$.mountpoint') AS mount, round(max(scalar_value) * 100, 1) AS used_pct FROM metrics WHERE metric_name = 'system.filesystem.utilization' AND service_name = 'runs-on-agent' GROUP BY mount"},
+             {"title": "Runner host metrics", "kind": "table", "window": "24h", "sql": "SELECT metric_name, round(avg(scalar_value), 3) AS average, round(max(scalar_value), 3) AS peak, count(*) AS points FROM metrics WHERE service_name = 'runs-on-agent' AND metric_name LIKE 'system.%' GROUP BY metric_name ORDER BY metric_name"},
+         ]),
+     ],
+     "alerts": [("RunsOn Spot circuit breaker active", "above:runs_on_spot_circuit_breaker_active:0", "off"),
+                ("RunsOn provisioning failures", "above:runs_on_provisioning_failures_total:0", "off"),
+                ("RunsOn pool instances in error state", "above:runs_on_pool_instances:0:state=error", "off"),
+                ("RunsOn cost estimate coverage is low", "below:runs_on_job_cost_estimate_coverage:0.9", "off")]},
     {"key": "telegraf", "name": "Telegraf", "group": "Infrastructure", "tags": ["Metrics", "Collector", "Agent"], "prefix": "internal_", "beta": True,
      "desc": "Telegraf agent health from its internal self-metrics: metrics gathered and written, write and gather errors, dropped points and output buffer saturation.",
      "receiver": "prometheus", "config": "    config:\n      scrape_configs:\n        - job_name: telegraf\n          scrape_interval: 60s\n          static_configs:\n            - targets: [\"localhost:9273\"]  # [[inputs.internal]] + [[outputs.prometheus_client]]",
@@ -121,11 +157,12 @@ service:
 def alert_rules(item: dict) -> list[dict]:
     """The alerts Install creates: "stopped reporting" plus the item's own. A rule fires when its query returns rows.
     Specs: ``inc:<metric>`` (a counter went up), ``above:<metric>:<limit>[:k=v]`` (peak over a limit, optionally for one
-    attribute value), ``ratio:<a>:<b>:<limit>`` (a / b over a limit)."""
+    attribute value), ``below:<metric>:<limit>`` (low under a limit), ``ratio:<a>:<b>:<limit>`` (a / b over a limit). A third tuple item "off"
+    installs the rule switched off (Logfire's "Off by default": useful while chasing a problem, noisy otherwise)."""
     p = item["prefix"].replace("'", "''")
-    rules = [{"name": f"{item['name']} stopped reporting", "sql_window": "1h",
-              "sql": f"SELECT 'no {item['name']} metrics in the last hour' AS problem WHERE NOT EXISTS (SELECT 1 FROM metrics WHERE metric_name LIKE '{p}%')"}]
-    for name, spec in item.get("alerts", []):
+    rules = [{"name": item.get("stale_name") or f"{item['name']} stopped reporting", "sql_window": "1h",
+              "sql": f"SELECT 'no {item['name']} metrics in the last hour' AS problem WHERE NOT EXISTS (SELECT 1 FROM metrics WHERE metric_name LIKE '{p}%')", "off": False}]
+    for name, spec, *flags in item.get("alerts", []):
         kind, _, rest = spec.partition(":")
         parts = rest.split(":")
         m = parts[0].replace("'", "''")
@@ -138,12 +175,19 @@ def alert_rules(item: dict) -> list[dict]:
                 k, _, v = parts[2].partition("=")
                 cond = f" AND json_extract(attributes, '$.\"{k}\"') = '{v}'"
             sql = f"SELECT service_name, max(scalar_value) AS peak FROM metrics WHERE metric_name = '{m}'{cond} GROUP BY service_name HAVING peak > {float(parts[1])}"
+        elif kind == "below":
+            sql = f"SELECT service_name, min(scalar_value) AS low FROM metrics WHERE metric_name = '{m}' GROUP BY service_name HAVING low < {float(parts[1])}"
         else:  # ratio
             b = parts[1].replace("'", "''")
             sql = (f"SELECT service_name, max(CASE WHEN metric_name = '{m}' THEN scalar_value END) / max(CASE WHEN metric_name = '{b}' THEN scalar_value END) AS ratio "
                    f"FROM metrics WHERE metric_name IN ('{m}', '{b}') GROUP BY service_name HAVING ratio > {float(parts[2])}")
-        rules.append({"name": name, "sql_window": "1h", "sql": sql})
+        rules.append({"name": name, "sql_window": "1h", "sql": sql, "off": "off" in flags})
     return rules
+
+
+def dashboards(item: dict) -> list[tuple[str, str, list[dict]]]:
+    """(name, description, panels) of each dashboard Install adds; the first one marks the integration as installed."""
+    return item.get("dashboards") or [(f"{item['name']} health", f"Every {item['name']} metric: how many report, their averages and peaks.", dashboard_panels(item))]
 
 
 def dashboard_panels(item: dict) -> list[dict]:

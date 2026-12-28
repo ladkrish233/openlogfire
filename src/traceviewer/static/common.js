@@ -35,7 +35,7 @@
       if (url && opt) url.value = opt.getAttribute("data-url") || "";
     }
     var t = e.target;
-    if (t && t.hasAttribute && t.hasAttribute("data-autosubmit") && t.form) t.form.submit();
+    if (t && t.hasAttribute && t.hasAttribute("data-autosubmit") && t.form) t.form.requestSubmit();
   });
 
   // sidebar collapse (Ctrl+B) and the "Search or jump to" palette (Ctrl+K)
@@ -226,4 +226,48 @@ document.addEventListener("submit", function (e) {
   document.getElementById("news-read").addEventListener("click", function () { mark(Array.prototype.map.call(box.querySelectorAll("[data-news]"), function (a) { return a.getAttribute("data-news"); })); });
   document.getElementById("news-hide").addEventListener("change", function (e) { try { localStorage.setItem(H, e.target.checked ? "1" : "0"); } catch (x) { /* ignore */ } paint(); });
   paint();
+})();
+
+// Tabs switch in place, like Logfire: fetch the tab's page, swap only the content and keep the scroll position.
+(function () {
+  var TABS = ".utabs a[href], .tabs a[href], .ptabs a[href], .acttabs a[href], .nbtabs a[href], .seg a[href], [role=tablist] a[href]";
+  function swap(url, push) {
+    var box = document.querySelector(".content"); if (!box) { location.href = url; return; }
+    var y = window.scrollY, sy = box.scrollTop;
+    fetch(url, { credentials: "same-origin" }).then(function (r) {
+      if (!r.ok || r.redirected || (r.headers.get("content-type") || "").indexOf("text/html") < 0) throw 0;
+      return r.text();
+    }).then(function (h) {
+      var doc = new DOMParser().parseFromString(h, "text/html"), nc = doc.querySelector(".content");
+      if (!nc || nc.querySelector("#frame")) throw 0;  // Live and trace pages wire themselves up in app.js on load
+      if (push) history.pushState({ olfTab: 1 }, "", url);
+      document.title = doc.title;
+      box.innerHTML = nc.innerHTML;
+      box.querySelectorAll("script[src]").forEach(function (old) {  // innerHTML does not run scripts: re-add them
+        var s = document.createElement("script"); s.src = old.src; old.replaceWith(s);
+      });
+      window.scrollTo(0, y); box.scrollTop = sy;
+    }).catch(function () { location.href = url; });
+  }
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest(TABS);
+    if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target || a.hasAttribute("download")) return;
+    var u = new URL(a.href, location.href);
+    if (u.origin !== location.origin) return;
+    e.preventDefault();
+    swap(u.href, true);
+  });
+  // Filter and time-window forms (GET) refresh the content in place too.
+  document.addEventListener("submit", function (e) {
+    var f = e.target;
+    if (e.defaultPrevented || !f.closest || !f.closest(".content") || (f.method || "get").toLowerCase() !== "get" || f.target) return;
+    var u = new URL(f.getAttribute("action") || location.href, location.href);
+    if (u.origin !== location.origin) return;
+    var fd = new FormData(f); if (e.submitter && e.submitter.name) fd.append(e.submitter.name, e.submitter.value);
+    u.search = new URLSearchParams(fd).toString();
+    e.preventDefault();
+    swap(u.href, true);
+  });
+  addEventListener("popstate", function (e) { if (e.state && e.state.olfTab) swap(location.href, false); });
+  if (!history.state) history.replaceState({ olfTab: 1 }, "", location.href);
 })();

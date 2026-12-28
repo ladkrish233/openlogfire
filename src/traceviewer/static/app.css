@@ -912,3 +912,7 @@ body.side-collapsed .nbadge{display:none}.nlw .nbadge{margin-right:18px}
 .utabs{max-width:100%;overflow-x:auto;scrollbar-width:none}.utabs::-webkit-scrollbar{display:none}.utabs a{white-space:nowrap}
 @media (max-width:900px){.cspgrid,.replaygrid{grid-template-columns:minmax(0,1fr)}}
 .policyform,.polsec{min-width:0}@media (max-width:700px){.polsec .comphead{flex-wrap:wrap}.compsigs{flex-basis:100%;padding-left:24px}.mpsgrid{grid-template-columns:1fr}}
+.intlist { display: grid; gap: 8px; margin: 8px 0 16px; }
+.intcard { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 14px; }
+.intcard p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.intcard .pill { flex: none; }

@@ -235,6 +235,15 @@ async def delete_rule_form(request: Request, rule_id: int, store: Store = Depend
     return _go(scope, "/alerts")
 
 
+@router.post("/alerts/{rule_id}/toggle")
+async def toggle_rule_form(request: Request, rule_id: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "admin")
+    d = await read_form(request)
+    if not alerts.set_rule_enabled(store, scope.project_id, rule_id, d.get("enabled") == "1"):
+        raise HTTPException(404, "alert rule not found")
+    return _go(scope, "/alerts")
+
+
 @router.post("/webhooks")
 async def create_webhook_form(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     need(scope, "admin")

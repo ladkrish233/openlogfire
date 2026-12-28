@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup
 
 from . import agents_detail, alerts as alerts_mod, dashboards, issues as issues_mod, dockerwatch, logs as logs_mod, metrics, rollup, sqlai, sqlquery
-from .integrations_catalog import BY_KEY, CATALOG, TAGS, alert_rules, collector_config, dashboard_panels
+from .integrations_catalog import BY_KEY, CATALOG, TAGS, alert_rules, collector_config, dashboards as int_dashboards
 from .gateway import GatewayError
 from .gateway_routes import get_gateway
 from .api import get_store, json_body
@@ -504,21 +504,24 @@ def _receiving(store: Store, project_id: int) -> set[str]:
 
 def _installed(store: Store, project_id: int) -> set[str]:
     have = {d["name"] for d in dashboards.list_all(store, project_id)}
-    return {i["key"] for i in CATALOG if f"{i['name']} health" in have}
+    return {i["key"] for i in CATALOG if int_dashboards(i)[0][0] in have}
 
 
 def _install(store: Store, project_id: int, item: dict) -> dict:
-    """The item's dashboard and alert rules; running it again reuses what exists (matched by name)."""
-    name = f"{item['name']} health"
-    try:
-        d = dashboards.create(store, project_id, name, dashboard_panels(item))
-    except dashboards.DashboardError:  # already installed: open the one we made
-        d = next(x for x in dashboards.list_all(store, project_id) if x["name"] == name)
+    """The item's dashboards and alert rules; running it again reuses what exists (matched by name). Returns the first dashboard."""
+    made = []
+    for name, _desc, panels in int_dashboards(item):
+        try:
+            made.append(dashboards.create(store, project_id, name, panels))
+        except dashboards.DashboardError:  # already installed: open the one we made
+            made.append(next(x for x in dashboards.list_all(store, project_id) if x["name"] == name))
     have = {r["name"] for r in alerts_mod.list_rules(store, project_id)}
     for rule in alert_rules(item):
         if rule["name"] not in have:
-            alerts_mod.create_rule(store, project_id, {**rule, "interval_min": 5})
-    return d
+            r = alerts_mod.create_rule(store, project_id, {**rule, "interval_min": 5})
+            if rule.get("off"):
+                alerts_mod.set_rule_enabled(store, project_id, r["id"], False)
+    return made[0]
 
 
 @router.get("/integrations", response_class=HTMLResponse)
@@ -526,7 +529,7 @@ def integrations_page(request: Request, theme: str = "", detected: str = "", sto
     live, installed = _receiving(store, scope.project_id), _installed(store, scope.project_id)
     groups: dict[str, list] = {}
     for i in CATALOG:
-        groups.setdefault(i["group"], []).append({**i, "live": i["key"] in live, "installed": i["key"] in installed, "n_alerts": len(alert_rules(i))})
+        groups.setdefault(i["group"], []).append({**i, "live": i["key"] in live, "installed": i["key"] in installed, "n_alerts": len(alert_rules(i)), "n_dash": len(int_dashboards(i))})
     return templates.TemplateResponse(request, "integrations.html", {"theme": _theme(theme), "groups": groups, "tags": TAGS,
                                                                      "detected": [BY_KEY[k]["name"] for k in detected.split(",") if k in BY_KEY], "detect_ran": bool(detected)})
 
@@ -554,12 +557,15 @@ async def integration_install(request: Request, key: str, store: Store = Depends
 
 
 @router.get("/integrations/{key}/setup", response_class=HTMLResponse)
-def integration_setup(request: Request, key: str, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+def integration_setup(request: Request, key: str, tab: str = "setup", theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     item = BY_KEY.get(key)
     if item is None:
         raise HTTPException(404, "unknown integration")
+    have_dash = {d["name"] for d in dashboards.list_all(store, scope.project_id)}
+    dashes = int_dashboards(item)
     return templates.TemplateResponse(request, "integration_setup.html", {
-        "theme": _theme(theme), "i": item, "live": key in _receiving(store, scope.project_id), "can_admin": role_at_least(scope.role, "admin"), "config": collector_config(item, _ingest_url(request)), "endpoint": _ingest_url(request),
+        "theme": _theme(theme), "i": item, "tab": tab if tab in ("setup", "dashboards", "alerts") else "setup", "dashes": dashes, "have_dash": have_dash,
+        "installed": dashes[0][0] in have_dash, "have_rules": {r["name"] for r in alerts_mod.list_rules(store, scope.project_id)}, "live": key in _receiving(store, scope.project_id), "can_admin": role_at_least(scope.role, "admin"), "config": collector_config(item, _ingest_url(request)), "endpoint": _ingest_url(request),
         "alerts": alert_rules(item), "code": item.get("code", "").replace("{endpoint}", _ingest_url(request))})
 
 

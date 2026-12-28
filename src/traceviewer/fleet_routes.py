@@ -17,15 +17,21 @@ from .tenancy import role_at_least
 from .ui import _theme, templates
 
 router = APIRouter()
-TABS = ("overview", "flows", "sdks", "collectors", "policies")
+TABS = ("overview", "flows", "sdks", "collectors", "policies", "settings")
 
 
 @router.get("/fleet", response_class=HTMLResponse)
-def fleet_page(request: Request, tab: str = "overview", theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+def fleet_page(request: Request, tab: str = "overview", ktype: str = "", kstatus: str = "active", kclient: str = "", saved: str = "", theme: str = "",
+               store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     tab = tab if tab in TABS else "overview"
     now = time.time()
-    sdks = fleet.clients(store, scope.project_id, "7d", now)
-    cols = fleet.collectors(store, scope.project_id, int((now - 7 * 86400) * 1e9), now)
+    limit = fleet.remove_after(store, scope.project_id)
+    sdks = fleet.clients(store, scope.project_id, limit, now)
+    cols = fleet.collectors(store, scope.project_id, int((now - sqlquery.WINDOWS[limit]) * 1e9), now)
+    keys = []
+    if tab == "settings":
+        keys = [k for k in fleet.keys(store, scope.project_id) if (not ktype or k["type"] == ktype) and (not kclient or k["client"] == kclient)
+                and (kstatus == "all" or k["active"] == (kstatus == "active"))]
     policies = fp.list_all(store, scope.project_id, now)
     for p in policies:
         p["pipes"] = fp.pipelines(p["components"])
@@ -33,7 +39,19 @@ def fleet_page(request: Request, tab: str = "overview", theme: str = "", store: 
         "theme": _theme(theme), "tab": tab, "sdks": sdks, "cols": cols, "vol": fleet.volume(store, scope.project_id, now),
         "issues": sum(len(x["issues"]) for x in sdks + cols), "live": sum(1 for x in sdks + cols if x["health"] == "live"), "endpoint": _ingest_url(request),
         "policies": policies, "published": [p for p in policies if p["published_at"]], "policy_volume": _policy_volume(store, scope.project_id) if tab == "policies" else {},
-        "catalog": fp.BY_TYPE, "can_admin": role_at_least(scope.role, "admin")})
+        "catalog": fp.BY_TYPE, "can_admin": role_at_least(scope.role, "admin"), "limit": limit, "limits": fleet.REMOVE_AFTER, "keys": keys,
+        "ktype": ktype, "kstatus": kstatus, "kclient": kclient, "saved": saved == "1"})
+
+
+@router.post("/fleet/settings")
+async def fleet_settings(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "admin")
+    d = await read_form(request)
+    try:
+        fleet.set_remove_after(store, scope.project_id, d.get("remove_after", ""))
+    except ValueError:
+        raise HTTPException(400, "unknown limit")
+    return RedirectResponse(f"{scope.base}/fleet{scope.tq}{'&' if scope.tq else '?'}tab=settings&saved=1", 303)
 
 
 def _policy_volume(store: Store, project_id: int) -> dict[str, dict]:

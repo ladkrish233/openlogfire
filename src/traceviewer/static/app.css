@@ -916,3 +916,4 @@ body.side-collapsed .nbadge{display:none}.nlw .nbadge{margin-right:18px}
 .intcard { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 14px; }
 .intcard p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .intcard .pill { flex: none; }
+.fsetrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 10px; }

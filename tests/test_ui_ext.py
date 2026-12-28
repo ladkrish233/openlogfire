@@ -592,6 +592,26 @@ def test_fleet_policies_templates_publish_config_url_and_flows(srv):
     assert form(srv, srv.a, f"{base}/fleet/policies/{pid}/delete").status_code == 303 and c.get(f"/v1/fleet/config/{p['token']}").status_code == 404
 
 
+def test_fleet_settings_remove_after_and_keys(srv):
+    """Fleet Settings like Logfire: the disconnected-host limit (default 90 days) narrows the inventory; Fleet keys lists policy
+    config links (connection keys) and write tokens, filtered by type, status and client."""
+    from traceviewer import fleet, fleet_policies as fp
+    base = "/o/acme/p/app"
+    page = srv.v.get(f"{base}/fleet", params={"tab": "settings"}).text
+    assert "Default (90 days)" in page and "Fleet keys" in page and "Write token" in page and fleet.remove_after(srv.store, srv.pid) == "90d"
+    assert form(srv, srv.m, f"{base}/fleet/settings", remove_after="1h").status_code == 403
+    assert form(srv, srv.a, f"{base}/fleet/settings", remove_after="2y").status_code == 400
+    assert form(srv, srv.a, f"{base}/fleet/settings", remove_after="6h").status_code == 303 and fleet.remove_after(srv.store, srv.pid) == "6h"
+    fp.create(srv.store, srv.pid, "pods", "kubernetes")
+    with srv.store.catalog() as c:
+        c.execute("INSERT INTO tokens (project_id, kind, name, token_prefix, token_hash, created_at) VALUES (?, 'write', 'ci', 'olf_w_ab', 'h-ci', 1)", (srv.pid,))
+    ks = fleet.keys(srv.store, srv.pid)
+    assert any(k["type"] == "Write token" and k["client"] == "Application" for k in ks)
+    assert any(k["name"] == "Policy: pods" and k["client"] == "Kubernetes" and not k["active"] for k in ks)  # a draft is not live yet
+    only = srv.v.get(f"{base}/fleet", params={"tab": "settings", "ktype": "Connection key", "kstatus": "all"}).text
+    assert "Write token</td>" not in only
+
+
 def test_live_agent_command_writes_a_checked_condition(srv, monkeypatch):
     """The Live view's agent command: a Gateway model turns plain English into a records condition, which is test-run before it
     is returned (a broken one is a 422 with the reason, not an empty Live view). The page has the command box, timeline arrows,

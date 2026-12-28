@@ -19,6 +19,41 @@ COLLECTOR_METRICS = ("otelcol_receiver_accepted_spans", "otelcol_receiver_refuse
                      "otelcol_exporter_send_failed_spans")
 
 
+REMOVE_AFTER = {"1h": "1 hour", "6h": "6 hours", "24h": "1 day", "7d": "7 days", "30d": "30 days", "90d": "90 days"}
+
+
+def remove_after(store: Store, project_id: int) -> str:
+    """Settings > Disconnected hosts: hosts and clients silent longer than this leave the inventory (Logfire's default is 90 days)."""
+    with store.catalog() as c:
+        r = c.execute("SELECT remove_after FROM fleet_settings WHERE project_id = ?", (project_id,)).fetchone()
+    return r[0] if r and r[0] in REMOVE_AFTER else "90d"
+
+
+def set_remove_after(store: Store, project_id: int, value: str) -> None:
+    if value not in REMOVE_AFTER:
+        raise ValueError("unknown limit")
+    with store.catalog() as c:
+        c.execute("INSERT INTO fleet_settings (project_id, remove_after) VALUES (?, ?) ON CONFLICT (project_id) DO UPDATE SET remove_after = excluded.remove_after",
+                  (project_id, value))
+        # managed Collectors that stopped fetching their policy past the limit are forgotten too
+        c.execute("DELETE FROM fleet_policy_fetches WHERE last_at < ? AND policy_id IN (SELECT id FROM fleet_policies WHERE project_id = ?)",
+                  (int(time.time()) - sqlquery.WINDOWS[value], project_id))
+
+
+def keys(store: Store, project_id: int) -> list[dict]:
+    """Fleet keys: each Collector policy's config link (a connection key for every Collector that loads it) and the project's
+    write tokens (applications send telemetry with them)."""
+    with store.catalog() as c:
+        pol = c.execute("SELECT name, kind, token, published_at, created_at, (SELECT max(last_at) FROM fleet_policy_fetches f WHERE f.policy_id = p.id) AS last_used "
+                        "FROM fleet_policies p WHERE project_id = ?", (project_id,)).fetchall()
+        tok = c.execute("SELECT name, token_prefix, created_at, last_used_at, revoked_at FROM tokens WHERE project_id = ? AND kind = 'write'", (project_id,)).fetchall()
+    out = [{"type": "Connection key", "client": "Kubernetes" if r["kind"] == "kubernetes" else "Host", "name": f"Policy: {r['name']}",
+            "prefix": r["token"][:8], "created_at": r["created_at"], "last_used": r["last_used"], "active": bool(r["published_at"])} for r in pol]
+    out += [{"type": "Write token", "client": "Application", "name": r["name"], "prefix": r["token_prefix"], "created_at": r["created_at"],
+             "last_used": r["last_used_at"], "active": not r["revoked_at"]} for r in tok]
+    return sorted(out, key=lambda k: -k["created_at"])
+
+
 def health(last_ns, now: float) -> str:
     age = now - (last_ns or 0) / 1e9
     return "live" if age < 900 else "idle" if age < 86400 else "silent"

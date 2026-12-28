@@ -146,6 +146,14 @@ class Auth:
         row = self.accounts.lookup_token(token, "write") if token else None
         return row["project_id"] if row else None
 
+    def reader_project(self, headers) -> int | None:
+        """Project a token-authenticated reader (the Logfire SDK polling managed variables) may read: a write or read token."""
+        if self.local:
+            return self.accounts.local_project_id(headers.get("x-openlogfire-project"))
+        token = bearer(headers)
+        row = (self.accounts.lookup_token(token, "write") or self.accounts.lookup_token(token, "read")) if token else None
+        return row["project_id"] if row else None
+
     # -- CSRF --------------------------------------------------------------------------------
     def csrf_token(self, request: Request) -> str:
         binding = request.cookies.get(SESSION_COOKIE) or request.cookies.get(NONCE_COOKIE) or getattr(request.state, "nonce", "")

@@ -190,6 +190,27 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
         return Response(text, media_type="application/yaml", headers={"Cache-Control": "no-store"})
 
     router.add_api_route("/v1/fleet/config/{token}", _fleet_config, methods=["GET"])
+
+    async def _sdk_variables(request: Request) -> Response:
+        """Managed variables for the Logfire SDK: logfire.var(...) polls GET /v1/variables/ with its token. ETag + 304 like Logfire."""
+        import hashlib as _h
+        import json as _j
+        from .api import get_store_for
+        from . import variables as _vars
+        try:
+            project_id = await run_in_threadpool(auth.reader_project, request.headers)
+        except Conflict as e:
+            return Response(str(e), status_code=400)
+        if project_id is None:
+            return Response("missing, invalid or revoked token", status_code=401, headers={"WWW-Authenticate": 'Bearer realm="openlogfire"'})
+        body = _j.dumps(await run_in_threadpool(_vars.sdk_config, get_store_for(request.app), project_id), separators=(",", ":"), sort_keys=True)
+        etag = '"' + _h.sha256(body.encode()).hexdigest()[:32] + '"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag})
+        return Response(body, media_type="application/json", headers={"ETag": etag, "Cache-Control": "no-store"})
+
+    router.add_api_route("/v1/variables/", _sdk_variables, methods=["GET"])
+    router.add_api_route("/v1/variables", _sdk_variables, methods=["GET"])
     async def _logs(request: Request) -> Response:
         return await _accept_and_drop(request, "logs")
 

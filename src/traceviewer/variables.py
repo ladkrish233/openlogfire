@@ -286,3 +286,29 @@ def _validate(value, schema, path, root) -> list[str]:
         for i, v in enumerate(value):
             errs += _validate(v, schema["items"], f"{path}[{i}]", root)
     return errs
+
+
+def sdk_config(store: Store, project_id: int) -> dict:
+    """The project's variables in the Logfire SDK's ``VariablesConfig`` shape (what ``logfire.var(...)`` polls from
+    GET /v1/variables/). The live version is the ``production`` label; a rollout adds a ``candidate`` label holding its
+    share, so ``rollout.labels`` adds up to 1 and the SDK never falls back to the code default for a set variable."""
+    out: dict[str, dict] = {}
+    with store.catalog() as c:
+        types = {r["name"]: r["schema"] for r in c.execute("SELECT name, schema FROM mvar_types WHERE project_id = ?", (project_id,))}
+        for v in c.execute("SELECT * FROM mvars WHERE project_id = ? ORDER BY name", (project_id,)).fetchall():
+            vers = {r["version"]: r["value"] for r in c.execute("SELECT version, value FROM mvar_versions WHERE var_id = ?", (v["id"],))}
+            if v["live_version"] not in vers:
+                continue
+            labels = {"production": {"version": v["live_version"], "serialized_value": vers[v["live_version"]]}}
+            share = {"production": 1.0}
+            cand, pct = v["candidate_version"], v["rollout_pct"] or 0
+            if cand and cand in vers and cand != v["live_version"] and pct > 0:
+                labels["candidate"] = {"version": cand, "serialized_value": vers[cand]}
+                share = {"production": round(1 - pct / 100, 4), "candidate": round(pct / 100, 4)}
+            latest = max(vers)
+            type_name = v["type_name"] if "type_name" in v.keys() else ""
+            schema = json.loads(types[type_name]) if type_name and types.get(type_name) else None
+            out[v["name"]] = {"name": v["name"], "description": v["description"] or None, "labels": labels, "rollout": {"labels": share},
+                              "overrides": [], "latest_version": {"version": latest, "serialized_value": vers[latest]},
+                              "json_schema": schema, "type_name": type_name or None}
+    return {"variables": out}

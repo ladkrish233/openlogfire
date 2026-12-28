@@ -802,3 +802,22 @@ def test_metrics_explorer_charts_groups_and_filters(srv):
     page = srv.v.get("/o/acme/p/app/metrics", params={"metric": "http.server.duration", "group": "http.route", "agg": "sum", "f": "http.route=/b"}).text
     assert 'class="tcard mexp"' in page and "http.route = /b" in page and "<svg" in page
     assert 'metric=http.server.duration"' in srv.v.get("/o/acme/p/app/metrics").text  # rows open the explorer
+
+
+def test_logfire_sdk_reads_managed_variables(srv):
+    """logfire.var(...) polls GET /v1/variables/ with an API key: the live version is the production label, a rollout adds a
+    candidate label with its share; ETag/304 like Logfire; no key or a bad one gets 401 in server mode."""
+    from traceviewer import variables
+    variables.create(srv.store, srv.pid, "greeting", "string", "Hello")
+    variables.add_version(srv.store, srv.pid, "greeting", "Hi")
+    variables.set_rollout(srv.store, srv.pid, "greeting", 2, 25)
+    _, read = srv.acc.create_token(srv.pid, "read")
+    c = srv.client()
+    assert c.get("/v1/variables/").status_code == 401 and c.get("/v1/variables/", headers={"Authorization": "bearer olf_r_nope"}).status_code == 401
+    r = c.get("/v1/variables/", headers={"Authorization": f"bearer {read}"})
+    g = r.json()["variables"]["greeting"]
+    assert g["labels"] == {"production": {"version": 1, "serialized_value": '"Hello"'}, "candidate": {"version": 2, "serialized_value": '"Hi"'}}
+    assert g["rollout"] == {"labels": {"production": 0.75, "candidate": 0.25}} and g["overrides"] == [] and g["latest_version"]["version"] == 2
+    assert c.get("/v1/variables/", headers={"Authorization": f"bearer {read}", "If-None-Match": r.headers["etag"]}).status_code == 304
+    variables.set_rollout(srv.store, srv.pid, "greeting", 2, 0)
+    assert c.get("/v1/variables/", headers={"Authorization": f"bearer {read}"}).json()["variables"]["greeting"]["rollout"] == {"labels": {"production": 1.0}}

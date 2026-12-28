@@ -8,7 +8,7 @@ logfire.configure(send_to_logfire=False, service_name="my-app")   # was: send_to
 logfire.instrument_pydantic_ai()                                    # unchanged
 ```
 
-Point the SDK at the viewer with the standard OpenTelemetry variables (the write token comes from Settings > Tokens):
+Point the SDK at the viewer with the standard OpenTelemetry variables (a write token from Project settings > Security & access):
 
 ```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318        # or https://your-host:4318 behind TLS
@@ -28,7 +28,18 @@ Save the prompt on the Prompts page and give a version the `production` label. T
 
 The saved prompt goes in front of `messages`, and the span records `openlogfire.prompt = assistant@v3`.
 
-## Watch the stack
+## Managed variables (`logfire.var`)
 
-- **Infrastructure > API health**: add `http://127.0.0.1:8000/health` as a probe (allow the host with `OPENLOGFIRE_ALLOW_HOSTS=127.0.0.1`). Two failures in a row alert your webhooks.
-- **Infrastructure > Containers / Security**: mount the Docker socket read-only (`-v /var/run/docker.sock:/var/run/docker.sock:ro`, better a socket proxy) and set `OPENLOGFIRE_DOCKER_ALERT_PROJECT=<org>/<project>` for alerts.
+Variables made on the Managed variables page are read by the Logfire SDK unchanged. Point it at the viewer's address and
+give it an API key (a read token from Project settings > Security & access; any value works in local mode):
+
+```python
+import logfire
+logfire.configure(send_to_logfire=False, api_key="olf_r_...",
+                  advanced=logfire.AdvancedOptions(base_url="http://127.0.0.1:8765"))   # the viewer's UI address
+greeting = logfire.var("greeting", type=str, default="Hello")
+greeting.get(targeting_key=user_id).value
+```
+
+Install `logfire[variables]`. The live version is served as the `production` label; a percentage rollout as a `candidate`
+label with that share. The SDK polls every minute; there are no instant (SSE) updates and no conditional overrides yet.

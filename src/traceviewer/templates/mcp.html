@@ -1,19 +1,20 @@
 {% extends "base.html" %}{% block title %}MCP - {{ scope.project_name }}{% endblock %}
 {% block body %}<section class="pane agentspage">
 {% set q = (tq ~ ('&' if tq else '?')) %}
-<div class="ahead"><div><h1>MCP</h1><p class="adesc" style="margin:2px 0 0">Let coding agents query this project's traces, logs and metrics while they work: find the exception, read the trace, fix the code.</p></div><span class="grow"></span>
-<a class="docsbtn" href="https://modelcontextprotocol.io" target="_blank" rel="noopener noreferrer">Docs</a></div>
-<nav class="utabs" aria-label="MCP">{% for t, l in [("setup", "Setup"), ("skills", "Skills"), ("sessions", "Dev Sessions")] %}<a href="{{ base }}/mcp/setup{{ q }}tab={{ t }}"{% if tab == t %} aria-current="page" class="on"{% endif %}>{{ l }}</a>{% endfor %}</nav>
+<div class="mcphead"><h1>openlogfire MCP Server</h1><span class="mcpsep" aria-hidden="true"></span>
+<nav class="utabs" aria-label="MCP">{% for t, l, ic in [("setup", "Setup", "mcp"), ("skills", "Skills", "sparkle"), ("sessions", "Dev Sessions", "sql")] %}<a href="{{ base }}/mcp/setup{{ q }}tab={{ t }}"{% if tab == t %} aria-current="page" class="on"{% endif %}><svg class="ic" aria-hidden="true"><use href="#i-{{ ic }}"/></svg>{{ l }}</a>{% endfor %}</nav>
+<span class="grow"></span><a class="docsbtn" href="https://modelcontextprotocol.io" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
 {% if tab == "setup" %}
-<div class="card polsec"><h2 class="sech">1. Choose your client</h2>
-<div class="fwgrid mcpclients">{% for c in clients %}<a class="fwbtn{{ ' on' if c == client }}" href="{{ base }}/mcp/setup{{ q }}tab=setup&amp;client={{ c|urlencode }}">{{ c }}</a>{% endfor %}</div></div>
-<div class="card polsec"><h2 class="sech">2. Create a read token</h2><p class="muted small">The server answers with this project's data to anyone holding a read token for it, and nothing else: every tool is read-only.
-{% if can_admin %}<a href="{{ base }}/settings{{ tq }}">Create a read token</a> in project settings.{% else %}Ask a project admin for a read token.{% endif %}</p></div>
-<div class="card polsec"><h2 class="sech">3. Add the server to {{ client }}</h2>
+<div class="card mcpcard"><p class="adesc">Connect your AI assistant to openlogfire using the <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener noreferrer">Model Context Protocol</a>.</p>
+{% set first = clients[:5] %}{% set more = clients[5:] %}
+<div class="mcpclients">{% for c in first %}<a class="mcpcl{{ ' on' if c == client }}" href="{{ base }}/mcp/setup{{ q }}tab=setup&amp;client={{ c|urlencode }}&amp;mode={{ mode }}"><span class="mcpic" aria-hidden="true">{{ c[:1] }}</span>{{ c }}</a>{% endfor %}</div>
+<details class="mcpmore"{% if client in more %} open{% endif %}><summary>Show {{ more|length }} more clients</summary><div class="mcpclients">{% for c in more %}<a class="mcpcl{{ ' on' if c == client }}" href="{{ base }}/mcp/setup{{ q }}tab=setup&amp;client={{ c|urlencode }}&amp;mode={{ mode }}"><span class="mcpic" aria-hidden="true">{{ c[:1] }}</span>{{ c }}</a>{% endfor %}</div></details>
+<div class="card mcpinner"><div class="mcpinhead"><span class="mcpic" aria-hidden="true">{{ client[:1] }}</span><b>{{ client }}</b><span class="grow"></span>
+{% if not local %}<span class="seg mcpmode" role="group" aria-label="Authentication">{% for m, l in [("browser", "Browser sign-in"), ("key", "API key")] %}<a href="{{ base }}/mcp/setup{{ q }}tab=setup&amp;client={{ client|urlencode }}&amp;mode={{ m }}" aria-pressed="{{ 'true' if mode == m else 'false' }}">{{ l }}</a>{% endfor %}</span>{% endif %}</div>
+<p class="muted small">{{ 'Run in your terminal' if client in ('Claude Code', 'Goose') else 'Add to the client configuration' }}</p>
 <div class="cfgblk"><button type="button" class="pgact" data-copy="mcpsnip">Copy</button><pre id="mcpsnip">{{ snippet }}</pre></div>
-<p class="muted small">Server URL: <code>{{ url }}</code> &middot; transport: Streamable HTTP. Replace <code>&lt;read token&gt;</code> with the token.</p></div>
-<div class="card polsec"><h2 class="sech">Tools</h2><table class="grid"><tbody>{% for t in tools %}<tr><td class="mono"><b>{{ t.name }}</b></td><td class="small">{{ t.description }}</td></tr>{% endfor %}</tbody></table>
-<p class="muted small">Try: <i>"Find the newest exception in checkout-api and fix it"</i>, or <i>"Which agent costs the most this week, and why?"</i></p></div>
+<p class="muted small">{% if local %}Local mode needs no sign-in or token.{% elif mode == 'browser' %}{% if client == 'Claude Code' %}Then run <code>/mcp</code> inside Claude Code to finish the OAuth flow.{% else %}The client opens the browser to sign you in (OAuth) the first time it connects.{% endif %}{% else %}Replace <code>&lt;read token&gt;</code> with a project read token{% if can_admin %} (<a href="{{ base }}/settings/security{{ tq }}">project API keys</a>){% endif %}.{% endif %}</p></div>
+<p class="small"><a href="https://modelcontextprotocol.io" target="_blank" rel="noopener noreferrer">Docs</a> &middot; Tools: {% for t in tools %}<code>{{ t.name }}</code>{{ ', ' if not loop.last }}{% endfor %}</p></div>
 {% elif tab == "skills" %}
 <div class="card polsec"><div class="chhead"><div><h2 class="sech">openlogfire skill</h2><p class="muted small">A skill file tells your agent when to reach for the MCP tools and how to debug with them. Put it in <code>.claude/skills/openlogfire/SKILL.md</code> (Claude Code) or your agent's rules folder.</p></div>
 <a class="primarybtn btnlink" href="{{ base }}/mcp/SKILL.md{{ tq }}">Download SKILL.md</a></div>

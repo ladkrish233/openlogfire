@@ -221,7 +221,7 @@ def test_integrations_catalog_setup_and_status(srv):
     assert ">Databases<" not in page and "Browse tables and rows" in srv.a.get(f"{base}/integrations/postgresql/setup").text
     assert "Browse tables and rows" not in setup.text  # the table viewer is admin-only
     metrics.store_points(srv.db, srv.pid, [("postgresql.backends", "1", "db", int(__import__("time").time() * 1e9), 3.0, 1, "{}")])
-    assert "pill ok" in srv.v.get(f"{base}/integrations").text
+    assert "dot ok\">Receiving data" in srv.v.get(f"{base}/integrations").text
 
 
 

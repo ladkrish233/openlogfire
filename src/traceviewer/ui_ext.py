@@ -194,13 +194,10 @@ async def run_eval_form(request: Request, eval_id: int, store: Store = Depends(g
 # -- alerts and webhooks ----------------------------------------------------------------------------------
 @router.get("/alerts", response_class=HTMLResponse)
 def alerts_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
-    secret = request.cookies.get(HOOK_COOKIE, "")
+    """Alerts only, as in Logfire; notification channels and the delivery log are in Project settings > Delivery."""
     resp = templates.TemplateResponse(request, "alerts.html", {
-        "rules": alerts.list_rules(store, scope.project_id), "hooks": alerts.list_webhooks(store, scope.project_id),
-        "deliveries": alerts.deliveries(store, scope.project_id, 30), "metrics": alerts.METRICS, "kinds": alerts.KINDS, "secret": secret if _HOOK.fullmatch(secret) else None,
+        "rules": alerts.list_rules(store, scope.project_id), "metrics": alerts.METRICS, "kinds": alerts.KINDS,
         "can_admin": role_at_least(scope.role, "admin"), "theme": _theme(theme)})
-    if secret:
-        resp.delete_cookie(HOOK_COOKIE, path="/")
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -249,7 +246,7 @@ async def create_webhook_form(request: Request, store: Store = Depends(get_store
     need(scope, "admin")
     d = await read_form(request)
     h = _try(alerts.create_webhook, store, scope.project_id, d.get("name"), d.get("url"), d.get("kind") or "webhook")
-    resp = _go(scope, "/alerts")
+    resp = _go(scope, "/settings/delivery")
     if h["secret"]:
         resp.set_cookie(HOOK_COOKIE, h["secret"], max_age=600, httponly=True, samesite="lax", path="/", secure=get_auth(request).config.cookie_secure)
     return resp
@@ -261,7 +258,7 @@ async def delete_webhook_form(request: Request, hook_id: int, store: Store = Dep
     await read_form(request)
     if not alerts.delete_webhook(store, scope.project_id, hook_id):
         raise HTTPException(404, "webhook not found")
-    return _go(scope, "/alerts")
+    return _go(scope, "/settings/delivery")
 
 
 @router.post("/webhooks/{hook_id}/test")
@@ -270,4 +267,4 @@ async def test_webhook_form(request: Request, hook_id: int, store: Store = Depen
     await read_form(request)
     if alerts.send_test(store, scope.project_id, hook_id, scope.org_slug, scope.project_slug) is None:
         raise HTTPException(404, "webhook not found")
-    return _go(scope, "/alerts")  # the delivery log on that page shows the outcome
+    return _go(scope, "/settings/delivery")  # the delivery log on that page shows the outcome

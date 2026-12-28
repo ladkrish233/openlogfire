@@ -67,12 +67,14 @@ def mcp_get():
 
 
 @router.get("/mcp/setup", response_class=HTMLResponse)
-def mcp_setup(request: Request, tab: str = "setup", client: str = "Claude Code", theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+def mcp_setup(request: Request, tab: str = "setup", client: str = "Claude Code", mode: str = "browser", theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     tab = tab if tab in ("setup", "skills", "sessions") else "setup"
     client = client if client in CLIENTS else CLIENTS[0]
     url = str(request.base_url).rstrip("/") + "/mcp"
+    local = get_auth(request).local
+    mode = "none" if local else (mode if mode in ("browser", "key") else "browser")
     return templates.TemplateResponse(request, "mcp.html", {
-        "theme": _theme(theme), "tab": tab, "client": client, "clients": CLIENTS, "url": url, "snippet": _snippet(client, url),
+        "theme": _theme(theme), "tab": tab, "client": client, "clients": CLIENTS, "url": url, "snippet": _snippet(client, url, mode == "key"), "mode": mode, "local": local,
         "tools": mcp_server.TOOLS, "sessions": mcp_server.sessions(store, scope.project_id) if tab == "sessions" else [],
         "can_admin": role_at_least(scope.role, "admin"), "skill": _skill(url)})
 
@@ -83,7 +85,11 @@ def mcp_skill(request: Request, scope: Scope = Depends(ui_scope)):
                              headers={"Content-Disposition": 'attachment; filename="SKILL.md"'})
 
 
-def _snippet(client: str, url: str) -> str:
+def _snippet(client: str, url: str, with_token: bool = True) -> str:
+    """The setup for one client. Without a token the client signs the user in through the browser (OAuth), or, in local mode,
+    needs nothing."""
+    if not with_token:
+        return _plain_snippet(client, url)
     hdr = '"Authorization": "Bearer <read token>"'
     server = f'{{\n  "mcpServers": {{\n    "openlogfire": {{\n      "type": "http",\n      "url": "{url}",\n      "headers": {{ {hdr} }}\n    }}\n  }}\n}}'
     return {
@@ -100,6 +106,23 @@ def _snippet(client: str, url: str) -> str:
         "Cline": f"// cline_mcp_settings.json\n{server}",
         "Goose": f"goose configure  # Add Extension > Remote Extension (Streamable HTTP)\n# URL: {url}\n# Header: Authorization: Bearer <read token>",
         "Other": f"Transport: Streamable HTTP (JSON responses)\nURL: {url}\nHeader: Authorization: Bearer <read token>",
+    }[client]
+
+
+def _plain_snippet(client: str, url: str) -> str:
+    server = f'{{\n  "mcpServers": {{\n    "openlogfire": {{ "type": "http", "url": "{url}" }}\n  }}\n}}'
+    return {
+        "Claude Code": f"claude mcp add --transport http openlogfire {url}",
+        "Claude Desktop": f'// Settings > Connectors > Add custom connector\nName: openlogfire\nURL: {url}',
+        "Codex": f'# ~/.codex/config.toml\n[mcp_servers.openlogfire]\nurl = "{url}"',
+        "Cursor": f"// .cursor/mcp.json\n{server}",
+        "VS Code": f'// .vscode/mcp.json\n{{\n  "servers": {{\n    "openlogfire": {{ "type": "http", "url": "{url}" }}\n  }}\n}}',
+        "Windsurf": f'// ~/.codeium/windsurf/mcp_config.json\n{{\n  "mcpServers": {{\n    "openlogfire": {{ "serverUrl": "{url}" }}\n  }}\n}}',
+        "Gemini CLI": f'// ~/.gemini/settings.json\n{{\n  "mcpServers": {{\n    "openlogfire": {{ "httpUrl": "{url}" }}\n  }}\n}}',
+        "Zed": f'// settings.json\n{{\n  "context_servers": {{\n    "openlogfire": {{ "url": "{url}" }}\n  }}\n}}',
+        "Cline": f"// cline_mcp_settings.json\n{server}",
+        "Goose": f"goose configure  # Add Extension > Remote Extension (Streamable HTTP)\n# URL: {url}",
+        "Other": f"Transport: Streamable HTTP (JSON responses)\nURL: {url}",
     }[client]
 
 

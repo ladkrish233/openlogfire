@@ -130,7 +130,7 @@ CATALOG = [
 GROUPS = ("Data stores", "Messaging", "Web & proxies", "Infrastructure")
 CATALOG.sort(key=lambda i: (GROUPS.index(i["group"]), i["name"].lower()))
 BY_KEY = {i["key"]: i for i in CATALOG}
-TAGS = sorted({t for i in CATALOG for t in i["tags"]})
+TAGS = sorted({t for i in CATALOG for t in i["tags"]}, key=str.lower)
 
 
 def collector_config(item: dict, endpoint: str) -> str:

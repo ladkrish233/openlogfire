@@ -50,11 +50,8 @@
 <td class="r">{% if can_write %}<form method="post" action="{{ base }}/settings/public/{{ s.token }}/revoke{{ tq }}" class="inline" data-confirm="Stop sharing this trace?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Stop sharing</button></form>{% endif %}</td></tr>
 {% else %}<tr><td colspan="4" class="muted">No public traces.</td></tr>{% endfor %}</tbody></table></div>
 {% elif psection == 'delivery' %}
-<h1>Delivery</h1><p class="adesc">Where alerts, new Issues and gateway health notices go, and what was sent. <a href="{{ base }}/alerts{{ tq }}#channels">Add a channel</a> &middot; <a href="/o/{{ org.org_slug }}/settings/connections">Connections</a></p>
-<h2>Channels</h2><div class="tcard"><table class="grid"><thead><tr><th>Name</th><th>Type</th><th>Enabled</th></tr></thead><tbody>{% for h in hooks %}<tr><td>{{ h.name }}</td><td>{{ kinds.get(h.kind, h.kind) }}</td><td>{{ 'Yes' if h.enabled else 'No' }}</td></tr>{% else %}<tr><td colspan="3" class="muted">No channels yet.</td></tr>{% endfor %}</tbody></table></div>
-<h2>Recent deliveries</h2><div class="tcard"><table class="grid"><thead><tr><th>When</th><th>Channel</th><th>Event</th><th>Status</th><th>Attempts</th></tr></thead><tbody>
-{% for d in deliveries %}<tr><td>{{ (d.created_at * 1000000000)|when }}</td><td>{{ d.webhook or '(deleted)' }}</td><td class="mono small">{{ d.event }}</td><td><span class="pill{{ ' ok' if d.status == 'ok' }}">{{ d.status }}</span>{% if d.error %} <span class="err small">{{ d.error }}</span>{% endif %}</td><td>{{ d.attempts }}</td></tr>
-{% else %}<tr><td colspan="5" class="muted">Nothing sent yet.</td></tr>{% endfor %}</tbody></table></div>
+<h1>Delivery</h1><p class="adesc">Where alerts, new Issues and gateway health notices go, and what was sent. See also <a href="/o/{{ org.org_slug }}/settings/connections">Connections</a>.</p>
+{% include "_channels.html" %}
 {% elif psection == 'panels' %}
 <h1>Custom panels</h1><p class="adesc">Links from a span's details to your own tools, with the record's fields in the URL: <code>{trace_id}</code> <code>{span_id}</code> <code>{service_name}</code> <code>{span_name}</code>. They show under <b>Panels</b> when you open a span.</p>
 <div class="tcard"><table class="grid"><thead><tr><th>Name</th><th>URL</th><th></th></tr></thead><tbody>

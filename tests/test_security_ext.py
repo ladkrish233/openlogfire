@@ -183,7 +183,7 @@ def test_project_settings_sections_public_traces_and_custom_panels(srv):
     from traceviewer.models import Span
     base = "/o/acme/p/app"
     for sec, needle in [("general", "Delete project"), ("members", "admin@a.test"), ("security", "New API key"), ("public", "No public traces"),
-                        ("delivery", "Recent deliveries"), ("panels", "Allowed panel hosts")]:
+                        ("delivery", "Delivery log"), ("panels", "Allowed panel hosts")]:
         page = srv.a.get(f"{base}/settings/{sec}").text
         assert needle in page and "Exit project settings" in page, sec
     assert srv.a.get(f"{base}/settings").headers.get("location", "").endswith("/settings/general") or srv.a.get(f"{base}/settings", follow_redirects=False).status_code == 303

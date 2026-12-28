@@ -212,14 +212,16 @@ def test_ui_pages_secret_once_test_button_and_csrf(srv, hook_url):
     tok = csrf_of(page.text)
     r = a.post(base + "/webhooks", data={"csrf": tok, "name": "slack", "url": hook_url})
     assert r.status_code == 303
-    page = a.get(base + "/alerts")
+    assert r.headers["location"].endswith("/settings/delivery")  # channels live in Project settings > Delivery, as in Logfire
+    page = a.get(base + "/settings/delivery")
     assert "whsec_" in page.text and "Send test" in page.text and hook_url in page.text
-    assert "whsec_" not in a.get(base + "/alerts").text  # shown once
+    assert "whsec_" not in a.get(base + "/settings/delivery").text  # shown once
+    assert "Notification channels" not in a.get(base + "/alerts").text
     pid = srv.acc.project(srv.acc.org_by_slug("acme")["id"], "app")["id"]
     hid = alerts.list_webhooks(srv.store, pid)[0]["id"]
     assert a.post(base + f"/webhooks/{hid}/test", data={"csrf": "bad"}).status_code == 403
     assert a.post(base + f"/webhooks/{hid}/test", data={"csrf": tok}).status_code == 303
-    assert "webhook.test" in a.get(base + "/alerts").text and len(Receiver.got) == 1
+    assert "webhook.test" in a.get(base + "/settings/delivery").text and len(Receiver.got) == 1
     r = a.post(base + "/alerts", data={"csrf": tok, "name": "spike", "metric": "error_rate", "op": ">", "threshold": "0.1", "window_h": "2", "cooldown_h": "1"})
     assert r.status_code == 303 and "spike" in a.get(base + "/alerts").text
     m = srv.login("m@x.io")

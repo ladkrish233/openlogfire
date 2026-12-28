@@ -116,9 +116,14 @@ def settings_page(request: Request, section: str, theme: str = "", store: Store 
             ctx["shares"] = [dict(r) for r in c.execute("SELECT token, trace_id, created_at FROM trace_shares WHERE project_id = ? ORDER BY created_at DESC", (scope.project_id,))]
         ctx["share_base"] = str(request.base_url) + "share/"
     elif section == "delivery":
-        ctx["hooks"] = alerts.list_webhooks(store, scope.project_id)
-        ctx["deliveries"] = alerts.deliveries(store, scope.project_id, 50)
-        ctx["kinds"] = alerts.KINDS
+        from .ui_ext import HOOK_COOKIE, _HOOK
+        secret = request.cookies.get(HOOK_COOKIE, "")
+        ctx.update(hooks=alerts.list_webhooks(store, scope.project_id), deliveries=alerts.deliveries(store, scope.project_id, 50), kinds=alerts.KINDS,
+                   secret=secret if _HOOK.fullmatch(secret) else None)
+        resp = templates.TemplateResponse(request, "project_settings.html", ctx)
+        if secret:  # shown once
+            resp.delete_cookie(HOOK_COOKIE, path="/")
+        return resp
     elif section == "panels":
         ctx["panels"] = list_panels(store, scope.project_id)
         ctx["hosts"] = panel_hosts(a.accounts, scope.org_id)

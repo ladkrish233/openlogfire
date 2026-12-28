@@ -1,11 +1,11 @@
 {% extends "base.html" %}{% block title %}Connections - {{ org.org_name }}{% endblock %}
 {% block body %}<div class="settings one"><section class="pane">
 <h1>Connections</h1>
-<p class="adesc">Tools your alerts, Issues and gateway health checks can notify. Each project picks its channels on its Alerts page.</p>
+<p class="adesc">Tools your alerts, Issues and gateway health checks can notify. Each project picks its channels in Project settings > Delivery.</p>
 <form method="get" class="fsetrow"><input type="search" name="q" value="{{ q }}" placeholder="Search connections" aria-label="Search connections"></form>
 {% for g, items in groups %}<h2 class="inth">{{ g }} <span class="muted small">{{ items|length }}</span></h2>
 <div class="intlist">{% for k, label, used in items %}<div class="tcard intcard"><div><b>{{ label }}</b>
 <p class="muted small">{% if used %}Connected in {% for u in used %}<a href="/o/{{ org.org_slug }}/p/{{ u.project.slug }}/alerts">{{ u.project.name }}</a>{% if u.n > 1 %} ({{ u.n }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}.{% else %}Not connected. This connection has not been set up yet.{% endif %}</p></div>
-<span class="grow"></span>{% if first and can_admin %}<a class="btnlink" href="/o/{{ org.org_slug }}/p/{{ first.slug }}/alerts#channels">{{ 'Add another' if used else 'Connect' }}</a>{% endif %}</div>{% endfor %}</div>{% endfor %}
+<span class="grow"></span>{% if first and can_admin %}<a class="btnlink" href="/o/{{ org.org_slug }}/p/{{ first.slug }}/settings/delivery#channels">{{ 'Add another' if used else 'Connect' }}</a>{% endif %}</div>{% endfor %}</div>{% endfor %}
 {% if not groups %}<p class="muted">No connection matches "{{ q }}".</p>{% endif %}
 </section></div>{% endblock %}

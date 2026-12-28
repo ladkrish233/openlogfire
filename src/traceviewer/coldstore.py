@@ -135,7 +135,7 @@ def _write(path: Path, table, row_group: int) -> None:
     import pyarrow.parquet as pq
     tmp = path.with_name(path.name + ".tmp")
     pq.write_table(table, tmp, compression="zstd", row_group_size=row_group)
-    with open(tmp, "rb") as f:
+    with open(tmp, "r+b") as f:  # Windows fsync needs a writable handle
         os.fsync(f.fileno())
     os.replace(tmp, path)
 

@@ -74,7 +74,7 @@
 <details class="ngrp" open><summary class="ngroup"><svg class="ic sic" aria-hidden="true"><use href="#i-shield"/></svg><span class="t">Reliability</span><svg class="ic chv" aria-hidden="true"><use href="#i-chev"/></svg></summary>
 {{ nav(b ~ '/slos' ~ tq, 'SLOs', 'target', path.startswith(b ~ '/slos')) }}{{ nav(b ~ '/alerts' ~ tq, 'Alerts', 'alerts', path.startswith(b ~ '/alerts')) }}</details></nav>{% endif %}
 {% elif section is defined and org %}{% set sb = '/o/' ~ org.org_slug ~ '/settings/' %}
-<a class="nl back" href="/o/{{ org.org_slug }}/" title="Main menu"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg><span class="t">Main menu</span></a>
+<a class="nl back" href="/o/{{ org.org_slug }}/" title="Exit org settings"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg><span class="t">Exit org settings</span></a>
 <nav class="navs" aria-label="Settings"><div class="ngroup2"><span class="t">Org: {{ org.org_name }}</span></div>
 {% if not local %}{{ nav(sb ~ 'organization', 'General', 'org', section == 'organization') }}{% endif %}{{ nav(sb ~ 'projects', 'Projects', 'project', section == 'projects') }}{% if not local and can_admin %}{{ nav(sb ~ 'members', 'Members', 'users', section == 'members') }}{{ nav(sb ~ 'tokens', 'Security & access', 'key', section in ('tokens', 'security', 'roles')) }}{% endif %}{{ nav(sb ~ 'connections', 'Connections', 'alerts', section == 'connections') }}</nav>{% endif %}
 <div class="foot">{% if org and not (scope and scope.token) and section is not defined %}{{ nav('/o/' ~ org.org_slug ~ '/settings', 'Settings', 'settings', request.url.path.startswith('/o/' ~ org.org_slug ~ '/settings')) }}{% endif %}

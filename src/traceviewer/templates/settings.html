@@ -4,15 +4,16 @@
 {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
 {% if section == 'projects' %}
-<h1>Projects</h1>
-<table class="grid"><thead><tr><th>Name</th><th>Slug</th><th></th></tr></thead><tbody>
-{% for p in projects %}<tr><td><a href="/o/{{ org.org_slug }}/p/{{ p.slug }}/">{{ p.name }}</a></td><td class="mono">{{ p.slug }}</td>
-<td class="r">{% if can_admin %}<form method="post" action="{{ b }}projects/{{ p.slug }}/delete" class="inline" data-confirm="Delete project {{ p.name }} and all of its traces? This cannot be undone.">
-<input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="3" class="muted">No projects yet.</td></tr>{% endfor %}</tbody></table>
-{% if can_admin %}<h2>New project</h2>
-<form method="post" action="{{ b }}projects" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label>Name<input name="name" maxlength="100" required placeholder="my-agent"></label><button class="primary" type="submit">Create project</button></form>{% endif %}
+<div class="detrow"><h1 class="psh">Organization overview</h1></div>
+<div class="pstool"><label class="asearch"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input type="search" data-filter="#org-projects" placeholder="Find a project..." aria-label="Find a project"></label>
+{% if can_admin %}<button type="button" class="primarybtn" data-toggle="#new-project">+ New project</button>{% endif %}</div>
+{% if can_admin %}<form method="post" action="{{ b }}projects" class="psform row3 newproj" id="new-project" hidden><input type="hidden" name="csrf" value="{{ csrf }}"><label class="wide">Project name<input name="name" maxlength="100" required placeholder="my-agent"></label><div class="psacts"><button class="primary" type="submit">Create project</button></div></form>{% endif %}
+{% if org_projects %}{% set top = org_projects[0] %}<div class="secth">Recently active</div>
+<div class="recentcard"><b>{{ top.name }}</b><span class="muted small">{% if top.n_issues %}{{ top.n_issues }} open issue{{ '' if top.n_issues == 1 else 's' }} · {% endif %}{{ top.n_alerts or 0 }} alert{{ '' if top.n_alerts == 1 else 's' }}{% if top.last_ns %} · data {{ top.last_ns|when }}{% endif %}</span>
+<div class="recentlinks">{% for path, label in [('', 'Live'), ('alerts', 'Alerts'), ('kubernetes', 'Kubernetes'), ('hosts', 'Hosts')] %}<a class="btnlink" href="/o/{{ org.org_slug }}/p/{{ top.slug }}/{{ path }}">{{ label }}</a>{% endfor %}</div></div>{% endif %}
+<div class="rowlist projlist" id="org-projects">{% for p in org_projects %}<div class="rowitem"><div><b>{{ p.name }}</b> <span class="pill badge">{{ org.role|capitalize }}</span><p>{% if p.last_ns %}Data {{ p.last_ns|when }}{% else %}No data yet{% endif %} · {{ p.n_issues or 0 }} open issues · {{ p.n_alerts or 0 }} alerts</p></div>
+<div class="projacts"><a class="btnlink" href="/o/{{ org.org_slug }}/p/{{ p.slug }}/settings/general"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a><a class="btnlink" href="/o/{{ org.org_slug }}/p/{{ p.slug }}/"><svg class="ic" aria-hidden="true"><use href="#i-live"/></svg>Live view</a></div></div>
+{% else %}<div class="psempty"><span class="dashring" aria-hidden="true"></span><p>No projects yet.</p></div>{% endfor %}</div>
 {% if local %}<p class="muted small">Local mode: no login. A project is also created automatically when a client sends the <code>X-OpenLogfire-Project</code> header.</p>{% endif %}
 
 {% elif section == 'tokens' %}

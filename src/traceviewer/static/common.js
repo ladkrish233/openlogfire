@@ -326,6 +326,10 @@ document.addEventListener("submit", function (e) {
     if (u.pathname === location.pathname && u.search === location.search && u.hash) return;  // an anchor on this page
     var tab = !!a.closest(TABS);
     e.preventDefault();
+    if (a.closest(".side") && a.classList.contains("nl")) {  // highlight the clicked item at once, like Logfire; the swap confirms it
+      document.querySelectorAll(".side a.nl.on").forEach(function (x) { x.classList.remove("on"); x.removeAttribute("aria-current"); });
+      document.querySelectorAll('.side a.nl[href="' + a.getAttribute("href").replace(/"/g, '\\"') + '"]').forEach(function (x) { x.classList.add("on"); });
+    }
     swap(u.href, true, !tab);
   });
   // Filter and time-window forms (GET) refresh the content in place too.

@@ -164,12 +164,14 @@ def alert_rules(item: dict) -> list[dict]:
     installs the rule switched off (Logfire's "Off by default": useful while chasing a problem, noisy otherwise)."""
     p = item["prefix"].replace("'", "''")
     rules = [{"name": item.get("stale_name") or f"{item['name']} stopped reporting", "sql_window": "1h",
+              "desc": f"No {item['name']} metrics arrived in the last hour: the collector stopped, its export is misconfigured, or {item['name']} is down.",
               "sql": f"SELECT 'no {item['name']} metrics in the last hour' AS problem WHERE NOT EXISTS (SELECT 1 FROM metrics WHERE metric_name LIKE '{p}%')", "off": False}]
     for name, spec, *flags in item.get("alerts", []):
         kind, _, rest = spec.partition(":")
         parts = rest.split(":")
         m = parts[0].replace("'", "''")
         if kind == "inc":
+            desc = f"{m} went up during the last hour."
             sql = (f"SELECT service_name, max(scalar_value) - min(scalar_value) AS increase FROM metrics WHERE metric_name = '{m}' "
                    "GROUP BY service_name HAVING increase > 0")
         elif kind == "above":
@@ -178,13 +180,16 @@ def alert_rules(item: dict) -> list[dict]:
                 k, _, v = parts[2].partition("=")
                 cond = f" AND json_extract(attributes, '$.\"{k}\"') = '{v}'"
             sql = f"SELECT service_name, max(scalar_value) AS peak FROM metrics WHERE metric_name = '{m}'{cond} GROUP BY service_name HAVING peak > {float(parts[1])}"
+            desc = f"{m}{' (' + parts[2] + ')' if len(parts) > 2 else ''} went above {parts[1]} during the last hour."
         elif kind == "below":
+            desc = f"{m} dropped below {parts[1]} during the last hour."
             sql = f"SELECT service_name, min(scalar_value) AS low FROM metrics WHERE metric_name = '{m}' GROUP BY service_name HAVING low < {float(parts[1])}"
         else:  # ratio
             b = parts[1].replace("'", "''")
+            desc = f"{m} is above {float(parts[2]) * 100:g}% of {parts[1]}."
             sql = (f"SELECT service_name, max(CASE WHEN metric_name = '{m}' THEN scalar_value END) / max(CASE WHEN metric_name = '{b}' THEN scalar_value END) AS ratio "
                    f"FROM metrics WHERE metric_name IN ('{m}', '{b}') GROUP BY service_name HAVING ratio > {float(parts[2])}")
-        rules.append({"name": name, "sql_window": "1h", "sql": sql, "off": "off" in flags})
+        rules.append({"name": name, "sql_window": "1h", "sql": sql, "off": "off" in flags, "desc": desc})
     return rules
 
 

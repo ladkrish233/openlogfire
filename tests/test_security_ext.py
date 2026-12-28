@@ -182,12 +182,18 @@ def test_project_settings_sections_public_traces_and_custom_panels(srv):
     import time as _t
     from traceviewer.models import Span
     base = "/o/acme/p/app"
-    for sec, needle in [("general", "Delete project"), ("members", "admin@a.test"), ("security", "New API key"), ("public", "No public traces"),
+    for sec, needle in [("general", "Delete project"), ("members", "admin@a.test"), ("security", "New API key"), ("public", "Public links will appear here"),
                         ("delivery", "Delivery log"), ("panels", "Allowed panel hosts")]:
         page = srv.a.get(f"{base}/settings/{sec}").text
         assert needle in page and "Exit project settings" in page, sec
     assert srv.a.get(f"{base}/settings").headers.get("location", "").endswith("/settings/general") or srv.a.get(f"{base}/settings", follow_redirects=False).status_code == 303
     assert srv.a.get(f"{base}/settings/nope").status_code == 404
+    # rename and describe the project (the slug, and so the URLs, stay the same)
+    assert form(srv.v, f"{base}/settings/general/details", name="X").status_code == 403
+    assert form(srv.a, f"{base}/settings/general/details", name="Checkout app", description="the shop").status_code == 303
+    page = srv.a.get(f"{base}/settings/general").text
+    assert 'value="Checkout app"' in page and ">the shop</textarea>" in page and srv.a.get(f"{base}/settings/general").status_code == 200
+    assert "error=" in form(srv.a, f"{base}/settings/general/details", name="  ").headers["location"]
     r = form(srv.a, f"{base}/settings/panels", name="Admin", url="https://admin.example.com/t/{trace_id}?s={service_name}")
     assert "not+an+allowed" in r.headers["location"] or "not%20an%20allowed" in r.headers["location"]
     assert form(srv.a, f"{base}/settings/panels/hosts", hosts="ftp://bad").headers["location"].count("error=") == 1

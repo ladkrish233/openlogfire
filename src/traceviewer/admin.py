@@ -189,13 +189,28 @@ def _settings(request: Request, org: OrgCtx, section: str, ctx: dict | None = No
     return resp
 
 
-def _projects_ctx(a: Auth, org: OrgCtx) -> dict:
-    return {"projects": [dict(p) for p in a.accounts.projects(org.org_id)]}
+def _projects_ctx(a: Auth, org: OrgCtx, request: Request | None = None) -> dict:
+    """Projects for the organization overview, with when data last arrived, open issues and alert rules (as in Logfire)."""
+    ps = [dict(p) for p in a.accounts.projects(org.org_id)]
+    if request is not None:
+        from . import alerts, issues
+        from .api import get_store_for
+        store = get_store_for(request.app)
+        for p in ps:
+            try:
+                t = store.list_traces(p["id"], None, 1)
+                p["last_ns"] = (getattr(t[0], "start_ns", None) or 0) if t else 0
+                p["n_issues"] = len(issues.list_issues(store, p["id"], "open"))
+                p["n_alerts"] = len(alerts.list_rules(store, p["id"]))
+            except Exception:  # one broken project must not break the overview
+                p.update(last_ns=0, n_issues=0, n_alerts=0)
+        ps.sort(key=lambda p: -p.get("last_ns", 0))
+    return {"projects": ps, "org_projects": ps}  # "projects" is also set by the nav context processor
 
 
 @router.get("/o/{org}/settings/projects", response_class=HTMLResponse)
 def projects_page(request: Request, org: OrgCtx = Depends(resolve_org)):
-    return _settings(request, org, "projects", _projects_ctx(get_auth(request), org))
+    return _settings(request, org, "projects", _projects_ctx(get_auth(request), org, request))
 
 
 @router.post("/o/{org}/settings/projects")

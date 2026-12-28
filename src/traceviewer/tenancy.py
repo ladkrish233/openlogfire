@@ -293,6 +293,13 @@ class Accounts:
         self._tx(go)
 
     # -- projects --------------------------------------------------------------------------
+    def update_project(self, project_id: int, name: str, description: str = "") -> None:
+        """Rename a project (its slug, and so its URLs, stay the same) and set its description."""
+        name = (name or "").strip()
+        if not name:
+            raise Conflict("project name is required")
+        self._exec("UPDATE projects SET name = ?, description = ? WHERE id = ?", (name[:100], (description or "").strip()[:500], project_id))
+
     def create_project(self, org_id: int, name: str) -> sqlite3.Row:
         name = name.strip()
         slug = slugify(name)

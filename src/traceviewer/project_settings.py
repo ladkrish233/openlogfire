@@ -104,13 +104,18 @@ def settings_page(request: Request, section: str, theme: str = "", store: Store 
         from .admin import _human_bytes
         days, err_days, max_bytes = store.project_retention(scope.project_id)
         parts, cfg = store.partitions(scope.project_id), a.config
+        proj = a.accounts.project_by_id(scope.project_id)
+        ctx["description"] = (proj["description"] if proj is not None and "description" in proj.keys() else "") or ""
+        ctx["saved"] = request.query_params.get("saved") == "1"
         ctx.update(days=days, err_days=err_days, max_bytes=max_bytes, traces=len(store.list_traces(scope.project_id, None, 1)) > 0,
                    shards=len(parts), used=_human_bytes(sum(x["bytes"] for x in parts)), max_h=_human_bytes(max_bytes) if max_bytes else None,
                    defaults={"days": cfg.retention_days, "error_days": cfg.retention_error_days, "max_bytes": _human_bytes(cfg.max_bytes) if cfg.max_bytes else None})
     elif section == "members":
         ctx["members"] = [] if a.local else [dict(m) for m in a.accounts.members(scope.org_id)]
     elif section == "security":
-        ctx["tokens"] = [] if a.local else [dict(t) for t in a.accounts.tokens(scope.project_id)]
+        kind = request.query_params.get("kind", "")
+        ctx["kind"] = kind if kind in ("write", "read") else ""
+        ctx["tokens"] = [] if a.local else [dict(t) for t in a.accounts.tokens(scope.project_id) if not ctx["kind"] or t["kind"] == ctx["kind"]]
     elif section == "public":
         with store.catalog() as c:
             ctx["shares"] = [dict(r) for r in c.execute("SELECT token, trace_id, created_at FROM trace_shares WHERE project_id = ? ORDER BY created_at DESC", (scope.project_id,))]
@@ -128,6 +133,18 @@ def settings_page(request: Request, section: str, theme: str = "", store: Store 
         ctx["panels"] = list_panels(store, scope.project_id)
         ctx["hosts"] = panel_hosts(a.accounts, scope.org_id)
     return templates.TemplateResponse(request, "project_settings.html", ctx)
+
+
+@router.post("/settings/general/details")
+async def save_details(request: Request, scope: Scope = Depends(ui_scope)):
+    from .tenancy import Conflict
+    need(scope, "admin")
+    d = await read_form(request)
+    try:
+        get_auth(request).accounts.update_project(scope.project_id, d.get("name", ""), d.get("description", ""))
+    except Conflict as e:
+        return RedirectResponse(f"{scope.base}/settings/general{scope.tq}{'&' if scope.tq else '?'}error={quote(str(e))}", 303)
+    return RedirectResponse(f"{scope.base}/settings/general{scope.tq}{'&' if scope.tq else '?'}saved=1", 303)
 
 
 @router.post("/settings/general/retention")

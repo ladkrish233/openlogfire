@@ -31,7 +31,7 @@ across browsers. Tabs, filters and time ranges switch in place without reloading
 Switching an app from Logfire: [docs/switch-from-logfire.md](docs/switch-from-logfire.md). Deploy with one container and
 a volume: [docs/deploy.md](docs/deploy.md). See [What it does not do](#what-it-does-not-do) for the gaps.
 
-> **Status:** v0.3 (unreleased on PyPI: 0.2.1 is the latest published). One package, no Docker needed: `pip install openlogfire` includes the
+> **Status:** v0.3.0, on PyPI. One package, no Docker needed: `pip install openlogfire` includes the
 > viewer and the client. Docker is optional, for a shared viewer.
 
 ## Quickstart

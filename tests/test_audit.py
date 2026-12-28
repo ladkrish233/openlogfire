@@ -94,7 +94,7 @@ def test_audit_page_permissions_filter_and_escaping(srv):
     assert "gateway.limits" in only and "project.create" not in only
     assert "No events" in srv.a.get("/o/acme/settings/audit", params={"action": "nothing%_"}).text  # wildcard characters are literal
     assert srv.client().get("/o/acme/settings/audit").status_code in (303, 401)
-    assert "Audit log" in srv.a.get("/o/acme/settings/roles").text and "Audit log" not in srv.m.get("/o/acme/settings/roles").text  # the menu link is for admins
+    assert "Audit log" not in srv.a.get("/o/acme/settings/roles").text  # off the menu (only Logfire's pages are listed); the URL still works
 
 
 def test_a_failing_audit_never_breaks_the_request(srv, monkeypatch):

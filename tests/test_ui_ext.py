@@ -689,3 +689,19 @@ def test_environment_picker_filters_every_page(srv):
     assert 'id="f-env"' in srv.v.get(f"{base}/integrations").text
     srv.v.cookies.delete("olf_env")
     assert "api-staging" in srv.v.get(f"{base}/services", params={"window": "7d"}).text
+    # logs and metrics follow the picker too (their resource attributes are kept as resource.* keys)
+    from traceviewer import logs as logs_mod, metrics as metrics_mod, sqlquery
+    with srv.store.catalog() as c:
+        for env, body in (("production", "prod-line"), ("staging", "staging-line")):
+            c.execute("INSERT INTO log_records (project_id, ts_ns, level, source, service, body, attrs) VALUES (?, ?, 'info', 'otlp', 'api', ?, ?)",
+                      (srv.pid, now, body, _j.dumps({"resource.deployment.environment.name": env})))
+            c.execute("INSERT INTO metric_points (project_id, name, unit, service, ts_ns, value, count, attrs) VALUES (?, ?, '', 'api', ?, 1, 1, ?)",
+                      (srv.pid, f"req.{env}", now, _j.dumps({"resource.deployment.environment.name": env})))
+    tok = sqlquery.ENV.set("production")
+    try:
+        bodies = [r["body"] for r in logs_mod.query(srv.store, srv.pid, "all", "", "", now - 10**9)]
+        names = {r["name"] for r in metrics_mod.summary(srv.store, srv.pid, now - 10**9)}
+    finally:
+        sqlquery.ENV.reset(tok)
+    assert "prod-line" in bodies and "staging-line" not in bodies and names == {"req.production"}
+    assert "req.staging" in {r["name"] for r in metrics_mod.summary(srv.store, srv.pid, now - 10**9)}

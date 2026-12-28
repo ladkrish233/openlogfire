@@ -94,7 +94,9 @@ def _where(project_id: int, source: str, level: str, q: str, since_ns: int, unti
         sql += " AND level = ?"; args.append(level)
     if q:
         sql += " AND body LIKE ? ESCAPE '\\'"; args.append("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
-    return sql, args
+    from .sqlquery import env_attrs_clause
+    ec, ea = env_attrs_clause()  # the sidebar's Environment picker
+    return sql + ec, args + ea
 
 
 def query(store, project_id: int, source: str, level: str, q: str, since_ns: int, limit: int = 500, extra: list[dict] | None = None,

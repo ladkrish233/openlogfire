@@ -21,9 +21,13 @@
 {% if psection == 'general' %}
 <h1>General</h1>
 <div class="tcard pcard"><dl class="kv"><dt>Project</dt><dd>{{ scope.project_name }}</dd><dt>Slug</dt><dd class="mono">{{ scope.project_slug }}</dd><dt>Organization</dt><dd>{{ scope.org_name }}</dd>
-<dt>Keeps data</dt><dd>{% if days %}{{ days }} days{% if err_days %} (errors {{ err_days }} days){% endif %}{% else %}the server default{% endif %}{% if max_bytes %}, up to {{ (max_bytes / 1e9)|round(1) }} GB{% endif %} &middot; <a href="/o/{{ org.org_slug }}/settings/retention?project={{ scope.project_slug }}">Change retention</a></dd>
+<dt>Keeps data</dt><dd>{% if days %}{{ days }} days{% if err_days %} (errors {{ err_days }} days){% endif %}{% else %}the server default{% endif %}{% if max_bytes %}, up to {{ (max_bytes / 1e9)|round(1) }} GB{% endif %}</dd>
 <dt>Data</dt><dd>{{ 'Receiving traces' if traces else 'No traces yet' }} &middot; <a href="{{ base }}/settings/setup{{ tq }}">Add data</a></dd></dl></div>
-{% if can_admin %}<h2>Delete project</h2><p class="adesc">Deletes the project and all of its data. This cannot be undone.</p>
+{% if can_admin %}<h2>Data retention</h2><p class="adesc">How long this project keeps data. Leave a field blank for the server default.</p>
+<form method="post" action="{{ base }}/settings/general/retention{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Days<input name="days" inputmode="numeric" value="{{ days or '' }}" placeholder="default"></label><label>Error traces, days<input name="error_days" inputmode="numeric" value="{{ err_days or '' }}" placeholder="same"></label>
+<label>Size cap, bytes<input name="max_bytes" inputmode="numeric" value="{{ max_bytes or '' }}" placeholder="none"></label><button class="primary" type="submit">Save</button></form>
+<h2>Delete project</h2><p class="adesc">Deletes the project and all of its data. This cannot be undone.</p>
 <form method="post" action="/o/{{ org.org_slug }}/settings/projects/{{ scope.project_slug }}/delete" class="inline" data-confirm="Delete project {{ scope.project_name }} and all its data?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete project</button></form>{% endif %}
 {% elif psection == 'members' %}
 <h1>Members</h1>

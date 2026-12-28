@@ -121,6 +121,21 @@ def settings_page(request: Request, section: str, theme: str = "", store: Store 
     return templates.TemplateResponse(request, "project_settings.html", ctx)
 
 
+@router.post("/settings/general/retention")
+async def save_retention(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    """Data retention for this project (blank = the server default), as in Logfire's project settings."""
+    from .admin import _retention_values
+    from .tenancy import Conflict
+    need(scope, "admin")
+    d = await read_form(request)
+    try:
+        days, error_days, max_bytes = _retention_values(d)
+    except Conflict as e:
+        return RedirectResponse(f"{scope.base}/settings/general{scope.tq}{'&' if scope.tq else '?'}error={quote(str(e))}", 303)
+    store.set_project_retention(scope.project_id, days, error_days, max_bytes)
+    return RedirectResponse(f"{scope.base}/settings/general{scope.tq}", 303)
+
+
 @router.post("/settings/public/{token}/revoke")
 async def revoke_share(request: Request, token: str, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     need(scope, "member")

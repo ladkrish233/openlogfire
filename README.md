@@ -17,13 +17,13 @@ infrastructure, frontend monitoring with session replays, and an MCP server for 
 | Area | Pages (as in Logfire) |
 |---|---|
 | **Explore** | **Live** (SQL filter, agent command in plain English, timeline you can shift back, filter history), **Agents** (honeycomb, per-agent Metrics / Runs / Info / Optimize), **Services**, **Metrics**, **Logs** (columns, timeline, Summarize with AI), **SQL Workbench** (with an AI SQL assistant), **Dashboards** |
-| **Product & behavior** | **Frontend** (Web Vitals, errors, CSP reports), **Session replays** (rrweb-style recording and player), **Error tracking** with Issues (fingerprints, resolve / ignore, regression alerts), **Users** |
+| **Product & behavior** | **Frontend** (Web Vitals, errors, CSP reports), **Session replays** (rrweb-style recording and player), **Error tracking** with Issues (fingerprints, resolve / ignore, regression alerts) |
 | **Infrastructure** | **Hosts**, **Docker**, **Kubernetes**, **Integrations** (25 integrations with prebuilt dashboards and on/off-by-default alerts, Detect and Install), **Fleet management** (SDKs, Collectors, Collector policies with published configs, YAML import, Flows, Settings) |
 | **AI runtime** | **Agent Sandboxes**, **Managed variables** (with JSON-schema Types), **LLM Gateway** (one OpenAI-compatible endpoint: encrypted keys, aliases, fallbacks, budgets, cache, streaming; [docs/gateway.md](docs/gateway.md)) |
 | **AI inference & evals** | **LLMs and providers**, **Playground** (streaming, tools, structured output, compare), **Datasets**, **Experiments**, LLM-as-judge **Evals**, scores and feedback, **Prompts** |
-| **Reliability** | Metric and **SQL alerts** that can be turned on and off, channels (webhook, Slack, Teams, email) |
+| **Reliability** | **SLOs**, metric and **SQL alerts** that can be turned on and off, channels (webhook, Slack, Teams, PagerDuty, email) |
 | **MCP** | A read-only MCP server at `/mcp` for Claude Code, Cursor, Codex and others; setup for 11 clients, a skill file, Dev Sessions |
-| **Organizations** | Organizations, projects, roles, audit log, and **Security & access**: API keys with expiry, Key policy, SSO (OIDC), MCP access, Trust policies (CI tokens without stored keys), OAuth apps. See [docs/security.md](docs/security.md) |
+| **Organizations** | General, Projects, Members, Connections, and **Security & access** (with Roles): API keys with expiry, Key policy, SSO (OIDC), MCP access, Trust policies (CI tokens without stored keys), OAuth apps. See [docs/security.md](docs/security.md) |
 
 Every project has Logfire's **Project settings** (General, Members, Security & access, Add data, Fleet, Public traces, Delivery, Custom panels) and an **Add data** page (set up with your coding agent, step-by-step guides, or just an API key, plus Ask AI). The sidebar's Environment picker filters every page. Favorites, What's new, log columns, Playground settings and the theme are saved on your account, so they follow you
 across browsers. Tabs, filters and time ranges switch in place without reloading the page.
@@ -434,7 +434,8 @@ Honest gaps against Logfire:
 - **Scale:** one process and one box (about 7,000 spans/s ingest; see [Scaling and limits](#scaling-and-limits)). No
   replication or failover, and no cross-region data.
 - **Custom panels** open as links from a span (with its ids and service filled in), not as panels drawn inside the page.
-- **Environment picker**: a picked environment makes the overview pages read span rows instead of hourly rollups (exact, slower on very large projects); Metrics and Logs are not filtered by it.
+- **Environment picker**: a picked environment makes the overview pages read span rows instead of hourly rollups (exact, slower on very large projects). Metric points sent before this version carry no environment, so they drop out when one is picked.
+- **Only Logfire's pages are in the menus.** Earlier extras (Users, API health, org-wide Retention, Audit log) are off the menus; their old links still work so existing API health probes and retention settings stay manageable. Retention now lives in Project settings > General.
 - **Hosted extras:** no billing or plans (everything is on), no Pydantic-hosted AI. The AI features (SQL assistant, Live
   agent command, Summarize logs, agent Optimize, Playground) use any model you add on the Gateway page; they were checked
   with a local reasoning model and a stand-in.

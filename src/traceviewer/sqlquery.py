@@ -76,6 +76,15 @@ ENV = contextvars.ContextVar("olf_env", default="")
 ENV_SQL = "coalesce(json_extract(resource, '$.\"deployment.environment.name\"'), json_extract(resource, '$.\"deployment.environment\"'))"
 
 
+def env_attrs_clause(col: str = "attrs") -> tuple[str, list]:
+    """(" AND ...", args) limiting metric points or log records to the picked environment ("" when none). Their resource
+    attributes are stored as resource.* keys in ``col``."""
+    env = ENV.get()
+    if not env:
+        return "", []
+    return (f" AND coalesce(json_extract({col}, '$.\"resource.deployment.environment.name\"'), json_extract({col}, '$.\"resource.deployment.environment\"')) = ?", [env])
+
+
 def _views(alias: list[str], lo_ns: int | None) -> tuple[str, str]:
     conds = [f"start_ns >= {int(lo_ns)}"] if lo_ns is not None else []
     env = ENV.get()
@@ -118,8 +127,9 @@ def _load_metrics(conn, store: Store, project_id: int, lo_ns: int | None) -> Non
     """The ``metrics`` table: one row per exported data point (copied from the catalog, newest first, capped)."""
     conn.execute("CREATE TEMP TABLE metrics (metric_name TEXT, unit TEXT, service_name TEXT, recorded_ns INTEGER, recorded_timestamp TEXT, scalar_value REAL, point_count INTEGER, attributes TEXT)")
     with store.catalog() as c:
-        rows = c.execute("SELECT name, unit, service, ts_ns, value, count, attrs FROM metric_points WHERE project_id = ? AND ts_ns >= ? ORDER BY ts_ns DESC LIMIT ?",
-                         (project_id, lo_ns or 0, MAX_METRIC_ROWS)).fetchall()
+        ec, ea = env_attrs_clause()
+        rows = c.execute(f"SELECT name, unit, service, ts_ns, value, count, attrs FROM metric_points WHERE project_id = ? AND ts_ns >= ?{ec} ORDER BY ts_ns DESC LIMIT ?",
+                         (project_id, lo_ns or 0, *ea, MAX_METRIC_ROWS)).fetchall()
     conn.executemany("INSERT INTO metrics VALUES (?,?,?,?,strftime('%Y-%m-%dT%H:%M:%SZ', ? / 1000000000, 'unixepoch'),?,?,?)", [(r[0], r[1], r[2], r[3], r[3], r[4], r[5], r[6]) for r in rows])
 
 

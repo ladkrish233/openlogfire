@@ -338,14 +338,19 @@ class Accounts:
         return pid
 
     # -- tokens ----------------------------------------------------------------------------
-    def create_token(self, project_id: int, kind: str, name: str = "") -> tuple[int, str]:
-        """Returns (id, full token). The plaintext exists only in this return value."""
+    def create_token(self, project_id: int, kind: str, name: str = "", expires_at: int | None = None) -> tuple[int, str]:
+        """Returns (id, full token). The plaintext exists only in this return value. ``expires_at`` (unix seconds) is capped
+        by the organization's key policy (Security & access > Key policy)."""
         if kind not in ("write", "read"):
             raise Conflict("kind must be write or read")
+        cap = self._one("SELECT s.max_key_days FROM org_security s JOIN projects p ON p.org_id = s.org_id WHERE p.id = ?", (project_id,))
+        if cap and cap[0]:
+            limit = int(time.time()) + cap[0] * 86400
+            expires_at = min(expires_at or limit, limit)
         token = new_token(kind)
         tid = self._exec(
-            "INSERT INTO tokens (project_id, kind, name, token_prefix, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (project_id, kind, name.strip()[:100] or f"{kind} token", token[:12], sha256(token), int(time.time()))).lastrowid
+            "INSERT INTO tokens (project_id, kind, name, token_prefix, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (project_id, kind, name.strip()[:100] or f"{kind} token", token[:12], sha256(token), int(time.time()), expires_at)).lastrowid
         return tid, token
 
     def tokens(self, project_id: int) -> list[sqlite3.Row]:
@@ -360,7 +365,7 @@ class Accounts:
         if token_kind(token) != kind or len(token) > 100:
             return None
         row = self._one("SELECT t.id, t.project_id, t.kind, p.org_id FROM tokens t JOIN projects p ON p.id = t.project_id "
-                        "WHERE t.token_hash = ? AND t.revoked_at IS NULL", (sha256(token),))
+                        "WHERE t.token_hash = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)", (sha256(token), int(time.time())))
         if row:
             now = time.monotonic()
             if now - self._touched.get(row["id"], -1e9) > TOKEN_TOUCH_S:

@@ -1,0 +1,61 @@
+{% extends "base.html" %}{% block title %}Security & access - {{ org.org_name }}{% endblock %}
+{% block body %}<div class="settings one"><section class="pane">
+<h1>Security &amp; access</h1>
+{% with sectab=tab %}{% include "_sec_tabs.html" %}{% endwith %}
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+{% if tab == 'keys' %}
+<p class="adesc">Set the maximum lifetime allowed when new keys are created. It caps read and write tokens, tokens from trust policies and OAuth apps. Keys that already exist keep their expiry.</p>
+<form method="post" action="/o/{{ org.org_slug }}/settings/security/keys" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Maximum key lifetime<select name="max_key_days">{% for d in key_days %}<option value="{{ d }}"{% if d == sec.max_key_days %} selected{% endif %}>{{ 'No limit' if d == 0 else d ~ ' days' }}</option>{% endfor %}</select></label>
+<button class="primary" type="submit">Save</button></form>
+{% elif tab == 'mcp' %}
+<p class="adesc">What MCP clients outside openlogfire may do in this organization. The MCP server only has read-only tools, and it only reads the project its token or sign-in was granted.</p>
+<form method="post" action="/o/{{ org.org_slug }}/settings/security/mcp" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="chk"><input type="checkbox" name="mcp_enabled" value="1"{% if sec.mcp_enabled %} checked{% endif %}> Allow MCP clients (Claude Code, Cursor, Codex...) to connect</label>
+<button class="primary" type="submit">Save</button></form>
+<p class="muted small">MCP endpoint: <code>{{ url }}/mcp</code>. Clients sign in with OAuth in the browser, or send a read token.</p>
+{% elif tab == 'trust' %}
+<p class="adesc">Give continuous integration (CI) and cloud workloads short-lived access without storing an API key. A job sends its OIDC token to <code>{{ url }}/v1/token/exchange</code> and gets a project token that expires on its own.</p>
+{% if trust %}<div class="sectbl"><table class="grid"><thead><tr><th>Name</th><th>Project</th><th>Issuer</th><th>Audience / subject</th><th>Access</th><th>Lifetime</th><th>Last used</th><th></th></tr></thead><tbody>
+{% for t in trust %}<tr><td><b>{{ t.name }}</b></td><td>{{ t.project_name }}</td><td class="mono small">{{ t.issuer }}</td><td class="mono small">{{ t.audience }}<br>{{ t.subject }}</td><td>{{ t.kind }}</td><td>{{ t.ttl_min }} min</td><td>{{ (t.last_used_at * 1000000000)|when if t.last_used_at else 'never' }}</td>
+<td class="r"><form method="post" action="/o/{{ org.org_slug }}/settings/security/trust/{{ t.id }}/delete" class="inline" data-confirm="Delete trust policy {{ t.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form></td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="muted">No trust policies yet.</p>{% endif %}
+<h2>New trust policy</h2>
+<form method="post" action="/o/{{ org.org_slug }}/settings/security/trust" class="row-form wrapform"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name<input name="name" required maxlength="80" placeholder="github deploys"></label>
+<label>Project<select name="project">{% for p in projects %}<option value="{{ p.slug }}">{{ p.name }}</option>{% endfor %}</select></label>
+<label>Issuer<input name="issuer" required value="https://token.actions.githubusercontent.com" size="40"></label>
+<label>Audience<input name="audience" required value="openlogfire"></label>
+<label>Subject (* matches anything)<input name="subject" required placeholder="repo:my-org/my-repo:ref:refs/heads/main" size="40"></label>
+<label>Access<select name="kind"><option value="write">write (send telemetry)</option><option value="read">read (query)</option></select></label>
+<label>Token lifetime (minutes)<input name="ttl_min" type="number" min="5" max="1440" value="60"></label>
+<button class="primary" type="submit">Create trust policy</button></form>
+<h2>GitHub Actions</h2>
+<div class="code sectbl"><pre id="gha">permissions:
+  id-token: write
+steps:
+  - run: |
+      JWT=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&amp;audience=openlogfire" | jq -r .value)
+      TOKEN=$(curl -s -X POST {{ url }}/v1/token/exchange -H 'content-type: application/json' -d "{\"token\": \"$JWT\"}" | jq -r .access_token)
+      echo "OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer $TOKEN" >> "$GITHUB_ENV"</pre><button type="button" class="copy" data-copy-target="gha">Copy</button></div>
+{% else %}
+<p class="adesc">Register applications that request access from openlogfire users through OAuth. Each user who approves picks one project; the app gets a token for it that expires in 30 days (or sooner under the key policy).</p>
+{% if flash and flash[0] == 'oauth' %}{% set parts = flash[1].split(':', 1) %}<div class="reveal" role="status"><b>App created.{% if parts|length > 1 %} Copy the client secret now: it is shown once.{% endif %}</b>
+<div class="code"><pre id="oa-id">client_id: {{ parts[0] }}{% if parts|length > 1 %}
+client_secret: {{ parts[1] }}{% endif %}</pre><button type="button" class="copy" data-copy-target="oa-id">Copy</button></div></div>{% endif %}
+{% if apps %}<div class="sectbl"><table class="grid"><thead><tr><th>App</th><th>Client ID</th><th>Type</th><th>Redirect URIs</th><th>Scopes</th><th>Created</th><th></th></tr></thead><tbody>
+{% for x in apps %}<tr><td><b>{{ x.name }}</b></td><td class="mono small">{{ x.client_id }}</td><td>{{ 'Public (PKCE)' if x.public else 'Confidential' }}</td><td class="mono small">{{ x.redirect_uris|join(' ') }}</td><td class="small">{{ x.scopes|join(', ') }}</td><td>{{ (x.created_at * 1000000000)|when }}</td>
+<td class="r"><form method="post" action="/o/{{ org.org_slug }}/settings/security/oauth/{{ x.id }}/delete" class="inline" data-confirm="Delete {{ x.name }}? Tokens it already received keep working until they expire or are revoked."><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form></td></tr>{% endfor %}
+</tbody></table></div>{% else %}<div class="card"><h2>No OAuth applications</h2><p class="muted">You haven't created any OAuth applications yet. Create one to allow external services to access your openlogfire data.</p></div>{% endif %}
+<h2>New OAuth app</h2>
+<form method="post" action="/o/{{ org.org_slug }}/settings/security/oauth" class="row-form wrapform"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name<input name="name" required maxlength="80" placeholder="Internal dashboard"></label>
+<label>Redirect URIs (space separated)<input name="redirect_uris" required size="50" placeholder="https://app.example.com/callback"></label>
+{% for s, d in scopes.items() %}<label class="chk"><input type="checkbox" name="scope.{{ s }}" value="1" checked> <code>{{ s }}</code> {{ d }}</label>{% endfor %}
+<label class="chk"><input type="checkbox" name="public" value="1"> Public client (no secret; must use PKCE)</label>
+<button class="primary" type="submit">Create app</button></form>
+<h2>OAuth 2.0 information</h2>
+<div class="sectbl"><table class="grid"><tbody><tr><td>Authorization URL</td><td class="mono">{{ url }}/oauth/authorize</td></tr><tr><td>Token URL</td><td class="mono">{{ url }}/oauth/token</td></tr>
+<tr><td>Metadata</td><td class="mono">{{ url }}/.well-known/oauth-authorization-server</td></tr><tr><td>Supported scopes</td><td class="mono">{{ scopes|join(' ') }}</td></tr></tbody></table></div>
+{% endif %}
+</section></div>{% endblock %}

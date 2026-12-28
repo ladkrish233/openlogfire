@@ -39,22 +39,23 @@
 {% endif %}{% endif %}
 
 {% elif section == 'tokens' %}
-<h1>Tokens</h1>
+<h1>Security &amp; access</h1>{% with sectab='tokens' %}{% include "_sec_tabs.html" %}{% endwith %}
 {% if not project %}<p class="muted">Create a project first.</p>{% else %}
 <form method="get" class="row-form"><label>Project<select name="project" data-autosubmit>{% for p in projects %}<option value="{{ p.slug }}"{% if p.slug == project.slug %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label><noscript><button>Go</button></noscript></form>
 {% if flash and flash[0] == 'token' %}<div class="reveal" role="status"><b>Copy this token now. It is shown once and cannot be recovered.</b>
 <div class="code"><pre id="code-token">{{ flash[1] }}</pre><button type="button" class="copy" data-copy-target="code-token">Copy</button></div>
 {% with token=flash[1], project_slug=project.slug %}{% include "_snippet.html" %}{% endwith %}</div>{% endif %}
-<table class="grid"><thead><tr><th>Name</th><th>Kind</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>
+<table class="grid"><thead><tr><th>Name</th><th>Kind</th><th>Token</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>
 {% for t in tokens %}<tr{% if t.revoked_at %} class="revoked"{% endif %}><td>{{ t.name }}</td><td>{{ t.kind }}</td><td class="mono">{{ t.token_prefix }}...</td>
-<td>{{ (t.created_at * 1000000000)|when }}</td><td>{{ (t.last_used_at * 1000000000)|when if t.last_used_at else 'never' }}</td>
+<td>{{ (t.created_at * 1000000000)|when }}</td><td>{% if t.expires_at %}{{ (t.expires_at * 1000000000)|when }}{% else %}<span class="muted">never</span>{% endif %}</td><td>{{ (t.last_used_at * 1000000000)|when if t.last_used_at else 'never' }}</td>
 <td class="r">{% if t.revoked_at %}<span class="muted">revoked</span>{% else %}<form method="post" action="{{ b }}tokens/{{ t.id }}/revoke" class="inline" data-confirm="Revoke this token? Clients using it will be rejected.">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="project" value="{{ project.slug }}"><button class="danger" type="submit">Revoke</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="6" class="muted">No tokens.</td></tr>{% endfor %}</tbody></table>
+{% else %}<tr><td colspan="7" class="muted">No tokens.</td></tr>{% endfor %}</tbody></table>
 <h2>New token</h2>
 <form method="post" action="{{ b }}tokens" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="project" value="{{ project.slug }}">
 <label>Name<input name="name" maxlength="100" placeholder="ci"></label>
 <label>Kind<select name="kind"><option value="write">write (ingest)</option><option value="read">read (API / embed)</option></select></label>
+<label>Expires<select name="expires_days">{% for d in (0, 7, 30, 90, 365) %}<option value="{{ d }}">{{ 'Never' if d == 0 else 'in ' ~ d ~ ' days' }}</option>{% endfor %}</select></label>
 <button class="primary" type="submit">Create token</button></form>{% endif %}
 
 {% elif section == 'members' %}

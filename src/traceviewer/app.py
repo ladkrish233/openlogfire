@@ -42,6 +42,7 @@ from .fleet_routes import router as fleet_router
 from .sandbox_routes import router as sandbox_router
 from .gateway_routes import router as gateway_router
 from .sso import router as sso_router
+from .security_routes import router as security_router
 from .ui import router as ui_router, static as ui_static
 from .ui_ext import router as ui_ext_router
 
@@ -281,6 +282,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
     app.include_router(_ingest_router(config, ingest, auth))  # kept on the UI port for compatibility
     app.include_router(admin_router)
     app.include_router(sso_router)
+    app.include_router(security_router)
     app.include_router(share_public)
     # Same read routes twice: /o/<org>/p/<project>/... (canonical) and bare legacy paths, which
     # redirect into a project (local mode) or resolve it from a read token / ?org=&project=.

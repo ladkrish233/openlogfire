@@ -12,7 +12,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 
 from . import mcp_server
 from .api import get_store
-from .auth import Scope, resolve_scope, ui_scope
+from . import security_ext
+from .auth import Scope, get_auth, request_token, resolve_scope, ui_scope
 from .store import Store
 from .tenancy import role_at_least
 from .ui import _theme, templates
@@ -21,8 +22,21 @@ router = APIRouter()
 CLIENTS = ("Claude Code", "Claude Desktop", "Codex", "Cursor", "VS Code", "Windsurf", "Gemini CLI", "Zed", "Cline", "Goose", "Other")
 
 
+def mcp_scope(request: Request) -> Scope:
+    """A read token (or an OAuth token, which is one). Without one, a 401 that points MCP clients at the OAuth metadata so
+    they can sign the user in through the browser. The organization can switch MCP off (Security & access > MCP access)."""
+    a = get_auth(request)
+    if not a.local and not request_token(request):
+        meta = str(request.base_url).rstrip("/") + "/.well-known/oauth-protected-resource"
+        raise HTTPException(401, "sign in or send a read token", headers={"WWW-Authenticate": f'Bearer resource_metadata="{meta}"'})
+    scope = resolve_scope(request)
+    if not security_ext.settings(a.accounts, scope.org_id)["mcp_enabled"]:
+        raise HTTPException(403, "MCP access is turned off for this organization")
+    return scope
+
+
 @router.post("/mcp")
-async def mcp_endpoint(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)):
+async def mcp_endpoint(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(mcp_scope)):
     body = await request.body()
     if len(body) > 1_000_000:
         raise HTTPException(413, "request too large")

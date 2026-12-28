@@ -1,0 +1,139 @@
+"""Security & access: key policy, MCP access switch, trust policies (OIDC token exchange) and OAuth apps (auth code + PKCE,
+dynamic registration for MCP clients)."""
+
+import base64
+import hashlib
+import time
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from fake_idp import E, KEYS, jwt
+from tenancy_helpers import Server, csrf_of
+from traceviewer import security_ext as sx
+from traceviewer import tenancy
+from traceviewer.sso import b64u
+
+ISS = "https://token.actions.example.com"
+
+
+@pytest.fixture(autouse=True)
+def fast_scrypt(monkeypatch):
+    monkeypatch.setattr(tenancy, "SCRYPT_N", 2**10)
+
+
+@pytest.fixture
+def srv(tmp_path):
+    s = Server(tmp_path)
+    s.user("owner@a.test", "acme")
+    s.user("admin@a.test", "acme", "admin")
+    s.user("view@a.test", "acme", "viewer")
+    s.pid = s.project("acme", "app")
+    s.a, s.v = s.login("admin@a.test"), s.login("view@a.test")
+    s.org_id = s.acc.org_by_slug("acme")["id"]
+    yield s
+
+
+def form(c, path, **data):
+    return c.post(path, data={"csrf": csrf_of(c.get("/account").text), **data}, follow_redirects=False)
+
+
+def test_key_policy_caps_new_tokens_and_expired_tokens_stop_working(srv):
+    page = srv.a.get("/o/acme/settings/security").text
+    assert "Maximum key lifetime" in page and "Trust policies" in page and "OAuth apps" in page
+    assert srv.v.get("/o/acme/settings/security").status_code == 403
+    assert form(srv.a, "/o/acme/settings/security/keys", max_key_days="30").status_code == 303
+    _, tok = srv.acc.create_token(srv.pid, "read", "no expiry asked")
+    row = srv.acc._one("SELECT expires_at FROM tokens WHERE token_prefix = ?", (tok[:12],))
+    assert row[0] and abs(row[0] - (time.time() + 30 * 86400)) < 60
+    assert srv.acc.lookup_token(tok, "read") is not None
+    srv.acc._exec("UPDATE tokens SET expires_at = ? WHERE token_prefix = ?", (int(time.time()) - 1, tok[:12]))
+    assert srv.acc.lookup_token(tok, "read") is None
+    assert form(srv.a, "/o/acme/settings/security/keys", max_key_days="11").status_code == 303  # unknown value: refused, kept 30
+    assert sx.settings(srv.acc, srv.org_id)["max_key_days"] == 30
+
+
+def test_mcp_needs_a_token_points_at_oauth_and_can_be_switched_off(srv):
+    c = srv.client()
+    r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    assert r.status_code == 401 and "oauth-protected-resource" in r.headers["www-authenticate"]
+    meta = c.get("/.well-known/oauth-protected-resource").json()
+    assert meta["resource"].endswith("/mcp") and c.get("/.well-known/oauth-authorization-server").json()["code_challenge_methods_supported"] == ["S256"]
+    _, tok = srv.acc.create_token(srv.pid, "read", "mcp")
+    h = {"authorization": f"Bearer {tok}"}
+    assert c.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
+    assert form(srv.a, "/o/acme/settings/security/mcp").status_code == 303  # checkbox unticked = off
+    assert c.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 403
+    assert form(srv.a, "/o/acme/settings/security/mcp", mcp_enabled="1").status_code == 303
+    assert c.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
+
+
+def test_trust_policy_exchanges_a_matching_oidc_token_for_a_short_lived_project_token(srv, monkeypatch):
+    n = KEYS["k1"][0]
+    jwks = {"keys": [{"kty": "RSA", "kid": "k1", "n": b64u(n.to_bytes((n.bit_length() + 7) // 8, "big")), "e": b64u(E.to_bytes(3, "big"))}]}
+    monkeypatch.setattr(sx, "_get_json", lambda url: {"jwks_uri": ISS + "/jwks"} if url.endswith("openid-configuration") else jwks)
+    sx._JWKS.clear()
+    assert form(srv.a, "/o/acme/settings/security/trust", name="deploys", project="app", issuer="http://plain.example", audience="olf",
+                subject="*", kind="write", ttl_min="30").headers["location"].count("error=") == 1  # https only
+    assert form(srv.a, "/o/acme/settings/security/trust", name="deploys", project="app", issuer=ISS, audience="olf",
+                subject="repo:acme/api:ref:refs/heads/*", kind="write", ttl_min="30").status_code == 303
+    assert "deploys" in srv.a.get("/o/acme/settings/security?tab=trust").text
+    c = srv.client()
+    now = int(time.time())
+    good = jwt({"iss": ISS, "aud": "olf", "sub": "repo:acme/api:ref:refs/heads/main", "exp": now + 300})
+    r = c.post("/v1/token/exchange", json={"token": good})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["expires_in"] == 1800 and body["scope"] == "project:write_otlp"
+    assert srv.acc.lookup_token(body["access_token"], "write")["project_id"] == srv.pid
+    for bad, why in [(jwt({"iss": ISS, "aud": "olf", "sub": "repo:other/x:ref:refs/heads/main", "exp": now + 300}), "audience and subject"),
+                     (jwt({"iss": ISS, "aud": "nope", "sub": "repo:acme/api:ref:refs/heads/main", "exp": now + 300}), "audience and subject"),
+                     (jwt({"iss": ISS, "aud": "olf", "sub": "repo:acme/api:ref:refs/heads/main", "exp": now - 600}), "expired"),
+                     (jwt({"iss": ISS, "aud": "olf", "sub": "repo:acme/api:ref:refs/heads/main", "exp": now + 300}, sign_with="k2"), "signature"),
+                     (jwt({"iss": "https://evil.example", "aud": "olf", "sub": "x", "exp": now + 300}), "issuer")]:
+        r = c.post("/v1/token/exchange", json={"token": bad})
+        assert r.status_code == 400 and why in r.json()["error_description"], (why, r.text)
+
+
+def test_oauth_app_code_flow_with_secret_and_pkce_public_client(srv):
+    assert form(srv.a, "/o/acme/settings/security/oauth", name="Dash", redirect_uris="http://evil.example/cb", **{"scope.project:read": "1"}).headers["location"].count("error=") == 1
+    r = form(srv.a, "/o/acme/settings/security/oauth", name="Dash", redirect_uris="https://dash.example/cb", **{"scope.project:read": "1"})
+    page = srv.a.get(r.headers["location"]).text
+    assert "client_secret: olf_cs_" in page and "Dash" in page
+    app = sx.list_apps(srv.acc, srv.org_id)[0]
+    secret = page.split("client_secret: ")[1].split("<")[0].strip()
+    q = {"client_id": app["client_id"], "redirect_uri": "https://dash.example/cb", "response_type": "code", "state": "xyz"}
+    anon = srv.client()
+    assert anon.get("/oauth/authorize", params=q, follow_redirects=False).headers["location"].startswith("/login?next=")
+    assert srv.v.get("/oauth/authorize", params={**q, "redirect_uri": "https://other.example/cb"}).status_code == 400
+    consent = srv.v.get("/oauth/authorize", params=q).text
+    assert "Authorize Dash" in consent and "acme / app" in consent
+    tok = csrf_of(srv.v.get("/account").text)
+    deny = srv.v.post("/oauth/authorize", data={"csrf": tok, **q, "decision": "deny"}, follow_redirects=False)
+    assert "error=access_denied" in deny.headers["location"] and "state=xyz" in deny.headers["location"]
+    ok = srv.v.post("/oauth/authorize", data={"csrf": tok, **q, "decision": "approve", "project": str(srv.pid)}, follow_redirects=False)
+    code = parse_qs(urlsplit(ok.headers["location"]).query)["code"][0]
+    c = srv.client()
+    assert c.post("/oauth/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": q["redirect_uri"], "client_id": app["client_id"],
+                                        "client_secret": "wrong"}).status_code == 401
+    r = c.post("/oauth/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": q["redirect_uri"], "client_id": app["client_id"], "client_secret": secret})
+    assert r.status_code == 200 and srv.acc.lookup_token(r.json()["access_token"], "read")["project_id"] == srv.pid
+    assert c.post("/oauth/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": q["redirect_uri"], "client_id": app["client_id"],
+                                        "client_secret": secret}).status_code == 400  # single use
+
+    # an MCP client registers itself, then signs the user in with PKCE; its token reads the project over MCP
+    reg = c.post("/oauth/register", json={"client_name": "Claude Code", "redirect_uris": ["http://localhost:33418/callback"]})
+    assert reg.status_code == 201
+    cid = reg.json()["client_id"]
+    verifier = "v" * 50
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    q2 = {"client_id": cid, "redirect_uri": "http://localhost:33418/callback", "response_type": "code", "code_challenge": challenge, "code_challenge_method": "S256"}
+    assert srv.v.get("/oauth/authorize", params={k: v for k, v in q2.items() if not k.startswith("code_")}).status_code == 400  # PKCE required
+    ok = srv.v.post("/oauth/authorize", data={"csrf": tok, **q2, "decision": "approve", "project": str(srv.pid)}, follow_redirects=False)
+    code = parse_qs(urlsplit(ok.headers["location"]).query)["code"][0]
+    base = {"grant_type": "authorization_code", "code": code, "redirect_uri": q2["redirect_uri"], "client_id": cid}
+    r = c.post("/oauth/token", data={**base, "code_verifier": verifier})
+    assert r.status_code == 200, r.text
+    h = {"authorization": f"Bearer {r.json()['access_token']}"}
+    res = c.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "trace_link", "arguments": {"trace_id": "a" * 32}}})
+    assert res.status_code == 200 and "/traces/" + "a" * 32 in res.text

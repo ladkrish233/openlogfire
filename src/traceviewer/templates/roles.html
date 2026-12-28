@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Roles - {{ org.org_name }}{% endblock %}
 {% block body %}<section class="pane">
-<div class="phead"><div><h1>Roles</h1><p class="sub">What each role can do in {{ org.org_name }}. Roles are assigned on the <a href="/o/{{ org.org_slug }}/settings/members">Members</a> page.</p></div></div>
+{% if not local and can_admin %}<h1>Security &amp; access</h1>{% with sectab='roles' %}{% include "_sec_tabs.html" %}{% endwith %}{% endif %}<div class="phead"><div><h1>Roles</h1><p class="sub">What each role can do in {{ org.org_name }}. Roles are assigned on the <a href="/o/{{ org.org_slug }}/settings/members">Members</a> page.</p></div></div>
 <div class="card tbl"><table class="grid roles"><thead><tr><th>Capability</th><th>Viewer</th><th>Member</th><th>Admin</th><th>Owner</th></tr></thead><tbody>
 {% for label, level in (('See traces, dashboards, users, datasets, prompts, experiments', 0), ('Send data with a write token; read through the API with a read token', 0),
   ('Use the Playground and the gateway endpoint', 1), ('Create prompts, datasets and experiments; score traces; import data', 1),

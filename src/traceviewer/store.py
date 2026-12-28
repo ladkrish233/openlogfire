@@ -300,6 +300,44 @@ CREATE TABLE IF NOT EXISTS rum_events (
     attrs TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS rum_events_by_time ON rum_events (project_id, ts_ns);
+CREATE TABLE IF NOT EXISTS org_security (
+    org_id INTEGER PRIMARY KEY,
+    max_key_days INTEGER NOT NULL DEFAULT 0,
+    mcp_enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS trust_policies (
+    id INTEGER PRIMARY KEY,
+    org_id INTEGER NOT NULL,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    audience TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    ttl_min INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS oauth_apps (
+    id INTEGER PRIMARY KEY,
+    org_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    client_id TEXT NOT NULL UNIQUE,
+    secret_hash TEXT,
+    redirect_uris TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    app_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    project_id INTEGER NOT NULL,
+    scope TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    challenge TEXT NOT NULL DEFAULT '',
+    expires_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS fleet_settings (
     project_id INTEGER PRIMARY KEY,
     remove_after TEXT NOT NULL DEFAULT '90d'
@@ -784,6 +822,11 @@ class Store:
             if "type_name" not in {r[1] for r in self._reg.execute("PRAGMA table_info(mvars)")}:
                 try:
                     self._reg.execute("ALTER TABLE mvars ADD COLUMN type_name TEXT")
+                except sqlite3.OperationalError:  # another opener added it first
+                    pass
+            if "expires_at" not in {r[1] for r in self._reg.execute("PRAGMA table_info(tokens)")}:
+                try:
+                    self._reg.execute("ALTER TABLE tokens ADD COLUMN expires_at INTEGER")
                 except sqlite3.OperationalError:  # another opener added it first
                     pass
             if "kind" not in {r[1] for r in self._reg.execute("PRAGMA table_info(webhooks)")}:

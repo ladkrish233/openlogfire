@@ -8,6 +8,7 @@ are only ever applied inside that organization.
 from __future__ import annotations
 
 import re
+import time
 from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -22,7 +23,7 @@ from .ui import templates
 router = APIRouter()
 FLASH_COOKIE = "olf_flash"
 CHANGE_URL = "/account?change=1"
-_FLASH = re.compile(r"(token|invite)~([A-Za-z0-9_\-]{10,120})")
+_FLASH = re.compile(r"(token|invite|oauth)~([A-Za-z0-9_\-:]{10,200})")
 
 
 def _page(request: Request, name: str, ctx: dict | None = None, status: int = 200) -> HTMLResponse:
@@ -250,7 +251,8 @@ async def token_create(request: Request, org: OrgCtx = Depends(resolve_org)):
     if p is None:
         raise HTTPException(404, "not found")
     try:
-        _, token = a.accounts.create_token(p["id"], data.get("kind", "write"), data.get("name", ""))
+        days = int(data.get("expires_days", "0")) if data.get("expires_days", "0").isdigit() else 0
+        _, token = a.accounts.create_token(p["id"], data.get("kind", "write"), data.get("name", ""), int(time.time()) + days * 86400 if days > 0 else None)
     except Conflict as e:
         return _settings(request, org, "tokens", _tokens_ctx(a, org, p["slug"], request), str(e), 400)
     return _go(request, f"/o/{org.org_slug}/settings/tokens?project={quote(p['slug'])}", "token~" + token)

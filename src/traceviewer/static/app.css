@@ -922,3 +922,9 @@ body.side-collapsed .nbadge{display:none}.nlw .nbadge{margin-right:18px}
 .importbox form { display: grid; gap: 8px; margin-top: 8px; }
 .importbox textarea { width: 100%; box-sizing: border-box; }
 .importbox button { justify-self: start; }
+.pane form.row-form label.chk { flex-direction: row; align-items: center; gap: 8px; grid-column: 1/-1; color: var(--fg); font-size: 13px; }
+.pane form.row-form label.chk input { width: auto; }
+.sectbl { overflow-x: auto; max-width: 100%; }
+.sectbl table { min-width: 640px; }
+.settings.one .pane { min-width: 0; }
+.adesc code, .pane p code { overflow-wrap: anywhere; }

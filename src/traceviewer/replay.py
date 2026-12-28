@@ -1,6 +1,8 @@
-"""Session replays (Frontend > Session replays): the browser script, with data-replay on, records a page as DOM snapshots
-(inputs masked, scripts removed) plus pointer, click, scroll, resize and navigation events. The player redraws the
-snapshots in a sandboxed frame and moves a cursor over them. Kept RETENTION_DAYS like the other browser events."""
+"""Session replays (Frontend > Session replays): the browser script, with data-replay on, records a page like rrweb: a "full"
+snapshot as a node tree, then "m" events with every change (children, attributes, text) and "in" events for typed values
+(inputs masked, scripts removed), plus pointer, click, scroll, resize and navigation events. The player rebuilds the page in
+a script-less sandboxed frame and applies the changes in time. Older recordings ("snap": whole-page HTML) still play.
+Kept RETENTION_DAYS like the other browser events."""
 
 from __future__ import annotations
 
@@ -11,7 +13,8 @@ import time
 from .store import Store
 
 RETENTION_DAYS = 7
-KINDS = ("snap", "move", "click", "scroll", "resize", "nav", "error")
+KINDS = ("snap", "full", "m", "in", "move", "click", "scroll", "resize", "nav", "error")
+MAX_CHANGE = 600_000
 MAX_SNAPSHOT = 2_000_000
 MAX_SESSION_BYTES = 30_000_000
 MAX_BODY = 4_000_000
@@ -42,8 +45,22 @@ def clean(body) -> tuple[str, str, list[tuple]]:
             if not isinstance(html, str) or len(html) > MAX_SNAPSHOT:
                 continue
             data = {"html": html, "w": _int(e.get("w")), "h": _int(e.get("h")), "dh": _int(e.get("dh")), "url": str(e.get("url") or "")[:1000]}
+        elif k == "full":
+            tree = e.get("tree")
+            if not isinstance(tree, dict) or len(json.dumps(tree)) > MAX_SNAPSHOT:
+                continue
+            data = {"tree": tree, "w": _int(e.get("w")), "h": _int(e.get("h")), "dh": _int(e.get("dh")), "url": str(e.get("url") or "")[:1000]}
+        elif k == "m":
+            data = {x: e[x] for x in ("kids", "at", "tx") if isinstance(e.get(x), list)}
+            data["dh"] = _int(e.get("dh"))
+            if len(json.dumps(data)) > MAX_CHANGE:
+                continue
+        elif k == "in":
+            data = {"i": _int(e.get("i")), "v": str(e.get("v") or "")[:200], "c": bool(e.get("c"))}
         elif k in ("move", "click", "scroll"):
             data = {"x": _int(e.get("x")), "y": _int(e.get("y"))}
+            if k == "scroll" and e.get("dh") is not None:
+                data["dh"] = _int(e.get("dh"))
         elif k == "resize":
             data = {"w": _int(e.get("w")), "h": _int(e.get("h"))}
         elif k == "nav":
@@ -71,7 +88,7 @@ def store(db_path: str, app: dict, session: str, ua: str, rows: list[tuple], now
         have = c.execute("SELECT bytes FROM replay_sessions WHERE project_id = ? AND session = ?", (pid, session)).fetchone()
         if have and have[0] + size > MAX_SESSION_BYTES:
             return 0
-        first_snap = next((json.loads(r[2]) for r in rows if r[1] == "snap"), None)
+        first_snap = next((json.loads(r[2]) for r in rows if r[1] in ("snap", "full")), None)
         if have is None:
             c.execute("INSERT INTO replay_sessions (project_id, app_id, session, started_ns, last_ns, url, user_agent, width, height) VALUES (?,?,?,?,?,?,?,?,?)",
                       (pid, app["id"], session, ts, ts, (first_snap or {}).get("url", ""), ua, (first_snap or {}).get("w"), (first_snap or {}).get("h")))
@@ -115,17 +132,24 @@ def get_session(store_: Store, project_id: int, session: str) -> dict | None:
 
 
 def timeline(store_: Store, project_id: int, session: str) -> list[dict]:
-    """Every event in time order; snapshots carry an index (their HTML is fetched one at a time by the player)."""
-    out, n = [], 0
+    """Every event in time order; snapshots carry an index (their HTML or tree is fetched one at a time by the player)."""
+    out, n = [], {"snap": 0, "full": 0}
     with store_.catalog() as c:
         for t, k, data in c.execute("SELECT t_ms, kind, data FROM replay_events WHERE project_id = ? AND session = ? ORDER BY t_ms, rowid", (project_id, session)):
             d = json.loads(data)
-            if k == "snap":
-                out.append({"t": t, "k": k, "i": n, "w": d.get("w"), "h": d.get("h"), "dh": d.get("dh"), "url": d.get("url")})
-                n += 1
+            if k in ("snap", "full"):
+                out.append({"t": t, "k": k, "i": n[k], "w": d.get("w"), "h": d.get("h"), "dh": d.get("dh"), "url": d.get("url")})
+                n[k] += 1
             else:
                 out.append({"t": t, "k": k, **d})
     return out
+
+
+def full_tree(store_: Store, project_id: int, session: str, index: int) -> dict | None:
+    with store_.catalog() as c:
+        r = c.execute("SELECT data FROM replay_events WHERE project_id = ? AND session = ? AND kind = 'full' ORDER BY t_ms, rowid LIMIT 1 OFFSET ?",
+                      (project_id, session, max(0, index))).fetchone()
+    return json.loads(r[0])["tree"] if r else None
 
 
 def snapshot(store_: Store, project_id: int, session: str, index: int) -> str | None:

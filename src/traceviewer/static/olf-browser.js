@@ -2,8 +2,9 @@
  *   <script src="https://YOUR-VIEWER/static/olf-browser.js" data-endpoint="https://YOUR-INGEST/v1/browser" data-token="olf_pub_..." defer></script>
  * Sends page loads, Core Web Vitals (LCP, INP, CLS, FCP, TTFB), JavaScript errors and fetch() calls. URLs are sent without their
  * query string or fragment, so tokens in them stay in the browser. No cookies, no dependencies.
- * Add data-replay="on" to record session replays: DOM snapshots (every input value and anything marked data-olf-mask is masked,
- * scripts are removed) plus pointer, click, scroll and navigation events. Elements marked data-olf-block are left out. */
+ * Add data-replay="on" to record session replays: a snapshot of the page and then every change to it, like rrweb (every input
+ * value and anything marked data-olf-mask is masked, scripts are removed), plus pointer, click, scroll and navigation events.
+ * Elements marked data-olf-block are left out. */
 (function () {
   var me = document.currentScript; if (!me) return;
   var endpoint = me.getAttribute("data-endpoint"), token = me.getAttribute("data-token");
@@ -57,41 +58,64 @@
   // session replay (opt-in)
   if (/^(on|true|1)$/i.test(me.getAttribute("data-replay") || "")) (function () {
     var rtarget = endpoint.replace(/\/v1\/browser(\?|$)/, "/v1/replay$1") + (endpoint.indexOf("?") < 0 ? "?" : "&") + "token=" + encodeURIComponent(token);
-    var t0 = Date.now(), events = [], bytes = 0, lastSnap = "", snapTimer = null, lastSnapAt = 0, stopped = false;
+    var t0 = Date.now(), events = [], bytes = 0, stopped = false, ids = new WeakMap(), next = 1, lastFull = 0, dirty = false;
+    var SKIP = { SCRIPT: 1, NOSCRIPT: 1, IFRAME: 1, OBJECT: 1, EMBED: 1, FRAME: 1, TEMPLATE: 1 };
     function push(e) { e.t = Date.now() - t0; events.push(e); }
-    function serialize() {
-      var root = document.documentElement.cloneNode(true);
-      var live = document.documentElement.querySelectorAll("input, textarea, select"), copy = root.querySelectorAll("input, textarea, select");
-      for (var i = 0; i < copy.length; i++) {
-        var el = copy[i], src = live[i];
-        if (el.tagName === "TEXTAREA") el.textContent = src && src.value ? "\u2022".repeat(Math.min(src.value.length, 40)) : "";
-        else if (el.tagName === "SELECT") { /* keep the options, mark none */ }
-        else if (el.type === "checkbox" || el.type === "radio") { if (src && src.checked) el.setAttribute("checked", ""); else el.removeAttribute("checked"); }
-        else el.setAttribute("value", src && src.value ? "\u2022".repeat(Math.min(src.value.length, 40)) : "");
-      }
-      root.querySelectorAll("script, noscript, iframe, object, embed, [data-olf-block]").forEach(function (n) { n.remove(); });
-      root.querySelectorAll("[data-olf-mask]").forEach(function (n) { n.textContent = "\u2022\u2022\u2022"; });
-      root.querySelectorAll("*").forEach(function (n) {
-        for (var j = n.attributes.length - 1; j >= 0; j--) { var a = n.attributes[j].name; if (/^on/i.test(a)) n.removeAttribute(a); }
+    function id(n) { var i = ids.get(n); if (!i) { i = next++; ids.set(n, i); } return i; }
+    function masked(n) { return !!(n && n.closest && n.closest("[data-olf-mask]")); }
+    function dots(v) { return v ? "•".repeat(Math.min(String(v).length, 40)) : ""; }
+    function attrValue(el, name, v) {
+      if (name === "value" && /^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(el.tagName) && el.type !== "checkbox" && el.type !== "radio" && el.type !== "submit" && el.type !== "button") return dots(v);
+      return v;
+    }
+    // One node as {i, n: tag, a: attrs, k: children} or {i, x: text}. Inputs are masked; scripts, frames and on* handlers dropped.
+    function ser(n) {
+      if (n.nodeType === 3) { var p = n.parentNode; return { i: id(n), x: masked(p) ? (n.data.trim() ? "•••" : n.data) : p && p.tagName === "TEXTAREA" ? dots(n.data) : n.data }; }
+      if (n.nodeType !== 1 || SKIP[n.tagName] || n.hasAttribute("data-olf-block")) return null;
+      var a = {}, k = [];
+      for (var j = 0; j < n.attributes.length; j++) { var at = n.attributes[j]; if (!/^on/i.test(at.name)) a[at.name] = attrValue(n, at.name, at.value); }
+      if (n.tagName === "INPUT") { if (n.type === "checkbox" || n.type === "radio") { if (n.checked) a.checked = ""; else delete a.checked; } else if (n.value) a.value = dots(n.value); }
+      if (n.tagName === "TEXTAREA") { k.push({ i: id(n) * -1, x: dots(n.value) }); }
+      else if (n.tagName === "STYLE" && !n.textContent && n.sheet) {  // CSS-in-JS rules live only in the CSSOM
+        try { k.push({ i: -id(n), x: Array.prototype.map.call(n.sheet.cssRules, function (r) { return r.cssText; }).join("\n") }); } catch (e) {}
+      } else for (var c = n.firstChild; c; c = c.nextSibling) { var s = ser(c); if (s) k.push(s); }
+      return { i: id(n), n: n.tagName.toLowerCase(), a: a, k: k };
+    }
+    function dh() { return Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0); }
+    function full() {
+      if (stopped) return;
+      var tree; try { tree = ser(document.documentElement); } catch (e) { return; }
+      var size = JSON.stringify(tree).length; if (size > 1900000) return;
+      lastFull = Date.now(); dirty = false;
+      push({ k: "full", tree: tree, w: innerWidth, h: innerHeight, dh: dh(), url: clean(location.href) });
+      push({ k: "scroll", x: Math.round(scrollX), y: Math.round(scrollY), dh: dh() });
+    }
+    // Incremental changes. A parent whose children changed is sent with all its children again (ids are kept for nodes
+    // that already had one), which keeps the order right without tracking every insert.
+    function observe(records) {
+      if (stopped) return;
+      var kids = [], parents = [], at = [], tx = [];
+      records.forEach(function (r) {
+        var t = r.target;
+        if (!t.isConnected || (t.closest && t.closest("[data-olf-block]"))) return;
+        if (r.type === "childList") { if (ids.has(t) && parents.indexOf(t) < 0) parents.push(t); }
+        else if (r.type === "attributes" && ids.has(t) && !/^on/i.test(r.attributeName)) { var v = t.getAttribute(r.attributeName); at.push([ids.get(t), r.attributeName, v == null ? null : attrValue(t, r.attributeName, v)]); }
+        else if (r.type === "characterData" && ids.has(t)) { tx.push([ids.get(t), masked(t.parentNode) ? "•••" : t.data]); }
       });
-      // styles added through the CSSOM (CSS-in-JS) are not in the markup: copy their rules
-      var styles = root.querySelectorAll("style"), real = document.querySelectorAll("style");
-      for (var k = 0; k < styles.length && k < real.length; k++) {
-        if (!real[k].textContent && real[k].sheet) { try { styles[k].textContent = Array.prototype.map.call(real[k].sheet.cssRules, function (r) { return r.cssText; }).join("\n"); } catch (e) {} }
+      parents = parents.filter(function (p) { return !parents.some(function (q) { return q !== p && q.contains(p); }); });
+      parents.forEach(function (p) { var s = ser(p); if (s) kids.push([s.i, s.k]); });
+      if (kids.length || at.length || tx.length) {
+        var e = { k: "m", dh: dh() }; if (kids.length) e.kids = kids; if (at.length) e.at = at; if (tx.length) e.tx = tx;
+        if (JSON.stringify(e).length > 500000) { full(); return; }  // a huge change: a fresh snapshot is smaller to replay
+        push(e); dirty = true;
       }
-      var head = root.querySelector("head");
-      if (head) { var b = document.createElement("base"); b.setAttribute("href", location.href.split("#")[0]); head.insertBefore(b, head.firstChild); }
-      return "<!doctype html>" + root.outerHTML;
     }
-    function snap() {
-      snapTimer = null; if (stopped) return;
-      var html; try { html = serialize(); } catch (e) { return; }
-      if (html === lastSnap || html.length > 1900000) return;
-      lastSnap = html; lastSnapAt = Date.now();
-      push({ k: "snap", html: html, w: innerWidth, h: innerHeight, dh: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0), url: clean(location.href) });
-      push({ k: "scroll", x: Math.round(scrollX), y: Math.round(scrollY) });
+    function onInput(ev) {
+      var el = ev.target; if (!el || !ids.has(el) || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+      push({ k: "in", i: ids.get(el), v: el.tagName === "SELECT" ? String(el.selectedIndex) : (el.type === "checkbox" || el.type === "radio") ? "" : dots(el.value), c: !!el.checked });
     }
-    function schedule() { if (!snapTimer) snapTimer = setTimeout(snap, Math.max(800, 3000 - (Date.now() - lastSnapAt))); }
+    addEventListener("input", onInput, true); addEventListener("change", onInput, true);
+    setInterval(function () { if (dirty && Date.now() - lastFull > 60000) full(); }, 5000);  // keyframes for fast seeking
     function send(final) {
       if (!events.length || stopped) return;
       var batch = events.splice(0, events.length), body = JSON.stringify({ session: session, ua: navigator.userAgent.slice(0, 300), events: batch });
@@ -100,14 +124,14 @@
     }
     var moveAt = 0;
     addEventListener("mousemove", function (e) { var n = Date.now(); if (n - moveAt > 100) { moveAt = n; push({ k: "move", x: e.clientX, y: e.clientY }); } }, { passive: true });
-    addEventListener("click", function (e) { push({ k: "click", x: e.clientX, y: e.clientY }); schedule(); }, true);
+    addEventListener("click", function (e) { push({ k: "click", x: e.clientX, y: e.clientY }); }, true);
     var scrollAt = 0;
-    addEventListener("scroll", function () { var n = Date.now(); if (n - scrollAt > 150) { scrollAt = n; push({ k: "scroll", x: Math.round(scrollX), y: Math.round(scrollY) }); } }, { passive: true });
-    addEventListener("resize", function () { push({ k: "resize", w: innerWidth, h: innerHeight }); schedule(); });
+    addEventListener("scroll", function () { var n = Date.now(); if (n - scrollAt > 150) { scrollAt = n; push({ k: "scroll", x: Math.round(scrollX), y: Math.round(scrollY), dh: dh() }); } }, { passive: true });
+    addEventListener("resize", function () { push({ k: "resize", w: innerWidth, h: innerHeight }); });
     addEventListener("error", function (e) { push({ k: "error", message: String(e.message || "Error").slice(0, 300) }); });
-    addEventListener("popstate", function () { push({ k: "nav", url: clean(location.href) }); schedule(); });
-    try { new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true }); } catch (e) {}
-    if (document.readyState === "loading") addEventListener("DOMContentLoaded", snap); else snap();
+    addEventListener("popstate", function () { push({ k: "nav", url: clean(location.href) }); });
+    function begin() { full(); try { new MutationObserver(observe).observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true }); } catch (e) {} }
+    if (document.readyState === "loading") addEventListener("DOMContentLoaded", begin); else begin();
     setInterval(function () { send(false); }, 5000);
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") send(true); });
     addEventListener("pagehide", function () { send(true); });

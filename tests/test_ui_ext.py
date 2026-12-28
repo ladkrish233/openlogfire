@@ -552,6 +552,18 @@ def test_frontend_security_csp_reports_and_session_replays(srv):
     assert fr.status_code == 200 and "<h1>Cart</h1>" in fr.text and csp.startswith("frame-ancestors 'self'; sandbox;") and "script-src 'none'" in csp
     assert srv.v.get(f"{base}/frontend/replays/s9/frame/5").status_code == 404 and srv.v.get(f"{base}/frontend/replays/nope").status_code == 404
     assert "Session replays" in lst  # sidebar item
+    # rrweb-style recording: a node tree, then changes; the shell page is same-origin but script-less
+    tree = {"i": 1, "n": "html", "a": {}, "k": [{"i": 2, "n": "head", "a": {}, "k": []}, {"i": 3, "n": "body", "a": {}, "k": [{"i": 4, "n": "span", "a": {"id": "cart"}, "k": [{"i": 5, "x": "Cart: 0"}]}]}]}
+    inc = {"session": "s10", "events": [{"t": 0, "k": "full", "tree": tree, "w": 1000, "h": 700, "dh": 900, "url": "https://shop.example.com/"},
+                                         {"t": 300, "k": "m", "kids": [[4, [{"i": 6, "x": "Cart: 1"}]]], "at": [[3, "class", "busy"]], "dh": 900},
+                                         {"t": 400, "k": "in", "i": 9, "v": "\u2022\u2022\u2022", "c": False}, {"t": 500, "k": "m", "kids": "not a list"}]}
+    assert c.post(url, content=_j.dumps(inc), headers=hdr).status_code == 204
+    ev = srv.v.get(f"{base}/frontend/replays/s10/events.json").json()["events"]
+    assert [e["k"] for e in ev] == ["full", "m", "in", "m"] and "tree" not in ev[0] and ev[1]["kids"][0][1][0]["x"] == "Cart: 1" and "kids" not in ev[3]
+    assert srv.v.get(f"{base}/frontend/replays/s10/full/0").json()["tree"]["k"][1]["k"][0]["a"]["id"] == "cart"
+    sh = srv.v.get(f"{base}/frontend/replays/s10/shell")
+    assert "sandbox allow-same-origin;" in sh.headers["content-security-policy"] and "script-src 'none'" in sh.headers["content-security-policy"]
+    assert "Showing 2 replays" in srv.v.get(f"{base}/frontend", params={"tab": "replays"}).text
 
 
 def test_fleet_policies_templates_publish_config_url_and_flows(srv):

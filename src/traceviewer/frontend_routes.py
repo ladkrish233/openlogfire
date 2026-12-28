@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from . import replay, rum
 from .api import get_store
@@ -20,6 +20,7 @@ TABS = ("overview", "vitals", "requests", "errors", "security", "replays")
 # the recorded page is untrusted markup: no scripts, an opaque origin (sandbox), and only its own styles, images and fonts
 FRAME_CSP = ("frame-ancestors 'self'; sandbox; default-src 'none'; script-src 'none'; style-src 'unsafe-inline' http: https:; "
              "img-src data: http: https:; font-src data: http: https:; media-src 'none'; connect-src 'none'; form-action 'none'; base-uri http: https:")
+SHELL_CSP = FRAME_CSP.replace("sandbox;", "sandbox allow-same-origin;")
 FRAMEWORKS = ("React + Vite", "Next.js", "Express", "FastAPI", "Django", "Flask", "Rails", "nginx", "Netlify / Cloudflare", "Vercel")
 
 
@@ -90,6 +91,21 @@ def replay_frame(session: str, index: int, store: Store = Depends(get_store), sc
     if html is None:
         raise HTTPException(404, "snapshot not found")
     return HTMLResponse(html, headers={"Content-Security-Policy": FRAME_CSP, "Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/frontend/replays/{session}/full/{index}")
+def replay_full(session: str, index: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    tree = replay.full_tree(store, scope.project_id, session, index)
+    if tree is None:
+        raise HTTPException(404, "snapshot not found")
+    return JSONResponse({"tree": tree}, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/frontend/replays/{session}/shell", response_class=HTMLResponse)
+def replay_shell(session: str, scope: Scope = Depends(ui_scope)):
+    """The empty page the player rebuilds a recording into. Same origin so the player can write into it, but the sandbox has
+    no allow-scripts and the policy blocks scripts, so nothing recorded can run."""
+    return HTMLResponse("<!doctype html><html><head></head><body></body></html>", headers={"Content-Security-Policy": SHELL_CSP, "Cache-Control": "private, max-age=3600"})
 
 
 @router.post("/frontend/apps")

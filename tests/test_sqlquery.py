@@ -204,8 +204,8 @@ def test_agents_page_sort_direction_and_list_view(srv):
         return t.index("support-bot") < t.index("&lt;script&gt;")
 
     assert order(dir="desc") != order(dir="asc")  # the arrow button flips the order
-    assert 'class="cards list"' in a.get("/o/acme/p/app/agents", params={"view": "list"}).text
-    assert 'class="cards list"' not in a.get("/o/acme/p/app/agents", params={"view": "bogus"}).text  # unknown view falls back to cards
+    assert "agtable" in a.get("/o/acme/p/app/agents", params={"view": "list"}).text
+    assert "agtable" not in a.get("/o/acme/p/app/agents", params={"view": "bogus"}).text  # unknown view falls back to cards
     assert "Docs" in a.get("/o/acme/p/app/agents").text and 'aria-label="Refresh"' in a.get("/o/acme/p/app/agents").text
 
 
@@ -300,7 +300,7 @@ def test_services_and_error_tracking_pages(tmp_path):
     live = c.get(f"{base}/?all=1").text
     assert 'id="f-env"' in live and "<option>staging</option>" in live and "Any env" in live and 'data-envs="staging"' in live
     svc, err = c.get(f"{base}/services?window=all").text, c.get(f"{base}/errors?window=all").text
-    assert "<b>api</b>" in svc and "No services yet" not in svc
+    assert ">api</a>" in svc and "No services yet" not in svc
     assert "Activity over time" in svc and 'class="actsvg"' in svc and "Latency p95" in svc and "100%" in svc  # 1 request, it failed
     assert "ValueError" in c.get(f"{base}/issues?window=all").text  # Logfire's URL for the same page
     assert "ValueError" in err and "&lt;b&gt;bad&lt;/b&gt;" in err and "<b>bad</b>" not in err

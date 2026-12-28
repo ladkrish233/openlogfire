@@ -45,7 +45,7 @@
     histogram(cut, now);
     nodata(shown, cut, now);
   }
-  var LABELS = { 300: "5 minutes", 900: "15 minutes", 1800: "30 minutes", 3600: "hour", 21600: "6 hours", 86400: "24 hours" };
+  var LABELS = { 300: "5 minutes", 900: "15 minutes", 1800: "30 minutes", 3600: "hour", 21600: "6 hours", 86400: "24 hours", 604800: "7 days", 2592000: "30 days" };
   function clock(ms) { return new Date(ms).toTimeString().slice(0, 8); }
   // Logfire's empty state: say which window is empty and offer the next wider ones.
   function nodata(shown, cut, now) {
@@ -84,7 +84,8 @@
       if (err[i]) out += '<rect class="hb e" x="' + x + '" y="' + (56 - eh) + '" width="' + (bw - 2) + '" height="' + eh + '"/>';
     });
     svgEl.innerHTML = out; $("hist-max").textContent = max;
-    var ax = "", fmt = function (ms) { var d = new Date(ms); return pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()) + " " + hms(ms); };
+    var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    var ax = "", fmt = function (ms) { var d = new Date(ms); return MON[d.getUTCMonth()] + " " + pad(d.getUTCDate()) + ", " + hms(ms).slice(0, 5); };  // Logfire's "Dec 03, 05:30"
     for (var i = 0; i < 5; i++) ax += "<span>" + fmt(lo + (hi - lo) * i / 4) + "</span>";
     $("hist-x").innerHTML = ax;
     var tot = $("total"); if (tot) tot.textContent = rangeEl ? rangeEl.options[rangeEl.selectedIndex].text.replace("Last ", "").replace(/^hour$/, "1 hour") : "";
@@ -223,7 +224,7 @@
     var er = $("f-err"); if (er && er.checked) { er.checked = false; er.dispatchEvent(new Event("change", { bubbles: true })); }
   });
   // Keep the toolbar between pages (per project): range, search text, service, errors-only, paused. An ?sql= filter lives in the URL, not here.
-  var SK = "olf.live:" + location.pathname.replace(/\/$/, ""), hasSql = /[?&]sql=/.test(location.search);
+  var SK = "olf.live:" + location.pathname.replace(/\/$/, ""), hasSql = /[?&](sql|window)=/.test(location.search);  // a link's own query or range beats the remembered one
   function save() { try { localStorage.setItem(SK, JSON.stringify({ range: range, q: q ? q.value : "", svc: svc, err: errOnly, live: live })); } catch (e) { /* storage may be blocked */ } }
   try {
     var st = JSON.parse(localStorage.getItem(SK) || "null");

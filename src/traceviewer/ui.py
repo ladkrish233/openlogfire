@@ -141,10 +141,12 @@ templates.env.filters["usd"] = _usd
 templates.env.filters["ms"] = _ms
 templates.env.filters["dur"] = _human
 def _agohead(ns) -> str:
-    """Heading above a group of old traces ("2 days ago"); nothing for the last hour."""
-    s = int(time.time() - (ns or 0) / 1e9) if ns else 0
-    d, h = s // 86400, s // 3600
-    return f"{d} day{'s' if d != 1 else ''} ago" if d >= 1 else f"{h} hour{'s' if h != 1 else ''} ago" if h >= 1 else ""
+    """Heading above each day's traces, as Logfire writes it ("December 12th, 2026"); UTC like the row clocks."""
+    if not ns:
+        return ""
+    t = datetime.fromtimestamp(ns / 1e9, timezone.utc)
+    suf = "th" if 10 <= t.day % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(t.day % 10, "th")
+    return f"{t:%B} {t.day}{suf}, {t.year}"
 
 
 templates.env.filters["agohead"] = _agohead
@@ -206,8 +208,11 @@ def _facets(request: Request) -> dict:
                 sort=q.get("sort") if score and q.get("sort") in ("score_desc", "score_asc") else None)
 
 
+LIVE_RANGES = {"1h": "3600", "6h": "21600", "24h": "86400", "7d": "604800", "30d": "2592000", "all": "0"}  # ?window= (or Logfire's ?last=) -> Live's range
+
+
 @router.get("/", response_class=HTMLResponse)
-def trace_list(request: Request, theme: str = "", all: int = 1, sql: str = "", n: int = LIVE_TRACES, store: Store = Depends(get_store),
+def trace_list(request: Request, theme: str = "", all: int = 1, sql: str = "", n: int = LIVE_TRACES, window: str = "", store: Store = Depends(get_store),
                scope: Scope = Depends(ui_scope)):
     """Live view: newest agent traces (all=1: every trace), oldest first, each collapsed to its root row.
     ``sql`` is a WHERE condition over the ``records`` view (like Logfire's search bar); it picks the traces that have a matching span."""
@@ -236,7 +241,7 @@ def trace_list(request: Request, theme: str = "", all: int = 1, sql: str = "", n
         m = re.fullmatch(r"token~([A-Za-z0-9_\-]{10,120})", request.cookies.get("olf_flash", ""))
         flash = m.group(1) if m else None
     resp = templates.TemplateResponse(request, "live.html", {
-        "groups": groups, "more": more, "shown_n": n, "services": _services(groups), "agents": _agents(store, scope.project_id), "envs": _envs(groups), "theme": _theme(theme), "embed": False, "range": "86400" if sql else "3600", "poll": True,
+        "groups": groups, "more": more, "shown_n": n, "services": _services(groups), "agents": _agents(store, scope.project_id), "envs": _envs(groups), "theme": _theme(theme), "embed": False, "range": LIVE_RANGES.get(window) or ("86400" if sql else "3600"), "poll": True,
         "title": "Live", "expand": False, "show_all": bool(all), "facets": request.query_params, "first_run": first_run, "flash_token": flash, "sql": sql, "sql_error": sql_error,
         "endpoint": f"{request.url.scheme}://{request.url.hostname}:{get_auth(request).config.otlp_port}"})
     if flash:

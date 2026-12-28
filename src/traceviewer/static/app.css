@@ -1126,3 +1126,15 @@ html[data-theme=dark] .dangerbox{background:rgba(229,32,43,.12);border-color:rgb
 .pstool{margin:0 0 6px}.pstool .asearch{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border:1px solid var(--bd);border-radius:6px;background:var(--surface)}
 .pstool .asearch input{flex:1;border:0;background:transparent;outline:0;font:14px var(--font);height:30px;padding:0}.pstool .asearch .ic{width:14px;height:14px;color:var(--muted)}
 .pstool .asearch input{border:0!important;box-shadow:none!important}
+/* Services, like Logfire: icon labels on stat cards, a grey segmented chart switch, rich service rows */
+.statrow .stat>.muted:first-child{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--text)}.statrow .stat>.muted:first-child .ic{width:13px;height:13px;color:var(--muted)}
+.statrow .stat b{font-size:22px;font-weight:600;letter-spacing:-.01em}.statrow .stat small{font-size:11px}.statrow .stat .errlbl,.statrow .stat .errlbl .ic{color:#d4202a}.statrow .stat b.err{color:#d4202a}
+.acttabs{display:flex;gap:2px}.acttabs .tagchip{border:0;border-radius:6px;background:transparent;color:var(--muted);height:26px}.acttabs .tagchip[aria-pressed=true]{background:var(--hover);color:var(--text)}
+.svcname{display:flex;gap:8px;align-items:flex-start}.svcname>.ic{width:14px;height:14px;margin-top:2px;color:var(--muted);flex:none}.svcname a{color:var(--accent);font-weight:500}
+.llmtable td .btnlink{height:24px;font-size:11.5px}.llmtable td .btnlink .ic{width:12px;height:12px}
+.statrow .stat{padding:14px 14px 12px}.statrow .stat b{font-size:26px;line-height:1.15}.actsvg .gt{font-size:9.5px}
+.agtable .aggroup td{background:var(--hover);font-weight:500;padding:6px 8px}.agname{display:flex;align-items:center;gap:8px}.agname .avatar{width:22px;height:22px;font-size:10px}
+.agtable td.err{color:#d4202a}.agtable details summary{list-style:none;cursor:pointer;width:24px;height:24px;display:inline-grid;place-items:center}.agtable details summary::-webkit-details-marker{display:none}
+.addagentrow{display:inline-flex;align-items:center;height:32px;padding:0 14px;border:1px dashed var(--bd);border-radius:6px;background:var(--hover);color:var(--muted);font-size:12.5px}
+.provname{display:flex;gap:8px;align-items:flex-start}.provname>.ic{width:14px;height:14px;margin-top:2px;color:var(--muted);flex:none}
+.llmtable td .err,.llmtable td.err{color:#d4202a}.agtable summary.iconbtn{border:0;background:none}

@@ -326,6 +326,15 @@ def create_app(config: Config | None = None, store: Store | None = None,
         return RedirectResponse(r.url, status_code=r.status)
 
     @app.middleware("http")
+    async def _logfire_range(request: Request, call_next):
+        # Logfire links say ?last=30d; our pages call the range ?window=
+        q = request.query_params
+        if request.method == "GET" and "last" in q and "window" not in q:
+            rest = [(k, v) for k, v in q.multi_items() if k != "last"] + [("window", q["last"])]
+            return RedirectResponse(request.url.path + "?" + urlencode(rest), status_code=307)
+        return await call_next(request)
+
+    @app.middleware("http")
     async def _environment(request: Request, call_next):
         # The sidebar's Environment picker; token clients (API, MCP) send no cookie and see every environment.
         from . import sqlquery

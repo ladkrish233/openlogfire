@@ -10,7 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
-from markupsafe import Markup
+from markupsafe import Markup, escape
 
 from . import agents_detail, alerts as alerts_mod, dashboards, issues as issues_mod, dockerwatch, logs as logs_mod, metrics, rollup, sqlai, sqlquery
 from .integrations_catalog import BY_KEY, CATALOG, TAGS, alert_rules, collector_config, dashboards as int_dashboards
@@ -294,26 +294,53 @@ def _pct(vals: list[float], p: float) -> float | None:
     return v[min(int(len(v) * p), len(v) - 1)]
 
 
-def _chart(points: list[tuple[int, float]], kind: str, w: int = 960, h: int = 190) -> Markup:
-    """Inline SVG for one series (numbers only, so it is safe to mark as HTML)."""
-    if not points:
+PALETTE = ("#3b2bd1", "#e0457b", "#1a9e75", "#d98a00", "#2b8fd9", "#8f4bd9")
+
+
+def _chart(points: list[tuple[int, float]], kind: str, w: int = 960, h: int = 190, span_s: int | None = None,
+           multi: dict[str, list[tuple[int, float]]] | None = None) -> Markup:
+    """Inline SVG, as Logfire draws it: a shaded area per series (a line for latency), a legend when there are named
+    series, and dates spread across the whole time range. Only numbers and escaped names go in, so it is safe HTML."""
+    series = {k: v for k, v in (multi if multi else {"": points}).items() if v}
+    if not series:
         return Markup("")
-    hi = max(v for _, v in points) or 1.0
-    lo_t, hi_t = points[0][0], points[-1][0]
+    every = [p for v in series.values() for p in v]
+    hi = max(v for _, v in every) or 1.0
+    lo_t, hi_t = min(t for t, _ in every), max(t for t, _ in every)
+    if span_s:  # the axis covers the selected range, not just the buckets that have data
+        hi_t = max(hi_t, int(time.time()))
+        lo_t = min(lo_t, hi_t - span_s)
     span = (hi_t - lo_t) or 1
+    top = 26 if multi else 14
     pl, pb = 36, 18
-    pw, ph = w - pl - 8, h - pb - 8
-    grid = "".join(f'<line x1="{pl}" x2="{w - 8}" y1="{8 + ph * i / 4:.1f}" y2="{8 + ph * i / 4:.1f}" class="gl"/><text x="{pl - 4}" y="{12 + ph * i / 4:.1f}" class="gt" text-anchor="end">{hi * (4 - i) / 4:.3g}</text>' for i in range(5))
-    if kind == "latency":
-        pts = " ".join(f"{pl + pw * (t - lo_t) / span:.1f},{8 + ph - ph * v / hi:.1f}" for t, v in points)
-        body = f'<polyline points="{pts}" fill="none" stroke="var(--accent)" stroke-width="1.6"/>'
-    else:
-        bw = max(min(pw / max(len(points), 1) - 2, 28), 2)
-        col = "var(--danger,#d33)" if kind == "errors" else "var(--accent)"
-        body = "".join(f'<rect x="{pl + (pw - bw) * (t - lo_t) / span:.1f}" y="{8 + ph - ph * v / hi:.1f}" width="{bw:.1f}" height="{ph * v / hi:.1f}" fill="{col}" opacity=".85"/>' for t, v in points)
-    fmt = "%b %d %H:%M" if hi_t - lo_t < 2 * 86400 else "%b %d"
-    ends = f'<text x="{pl}" y="{h - 3}" class="gt">{time.strftime(fmt, time.localtime(lo_t))}</text><text x="{w - 8}" y="{h - 3}" class="gt" text-anchor="end">{time.strftime(fmt, time.localtime(hi_t))}</text>'
-    return Markup(f'<svg viewBox="0 0 {w} {h}" class="actsvg" role="img" aria-label="{kind} over time">{grid}{body}{ends}</svg>')
+    pw, ph = w - pl - 8, h - pb - top
+    x = lambda t: pl + pw * (t - lo_t) / span
+    y = lambda v: top + ph - ph * v / hi
+    grid = "".join(f'<line x1="{pl}" x2="{w - 8}" y1="{top + ph * i / 4:.1f}" y2="{top + ph * i / 4:.1f}" class="gl"/>'
+                   f'<text x="{pl - 6}" y="{top + 3 + ph * i / 4:.1f}" class="gt" text-anchor="end">{hi * (4 - i) / 4:.3g}</text>' for i in range(5))
+    body, legend = [], []
+    for i, (name, pts) in enumerate(series.items()):
+        col = "var(--danger,#d33)" if kind == "errors" and not multi else PALETTE[i % len(PALETTE)]
+        pts = sorted(pts)
+        line = " ".join(f"{x(t):.1f},{y(v):.1f}" for t, v in pts)
+        if kind != "latency":
+            body.append(f'<polygon points="{x(pts[0][0]):.1f},{top + ph} {line} {x(pts[-1][0]):.1f},{top + ph}" fill="{col}" opacity=".14"/>')
+        body.append(f'<polyline points="{line}" fill="none" stroke="{col}" stroke-width="1.6"/>')
+        if len(pts) <= 2:  # a lone bucket has no line to draw: mark it
+            body.extend(f'<circle cx="{x(t):.1f}" cy="{y(v):.1f}" r="3" fill="{col}"/>' for t, v in pts)
+        if name:
+            legend.append((col, escape(name)))
+    leg = ""
+    if legend:
+        width = sum(18 + 6.2 * len(n) for _, n in legend)
+        cx = (w - width) / 2
+        for col, n in legend:
+            leg += f'<circle cx="{cx + 4:.1f}" cy="9" r="3" fill="{col}"/><text x="{cx + 11:.1f}" y="12" class="gt">{n}</text>'
+            cx += 18 + 6.2 * len(n)
+    fmt = "%H:%M" if span <= 86400 else "%b %d %H:%M" if span < 3 * 86400 else "%b %d"
+    ticks = "".join(f'<text x="{x(lo_t + span * i / 7):.1f}" y="{h - 3}" class="gt" text-anchor="{"start" if i == 0 else "end" if i == 7 else "middle"}">'
+                    f'{time.strftime(fmt, time.localtime(lo_t + span * i / 7))}</text>' for i in range(8))
+    return Markup(f'<svg viewBox="0 0 {w} {h}" class="actsvg" role="img" aria-label="{kind} over time">{leg}{grid}{"".join(body)}{ticks}</svg>')
 
 
 @router.get("/services", response_class=HTMLResponse)
@@ -369,9 +396,18 @@ def services_page(request: Request, theme: str = "", window: str = "7d", q: str 
     req, errs = sum(r["requests"] for r in rows), sum(r["errors"] or 0 for r in rows)
     stats = {"services": len(rows), "requests": req, "error_rate": 100 * errs / req if req else 0, "errors": errs, "p95": global_p95}
     series = sorted((b * bsec, t) for b, t in total.items())
-    charts = {"requests": _chart([(t, v[0]) for t, v in series], "requests"), "errors": _chart([(t, v[1]) for t, v in series], "errors"),
-              "latency": _chart([(t, v[2] / v[0]) for t, v in series if v[0]], "latency")}
-    return templates.TemplateResponse(request, "services.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS, "secs": _secs, "stats": stats, "charts": charts, "rollup": approx, "view": "cards" if view == "cards" else "table"})
+    span_s = WINDOW_SECS.get(window)
+    top6 = [r["service"] for r in rows[:6]]
+    by = lambda f: {str(sv or "unknown_service"): [(x["b"] * bsec, f(x)) for x in per.get(sv, [])] for sv in top6}
+    charts = {"requests": _chart([], "requests", span_s=span_s, multi=by(lambda x: x["n"])),
+              "errors": _chart([], "errors", span_s=span_s, multi=by(lambda x: x["errs"] or 0)),
+              "latency": _chart([(t, v[2] / v[0]) for t, v in series if v[0]], "latency", span_s=span_s)}
+    meta = {r["service"]: r for r in _rows(store, scope, "SELECT service_name AS service, max(json_extract(resource, '$.\"telemetry.sdk.language\"')) AS lang, "
+                                            "max(json_extract(resource, '$.\"service.version\"')) AS ver " + ROOTS + " GROUP BY service_name", window)}
+    for r in rows:
+        m = meta.get(r["service"]) or {}
+        r["lang"], r["ver"] = m.get("lang"), m.get("ver")
+    return templates.TemplateResponse(request, "services.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS, "secs": _secs, "stats": stats, "charts": charts, "rollup": approx, "window_secs": span_s, "view": "cards" if view == "cards" else "table"})
 
 
 @router.get("/issues", response_class=HTMLResponse, include_in_schema=False)
@@ -429,7 +465,7 @@ def issue_page(request: Request, issue_id: int, theme: str = "", store: Store = 
 def _short(n) -> str:
     """384200 -> '384.2k' (Logfire's compact token counts)."""
     n = n or 0
-    return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.1f}k" if n >= 1e4 else str(int(n))
+    return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.1f}k" if n >= 1e3 else str(int(n))
 
 
 def _secs(ms) -> str:
@@ -467,7 +503,8 @@ def llms_page(request: Request, theme: str = "", window: str = "24h", tab: str =
     for p in providers.values():
         p["avg_ms"] = round(p["ms"] / p["calls"], 1) if p["calls"] else None
     for r in [*providers.values(), *models]:  # display strings, so the template stays plain
-        r["err_pct"] = f"{100 * (r['errors'] or 0) / r['calls']:.1f}%" if r["calls"] else "0.0%"
+        e = 100 * (r["errors"] or 0) / r["calls"] if r["calls"] else 0
+        r["err_pct"] = "0%" if not e else f"{e:.1f}%" if e < 10 else f"{e:.0f}%"  # Logfire's 6.4% / 16% / 0%
         r["avg_s"], r["max_s"] = _secs(r["avg_ms"]), _secs(r["max_ms"])
         r["speed"] = _speed(r["tokens_out"], r["dur_ms"])
         r["in_k"], r["out_k"] = _short(r["tokens_in"]), _short(r["tokens_out"])

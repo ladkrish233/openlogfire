@@ -756,3 +756,14 @@ def test_redis_setup_turns_on_maxmemory_for_the_memory_alert():
     cfg = collector_config(BY_KEY["redis"], "http://127.0.0.1:4318")
     assert "redis.maxmemory:" in cfg and "enabled: true" in cfg
     assert any("redis.maxmemory" in r["sql"] for r in alert_rules(BY_KEY["redis"]))
+
+
+def test_logfire_range_links_work(tmp_path):
+    """Logfire links use ?last=30d; ours open the same range."""
+    from fastapi.testclient import TestClient
+    from traceviewer.app import create_app
+    from traceviewer.config import Config
+    c = TestClient(create_app(Config(db_path=str(tmp_path / "t.db"))))
+    r = c.get("/o/local/p/default/services?last=30d&q=x", follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"].endswith("services?q=x&window=30d")
+    assert 'value="30d" selected' in c.get(r.headers["location"]).text

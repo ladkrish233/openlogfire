@@ -153,3 +153,11 @@ def test_preferences_follow_the_user_across_browsers(srv):
     assert "olf.favs" not in srv.v.get("/o/acme/p/app/logs").text  # another user's are not shown
     assert srv.a.put("/api/prefs/olf.favs", content="", headers=h).status_code == 200
     assert "olf.favs" not in other_browser.get("/o/acme/p/app/logs").text
+
+
+def test_connections_page_lists_channel_types_and_where_they_are_used(srv):
+    from traceviewer import alerts
+    alerts.create_webhook(srv.store, srv.pid, "pd", "R0UTINGKEY0123456789abcdef012345", "pagerduty")
+    page = srv.a.get("/o/acme/settings/connections").text
+    assert "Incident management" in page and "PagerDuty" in page and "Connected in" in page and "Slack" in page and "Not connected" in page
+    assert "PagerDuty" not in srv.a.get("/o/acme/settings/connections", params={"q": "slack"}).text

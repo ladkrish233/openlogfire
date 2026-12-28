@@ -69,11 +69,11 @@ def test_readme_has_quickstart():
     assert "http://localhost:4318" in readme
 
 
-def test_readme_states_framework_agnostic_and_traces_only():
+def test_readme_states_opentelemetry_signals_and_privacy():
     readme = _read("README.md").lower()
-    assert "framework-agnostic" in readme or "any opentelemetry" in readme
-    assert "traces-only" in readme or "traces only" in readme
-    assert "audio" in readme
+    assert "framework-agnostic" in readme or "anything opentelemetry" in readme
+    assert "traces, metrics and logs" in readme  # once traces-only; metrics and logs are ingested now
+    assert "audio" in readme and "what it does not do" in readme
 
 
 def test_publish_workflow_targets_ghcr_on_tags():

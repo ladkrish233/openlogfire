@@ -295,3 +295,20 @@ def test_sql_rules_api_form_and_isolation(srv, hook_url):
     assert a.post(base + "/alerts", data={**form, "sql": "DELETE FROM s0.spans"}).status_code == 422
     assert a.post(base + "/alerts", data={**form, "csrf": "bad"}).status_code == 403
     assert "from form" in a.get(base + "/alerts").text and "every 10 min, 6h" in a.get(base + "/alerts").text
+
+
+def test_pagerduty_channel_triggers_one_incident_per_rule(store, monkeypatch):
+    """PagerDuty (Logfire's Connections): the channel holds the integration key; deliveries go to the Events API v2 with a
+    dedup key per rule, so a rule that keeps firing updates one incident."""
+    from traceviewer import netguard
+    with pytest.raises(alerts.AlertError, match="integration key"):
+        alerts.create_webhook(store, 1, "pd", "https://not-a-key", "pagerduty")
+    sent = []
+    monkeypatch.setattr(netguard, "request", lambda url, body, headers, timeout=10: (sent.append((url, json.loads(body))), (202, b""))[1])
+    store.upsert_spans(1, [span(1, error=True), span(2)])
+    alerts.create_webhook(store, 1, "pd", "R0UTINGKEY0123456789abcdef012345", "pagerduty")
+    alerts.create_rule(store, 1, rule())
+    assert alerts.evaluate(store, NOW) == [1] and alerts.process_deliveries(store, NOW) == 1
+    url, body = sent[0]
+    assert url == alerts.PAGERDUTY_URL and body["routing_key"] == "R0UTINGKEY0123456789abcdef012345" and body["event_action"] == "trigger"
+    assert body["dedup_key"] == "openlogfire-1-1" and "error_rate" in body["payload"]["summary"] and body["payload"]["severity"] == "error"

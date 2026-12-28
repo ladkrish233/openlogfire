@@ -80,6 +80,26 @@ async def security_delete(request: Request, what: str, item_id: int, org: OrgCtx
     return _back(org, what)
 
 
+@router.get("/o/{org}/settings/connections", response_class=HTMLResponse)
+def connections_page(request: Request, q: str = "", org: OrgCtx = Depends(resolve_org)):
+    """Connections, as in Logfire: the chat, incident and email tools alerts can reach, and the projects using each."""
+    from .auth import get_auth
+    from .alerts import KINDS
+    a = get_auth(request)
+    projects = {p["id"]: dict(p) for p in a.accounts.projects(org.org_id)}
+    used: dict[str, list] = {}
+    if projects:
+        marks = ",".join("?" * len(projects))
+        for kind, pid, n in a.accounts._all(f"SELECT kind, project_id, count(*) FROM webhooks WHERE project_id IN ({marks}) GROUP BY kind, project_id", tuple(projects)):
+            used.setdefault(kind, []).append({"project": projects[pid], "n": n})
+    groups = [("Chat", ["slack", "teams"]), ("Incident management", ["pagerduty"]), ("Email", ["email", "admins"]), ("Developer", ["webhook"])]
+    rows = [(g, [(k, KINDS[k], used.get(k, [])) for k in ks if k in KINDS and (not q or q.lower() in KINDS[k].lower())]) for g, ks in groups]
+    first = next(iter(projects.values()), None)
+    return _page(request, "connections.html", {"section": "connections", "org": org, "can_admin": role_at_least(org.role, "admin"), "is_owner": org.role == "owner",
+                                               "local": a.local, "base": "", "tq": "", "title": "Connections", "error": None, "groups": [r for r in rows if r[1]],
+                                               "q": q, "first": first})
+
+
 # -- trust policies: token exchange ---------------------------------------------------------------------------
 
 @router.post("/v1/token/exchange")

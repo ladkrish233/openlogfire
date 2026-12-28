@@ -27,16 +27,16 @@
 <label class="wide">Query (fires when it returns at least one row)<textarea name="sql" rows="4" required spellcheck="false" class="pgbox" placeholder="SELECT span_name, duration_ms FROM records WHERE duration_ms > 5000"></textarea></label>
 <p class="muted small wide">Use the <a href="{{ base }}/sql{{ tq }}">SQL Workbench</a> to try a query first. The tables are <code>records</code> (spans) and <code>traces</code>. The first rows are included in the notification.</p>
 <div class="factions"><button class="primary" type="submit">Create SQL alert</button></div></form>
-<div class="factions"><button type="button" data-toggle="#new-alert">Close</button></div></div>{% endif %}<h2 class="sech">Notification channels</h2>
+<div class="factions"><button type="button" data-toggle="#new-alert">Close</button></div></div>{% endif %}<h2 class="sech" id="channels">Notification channels</h2>
 <div class="card tbl"><table class="grid"><thead><tr><th>Name</th><th>Type</th><th>Target</th><th></th></tr></thead><tbody>
-{% for h in hooks %}<tr><td>{{ h.name }}</td><td>{{ kinds.get(h.kind, h.kind) }}</td><td class="mono">{{ h.url or "all owners and admins" }}</td><td class="r">{% if can_admin %}
+{% for h in hooks %}<tr><td>{{ h.name }}</td><td>{{ kinds.get(h.kind, h.kind) }}</td><td class="mono">{% if h.kind == 'pagerduty' %}{{ h.url[:4] }}…{{ h.url[-4:] }}{% else %}{{ h.url or "all owners and admins" }}{% endif %}</td><td class="r">{% if can_admin %}
 <form method="post" action="{{ base }}/webhooks/{{ h.id }}/test{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Send test</button></form>
 <form method="post" action="{{ base }}/webhooks/{{ h.id }}/delete{{ tq }}" class="inline" data-confirm="Delete webhook {{ h.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</td></tr>
 {% else %}<tr><td colspan="4" class="muted">No channels. A firing rule or a failed health check with no channel is only recorded.</td></tr>{% endfor %}</tbody></table></div>
 {% if can_admin %}<form method="post" action="{{ base }}/webhooks{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
 <label>Name<input name="name" required maxlength="100" placeholder="ops-channel"></label>
 <label>Type<select name="kind">{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
-<label>URL or addresses<input name="url" size="44" placeholder="https://hooks.slack.com/services/...  or  ops@example.com, oncall@example.com"></label>
+<label>URL, addresses or key<input name="url" size="44" placeholder="https://hooks.slack.com/services/...  or  ops@example.com  or a PagerDuty integration key"></label>
 <button class="primary" type="submit">Add channel</button></form>
 <p class="muted small"><b>Slack</b>: an incoming-webhook URL. <b>Teams</b>: a Workflows (or connector) webhook URL. <b>Email</b>: comma-separated addresses, sent through the server's SMTP account (Outlook / Microsoft 365 works), or <b>the organization admins</b> without listing anyone. <b>Webhook</b>: signed JSON. Alerts and the gateway health check use these channels. Targets in link-local / metadata ranges are refused. Email needs <code>OPENLOGFIRE_SMTP_HOST</code> on the server.</p>{% endif %}
 

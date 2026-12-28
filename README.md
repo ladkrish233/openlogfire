@@ -1,37 +1,35 @@
 # openlogfire
 
-Lightweight, self-hosted, Logfire-style **traces-only** viewer for AI agents.
-Not affiliated with Pydantic or Logfire.
+Free, self-hosted observability with the same pages and workflow as Pydantic Logfire, in **one container on SQLite**.
+MIT licensed, no billing, no seat limits, every feature on. Not affiliated with Pydantic or Logfire.
 
-It receives **OTLP/HTTP** traces from any OpenTelemetry-instrumented agent
-framework, stores them in one SQLite file, and shows each agent run as a
-conversation: user message, thinking, tool calls with their arguments and
-results, tokens and cost.
+It takes **OTLP/HTTP** traces, metrics and logs from anything OpenTelemetry-instrumented (Logfire SDK, Pydantic AI,
+LangChain / LangGraph, OpenAI, plain `opentelemetry-sdk`, OpenTelemetry Collector, browsers) and shows them the way
+Logfire does: Live view with SQL filters, agent runs as conversations, services, metrics, logs, dashboards, alerts,
+infrastructure, frontend monitoring with session replays, and an MCP server for coding agents.
 
-- **Simple to attach**: three lines of code, no account, no token, no project.
-- **Framework-agnostic**: anything that emits OpenTelemetry GenAI spans works
-  (Pydantic AI, LangChain / LangGraph, OpenAI, plain `opentelemetry-sdk`, ...).
-  See [Framework support](#framework-support) for what is actually tested.
-- **Agent-only by default**: HTTP, MCP and other plumbing spans are hidden.
-  One toggle shows everything.
-- **Light**: one background process (~55 MiB RAM idle), SQLite files, no Postgres, Redis or ClickHouse.
-- **Traces only**: text, timings and attributes. **Audio is never recorded.**
+- **Simple to attach**: three lines of code locally; no account, no token, no project.
+- **Light**: one process (~55 MiB RAM idle), SQLite files, no Postgres, Redis or ClickHouse.
+- **Private**: data stays on your machine or server. Audio is never recorded; browser inputs are masked before upload.
 
 ## What is in it
 
-A Logfire-style UI (sidebar, Ctrl+K search, collapsible menu) plus the pieces teams usually bolt on:
-
-| Area | What you get |
+| Area | Pages (as in Logfire) |
 |---|---|
-| **Explore** | Live view with SQL filtering (`model = 'gpt-4o' and tokens_in > 100`), agent-run chat view, **Agents** overview, **SQL Workbench** (read-only SQL over spans and traces), dashboards, users and sessions |
-| **LLM gateway** | One OpenAI-compatible endpoint for any provider: encrypted provider keys, model aliases, load balancing, retries, fallbacks, daily/weekly/total budgets, rate limit, cache, streaming, a daily health check that notifies Slack, Teams, email or your admins. See [docs/gateway.md](docs/gateway.md) |
-| **AI inference** | **LLMs and providers** usage breakdown, **Playground** (system prompt, tools, structured output) |
-| **AI evaluations** | Datasets (import CSV/JSON/JSONL), **Experiments** (run a dataset through a model, grade, compare), LLM-as-judge evals, scores and feedback, prompt management |
-| **Reliability** | Metric alerts and **SQL alerts**, notification channels (webhook, Slack, Teams, email) |
-| **Organizations** | Organizations, projects, write/read tokens, roles, OIDC single sign-on, audit log. See [docs/security.md](docs/security.md) |
+| **Explore** | **Live** (SQL filter, agent command in plain English, timeline you can shift back, filter history), **Agents** (honeycomb, per-agent Metrics / Runs / Info / Optimize), **Services**, **Metrics**, **Logs** (columns, timeline, Summarize with AI), **SQL Workbench** (with an AI SQL assistant), **Dashboards** |
+| **Product & behavior** | **Frontend** (Web Vitals, errors, CSP reports), **Session replays** (rrweb-style recording and player), **Error tracking** with Issues (fingerprints, resolve / ignore, regression alerts), **Users** |
+| **Infrastructure** | **Hosts**, **Docker**, **Kubernetes**, **Integrations** (25 integrations with prebuilt dashboards and on/off-by-default alerts, Detect and Install), **Fleet management** (SDKs, Collectors, Collector policies with published configs, YAML import, Flows, Settings) |
+| **AI runtime** | **Agent Sandboxes**, **Managed variables** (with JSON-schema Types), **LLM Gateway** (one OpenAI-compatible endpoint: encrypted keys, aliases, fallbacks, budgets, cache, streaming; [docs/gateway.md](docs/gateway.md)) |
+| **AI inference & evals** | **LLMs and providers**, **Playground** (streaming, tools, structured output, compare), **Datasets**, **Experiments**, LLM-as-judge **Evals**, scores and feedback, **Prompts** |
+| **Reliability** | Metric and **SQL alerts** that can be turned on and off, channels (webhook, Slack, Teams, email) |
+| **MCP** | A read-only MCP server at `/mcp` for Claude Code, Cursor, Codex and others; setup for 11 clients, a skill file, Dev Sessions |
+| **Organizations** | Organizations, projects, roles, audit log, and **Security & access**: API keys with expiry, Key policy, SSO (OIDC), MCP access, Trust policies (CI tokens without stored keys), OAuth apps. See [docs/security.md](docs/security.md) |
 
-Switching an app from Logfire: [docs/switch-from-logfire.md](docs/switch-from-logfire.md). Deploy with one container and a volume: [docs/deploy.md](docs/deploy.md). It is a lightweight alternative to Langfuse or Logfire, not a copy of them:
-it has no metrics, logs or infrastructure monitoring, and its gateway speaks OpenAI-compatible APIs only.
+Favorites, What's new, log columns, Playground settings and the theme are saved on your account, so they follow you
+across browsers. Tabs, filters and time ranges switch in place without reloading the page.
+
+Switching an app from Logfire: [docs/switch-from-logfire.md](docs/switch-from-logfire.md). Deploy with one container and
+a volume: [docs/deploy.md](docs/deploy.md). See [What it does not do](#what-it-does-not-do) for the gaps.
 
 > **Status:** v0.3 (unreleased on PyPI: 0.2.1 is the latest published). One package, no Docker needed: `pip install openlogfire` includes the
 > viewer and the client. Docker is optional, for a shared viewer.
@@ -300,9 +298,15 @@ Security notes:
   Every form carries a CSRF token. Login errors are generic; failed logins are limited to 5 per
   15 minutes per email+IP, **in memory** (per process, reset on restart; behind a proxy all clients
   share its IP).
-- **Not done:** SSO/OIDC, sending email (invites are links you hand over), password reset by email
-  (an admin sets a new password via the CLI or removes/re-adds the member), 2FA, audit log,
-  per-token scopes beyond read/write, trusting `X-Forwarded-For`. Retention (`RETENTION_DAYS`,
+- **Security & access** (Settings > Security & access, admins): tokens can expire (pick a lifetime when creating one);
+  **Key policy** caps the lifetime of every new token; **MCP access** switches the MCP server off for the organization;
+  **Trust policies** let a CI job trade its OIDC token (GitHub Actions, GitLab, cloud identities) at `POST /v1/token/exchange`
+  for a short-lived project token, matched on issuer, audience and a subject pattern; **OAuth apps** use the authorization
+  code flow with PKCE (`/oauth/authorize`, `/oauth/token`, metadata at `/.well-known/oauth-authorization-server`). MCP
+  clients register themselves (`/oauth/register`) and sign the user in through the browser, so no token is pasted.
+- **Not done:** sending email (invites are links you hand over), password reset by email (an admin sets a new password
+  via the CLI or removes/re-adds the member), 2FA, OAuth refresh tokens (an OAuth token lasts 30 days, or less under the
+  key policy), trusting `X-Forwarded-For`. Retention (`RETENTION_DAYS`,
   `MAX_BYTES`) is global unless a project overrides it (`openlogfire project retention <org>/<project> --days N --error-days M`). The SQLite files are not encrypted.
 - In local mode anyone who can reach the port is the owner; keep it on `127.0.0.1`.
 
@@ -397,7 +401,8 @@ Four optional features, all per project (SSO per server), off until you use them
   viewer's environment (`OPENLOGFIRE_JUDGE_URL`, `OPENLOGFIRE_JUDGE_KEY`; the key is env-only, never stored). Runs on new
   traces or on demand over a dataset and writes scores with source `eval`. *Tested only against a local fake server.*
 - **Alerts and webhooks** ([docs/alerts.md](docs/alerts.md)): rules on error rate, p95 latency, cost or trace count over
-  hour-aligned windows (read from the rollups), cooldowns, HMAC-signed JSON / Slack-compatible webhooks, retries with
+  hour-aligned windows (read from the rollups), cooldowns, HMAC-signed JSON / Slack / Teams webhooks, PagerDuty (Events API v2,
+  one incident per rule), email, retries with
   backoff, a delivery log and a "Test webhook" button. Outbound calls are SSRF-guarded (link-local and metadata
   addresses are always blocked; `OPENLOGFIRE_OUTBOUND_ALLOW` and `OPENLOGFIRE_OUTBOUND_BLOCK_PRIVATE` tighten it).
 - **SSO** ([docs/sso.md](docs/sso.md)): OpenID Connect authorization-code flow with PKCE, RS256 ID tokens verified against the
@@ -406,6 +411,35 @@ Four optional features, all per project (SSO per server), off until you use them
 
 The `evals` and `sso` extras (`pip install "openlogfire[evals,sso]"`) add no packages: everything runs on the standard
 library.
+
+## Quick how-tos
+
+- **Connect Claude Code (MCP):** `claude mcp add --transport http openlogfire http://127.0.0.1:8765/mcp` for the local viewer. On a
+  server, Claude Code signs you in through the browser (OAuth), or add `--header "Authorization: Bearer <read token>"`.
+  The MCP page (top bar) has setup for 11 clients and a skill file. Tools: `query`, `schema`, `find_exceptions`,
+  `get_trace`, `list_agents`, `trace_link`.
+- **Session replays:** add `data-replay="on"` to the browser script tag (Frontend > Add app shows the tag). Inputs are
+  masked in the browser; mark more with `data-olf-mask`, leave parts out with `data-olf-block`.
+- **Error tracking Issues:** Error tracking > Enable Issues groups repeats of an exception into one issue; new issues and
+  regressions go to the project's alert channels.
+- **Fleet:** Fleet management > Policies > Add host or Add Kubernetes cluster (or import your `config.yaml`), Publish,
+  then run the Collector with `--config <the policy's private link>`.
+- **CI without stored keys:** Settings > Security & access > Trust policies, then exchange the job's OIDC token at
+  `POST /v1/token/exchange` (the page shows a GitHub Actions snippet).
+
+## What it does not do
+
+Honest gaps against Logfire:
+
+- **Scale:** one process and one box (about 7,000 spans/s ingest; see [Scaling and limits](#scaling-and-limits)). No
+  replication or failover, and no cross-region data.
+- **Custom panels** (Logfire's record panels that call your own hosts) are not built, so there is no Panel hosts setting.
+- **Hosted extras:** no billing or plans (everything is on), no Pydantic-hosted AI. The AI features (SQL assistant, Live
+  agent command, Summarize logs, agent Optimize, Playground) use any model you add on the Gateway page; they were checked
+  with a local reasoning model and a stand-in.
+- **Session replay** records the DOM and its changes (no canvas or video content, no cross-origin iframes, no network
+  panel).
+- **OAuth** issues 30-day access tokens without refresh tokens.
 
 ## Framework support
 

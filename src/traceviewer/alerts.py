@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import math
+import re
 import secrets
 import time
 
@@ -29,7 +30,8 @@ MAX_ATTEMPTS = 4
 BACKOFF_S = (30, 120, 480)  # wait before attempt 2, 3, 4
 RETRY_STATUS = (408, 425, 429)
 MAX_WEBHOOKS = 20
-KINDS = {"webhook": "Webhook (signed JSON)", "slack": "Slack", "teams": "Microsoft Teams", "email": "Email (SMTP, e.g. Outlook)", "admins": "Email the organization admins"}
+PAGERDUTY_URL = "https://events.pagerduty.com/v2/enqueue"
+KINDS = {"webhook": "Webhook (signed JSON)", "slack": "Slack", "teams": "Microsoft Teams", "pagerduty": "PagerDuty (Events API v2)", "email": "Email (SMTP, e.g. Outlook)", "admins": "Email the organization admins"}
 _OPEN_BUCKET_MS = rollup.LATENCY_EDGES_MS[-1] + 1  # p95 landed in the open last bucket: above every edge
 
 
@@ -60,6 +62,9 @@ def create_webhook(store: Store, project_id: int, name, url, kind: str = "webhoo
             raise AlertError(str(e)) from None
     elif kind == "admins":
         url = ""
+    elif kind == "pagerduty":  # the "url" holds the service's integration (routing) key
+        if not re.fullmatch(r"[A-Za-z0-9]{20,64}", url):
+            raise AlertError("give the PagerDuty integration key (Events API v2) of the service")
     else:
         if not url or len(url) > 2000:
             raise AlertError("url is required")
@@ -280,15 +285,21 @@ def _deliver(store: Store, d: dict, h, now: int) -> tuple[int | None, str | None
             return None, None, False
         body, ts = d["payload"].encode(), str(now)
         headers = {"Content-Type": "application/json", "User-Agent": "openlogfire-webhook", "X-OpenLogfire-Event": d["event"], "X-OpenLogfire-Delivery": str(d["id"])}
+        target = h["url"]
         if kind == "slack":
             body = json.dumps({"text": text}).encode()
+        elif kind == "pagerduty":  # one incident per rule (or event), so repeats update it instead of paging again
+            body = json.dumps({"routing_key": h["url"], "event_action": "trigger", "dedup_key": f"openlogfire-{d['project_id']}-{d.get('rule_id') or d['event']}",
+                               "payload": {"summary": (text.split("\n")[0] or "openlogfire alert")[:1024], "source": "openlogfire", "severity": "error",
+                                           "custom_details": {"text": text[:4000], "event": d["event"]}}}).encode()
+            target = PAGERDUTY_URL
         elif kind == "teams":  # an Adaptive Card message, the format Teams Workflows webhooks take; "text" serves older connectors
             card = {"type": "AdaptiveCard", "$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "version": "1.4",
                     "body": [{"type": "TextBlock", "text": text, "wrap": True}]}
             body = json.dumps({"type": "message", "text": text, "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": card}]}).encode()
         else:
             headers.update({"X-OpenLogfire-Timestamp": ts, "X-OpenLogfire-Signature": sign(h["secret"], ts, body)})
-        status, _ = netguard.request(h["url"], body, headers, timeout=10)
+        status, _ = netguard.request(target, body, headers, timeout=10)
         if not 200 <= status < 300:
             return status, f"HTTP {status}", status >= 500 or status in RETRY_STATUS
         return status, None, False

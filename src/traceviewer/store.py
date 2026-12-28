@@ -395,6 +395,28 @@ CREATE TABLE IF NOT EXISTS mcp_sessions (
     last_tool TEXT,
     PRIMARY KEY (project_id, session)
 );
+CREATE TABLE IF NOT EXISTS opamp_agents (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    uid TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    host TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL DEFAULT '',
+    attrs TEXT NOT NULL DEFAULT '{}',
+    capabilities INTEGER NOT NULL DEFAULT 0,
+    healthy INTEGER,
+    health_error TEXT NOT NULL DEFAULT '',
+    effective_config TEXT NOT NULL DEFAULT '',
+    policy_id INTEGER,
+    sent_hash TEXT NOT NULL DEFAULT '',
+    applied_hash TEXT NOT NULL DEFAULT '',
+    remote_status INTEGER NOT NULL DEFAULT 0,
+    remote_error TEXT NOT NULL DEFAULT '',
+    connected INTEGER NOT NULL DEFAULT 1,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    UNIQUE (project_id, uid)
+);
 CREATE TABLE IF NOT EXISTS fleet_policies (
     id INTEGER PRIMARY KEY,
     project_id INTEGER NOT NULL,

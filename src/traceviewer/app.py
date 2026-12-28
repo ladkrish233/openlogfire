@@ -210,6 +210,32 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
             return Response(status_code=304, headers={"ETag": etag})
         return Response(body, media_type="application/json", headers={"ETag": etag, "Cache-Control": "no-store"})
 
+    async def _opamp(request: Request) -> Response:
+        """OpAMP over HTTP for Collectors run by the OpAMP Supervisor: status in, the assigned Fleet policy out."""
+        from .api import get_store_for
+        from . import opamp
+        try:
+            project_id = await run_in_threadpool(auth.ingest_project, request.headers)
+        except Conflict as e:
+            return Response(str(e), status_code=400)
+        if project_id is None:
+            return Response("missing, invalid or revoked write token", status_code=401, headers={"WWW-Authenticate": 'Bearer realm="openlogfire"'})
+        body = await request.body()
+        if len(body) > opamp.MAX_BODY:
+            return Response("request too large", status_code=413)
+        store, endpoint = get_store_for(request.app), str(request.base_url).rstrip("/")
+
+        def render(policy_id: int):
+            pol = fleet_policies.get(store, project_id, policy_id)
+            return fleet_policies.render(pol, endpoint) if pol else None
+        try:
+            out = await run_in_threadpool(opamp.handle, ingest.db_path, project_id, body, render)
+        except Exception:  # a malformed message must not crash the endpoint
+            logger.warning("bad OpAMP message", exc_info=True)
+            return Response("could not read the OpAMP message", status_code=400)
+        return Response(out, media_type="application/x-protobuf")
+
+    router.add_api_route("/v1/opamp", _opamp, methods=["POST"])
     router.add_api_route("/v1/variables/", _sdk_variables, methods=["GET"])
     router.add_api_route("/v1/variables", _sdk_variables, methods=["GET"])
     async def _logs(request: Request) -> Response:

@@ -440,6 +440,11 @@ library.
   regressions go to the project's alert channels.
 - **Fleet:** Fleet management > Policies > Add host or Add Kubernetes cluster (or import your `config.yaml`), Publish,
   then run the Collector with `--config <the policy's private link>`.
+- **Fleet with OpAMP (push config to running Collectors):** run the Collector under the
+  [OpAMP Supervisor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/cmd/opampsupervisor) with
+  `server.endpoint: <viewer>/v1/opamp` (Fleet > Collectors shows a ready `supervisor.yaml`). The Collector appears with its health and
+  running config; pick a policy for it and it is pushed and applied, again whenever the policy changes, and a config the Collector
+  rejects shows as Failed with its error. Proven with Supervisor and Collector 0.166.0.
 - **CI without stored keys:** Settings > Security & access > Trust policies, then exchange the job's OIDC token at
   `POST /v1/token/exchange` (the page shows a GitHub Actions snippet).
 

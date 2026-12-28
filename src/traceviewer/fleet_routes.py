@@ -7,7 +7,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from . import fleet, sqlquery
+from . import fleet, opamp, sqlquery
 from . import fleet_policies as fp
 from .api import get_store
 from .auth import Scope, need, read_form, ui_scope
@@ -40,7 +40,30 @@ def fleet_page(request: Request, tab: str = "overview", ktype: str = "", kstatus
         "issues": sum(len(x["issues"]) for x in sdks + cols), "live": sum(1 for x in sdks + cols if x["health"] == "live"), "endpoint": _ingest_url(request),
         "policies": policies, "published": [p for p in policies if p["published_at"]], "policy_volume": _policy_volume(store, scope.project_id) if tab == "policies" else {},
         "catalog": fp.BY_TYPE, "can_admin": role_at_least(scope.role, "admin"), "limit": limit, "limits": fleet.REMOVE_AFTER, "keys": keys,
-        "ktype": ktype, "kstatus": kstatus, "kclient": kclient, "saved": saved == "1"})
+        "ktype": ktype, "kstatus": kstatus, "kclient": kclient, "saved": saved == "1",
+        "agents": opamp.agents(store, scope.project_id, now) if tab in ("collectors", "overview") else []})
+
+
+@router.post("/fleet/opamp/{agent_id}/policy")
+async def opamp_policy(request: Request, agent_id: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    """Give a Collector (connected over OpAMP) a Fleet policy; it is pushed on the Collector's next poll."""
+    need(scope, "admin")
+    d = await read_form(request)
+    pid = int(d["policy"]) if str(d.get("policy", "")).isdigit() else None
+    if pid is not None and fp.get(store, scope.project_id, pid) is None:
+        raise HTTPException(404, "policy not found")
+    if not opamp.assign(store, scope.project_id, agent_id, pid):
+        raise HTTPException(404, "collector not found")
+    return RedirectResponse(f"{scope.base}/fleet{scope.tq}{'&' if scope.tq else '?'}tab=collectors", 303)
+
+
+@router.post("/fleet/opamp/{agent_id}/forget")
+async def opamp_forget(request: Request, agent_id: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "admin")
+    await read_form(request)
+    if not opamp.forget(store, scope.project_id, agent_id):
+        raise HTTPException(404, "collector not found")
+    return RedirectResponse(f"{scope.base}/fleet{scope.tq}{'&' if scope.tq else '?'}tab=collectors", 303)
 
 
 @router.post("/fleet/settings")

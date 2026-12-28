@@ -19,7 +19,7 @@
 {% for p in policies %}<tr><td><a href="{{ base }}/fleet/policies/{{ p.id }}{{ tq }}"><b>{{ p.name }}</b></a>{% if p.description %}<div class="muted small">{{ p.description }}</div>{% endif %}</td><td>{{ {"host": "Host", "kubernetes": "Kubernetes", "custom": "Custom"}[p.kind] }}</td>
 <td>{% for s in p.pipes %}<span class="pill sig sig-{{ s }}">{{ s }}</span> {% endfor %}</td><td>{% if p.published_at %}<span class="pill ok">Published</span>{% else %}<span class="pill">Draft</span>{% endif %}</td><td class="r">{{ p.managed }}</td><td class="muted small">{{ (p.updated_at * 1000000000)|when }}</td></tr>{% endfor %}</tbody></table></div>
 {% else %}<div class="tcard"><div class="aempty plain"><h2>No policies yet</h2><p>Start with a template or build a custom Collector pipeline.</p>{% if can_admin %}<p><a class="btnlink primary" href="{{ base }}/fleet/policies/new{{ q }}kind=host">Add policy</a></p>{% endif %}</div></div>{% endif %}
-{% elif not sdks and not cols and tab != "settings" %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="4" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="8" cy="12" r="2"/><path d="M5.5 5.5L7 10.5M10.5 5.5L9 10.5"/></svg>
+{% elif not sdks and not cols and not agents and tab not in ("settings", "collectors") %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="4" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="8" cy="12" r="2"/><path d="M5.5 5.5L7 10.5M10.5 5.5L9 10.5"/></svg>
 <h2>Connect your first Collector or application</h2><p>See their health, issues, and data volume here. Point an SDK or an OpenTelemetry Collector at <code>{{ endpoint }}</code>.</p><a class="btnlink primary" href="{{ base }}/integrations{{ tq }}">Add client</a></div></div>
 {% elif tab == "overview" %}
 <div class="statrow four"><div class="card stat"><span class="muted">SDK clients</span><b>{{ sdks|length }}</b></div><div class="card stat"><span class="muted">Collectors</span><b>{{ cols|length }}</b></div>
@@ -31,6 +31,29 @@
 <div class="tcard"><table class="grid llmtable"><thead><tr><th>Service</th><th>SDK</th><th>Language</th><th>Host</th><th class="r">Spans</th><th>Health</th><th>Issues</th><th class="r">Last seen</th></tr></thead><tbody>
 {% for c in sdks %}<tr><td><b>{{ c.service or "-" }}</b>{% if c.service_version %} <span class="muted">v{{ c.service_version }}</span>{% endif %}</td><td class="mono small">{% if c.distro %}{{ c.distro }} {{ c.distro_version or "" }} · {% endif %}{{ c.sdk or "-" }} {{ c.sdk_version or "" }}</td><td>{{ c.language or "-" }}</td><td>{{ c.host or "-" }}</td><td class="r">{{ c.spans }}</td><td><span class="pill fh-{{ c.health }}">{{ c.health }}</span></td><td class="small{{ ' err' if c.issues }}">{{ c.issues|join(", ") or "-" }}</td><td class="r muted">{{ c.last_ns|when }}</td></tr>{% endfor %}</tbody></table></div>
 {% elif tab == "collectors" %}
+<h2 class="inth">Managed with OpAMP</h2>
+{% if agents %}<div class="tcard"><table class="grid llmtable opamptable"><thead><tr><th>Collector</th><th>Health</th><th>Policy</th><th>Config</th><th class="r">Last seen</th><th></th></tr></thead><tbody>
+{% for a in agents %}<tr><td><span class="odot{{ ' ok' if a.online }}" title="{{ 'Online' if a.online else 'Offline' }}"></span><b>{{ a.name or a.uid[:12] }}</b> <span class="muted small">{{ a.version }}</span><div class="muted small">{{ a.host }}</div></td>
+<td>{% if a.healthy is none %}<span class="muted">-</span>{% elif a.healthy %}<span class="pill badge dot ok">Healthy</span>{% else %}<span class="pill badge err" title="{{ a.health_error }}">Unhealthy</span>{% endif %}</td>
+<td>{% if can_admin %}<form method="post" action="{{ base }}/fleet/opamp/{{ a.id }}/policy{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><select name="policy" data-autosubmit aria-label="Policy for {{ a.name }}"{% if not a.capabilities // 2 % 2 %} disabled title="This Collector does not accept remote config (run it with the OpAMP Supervisor)"{% endif %}><option value="">Not managed</option>{% for p in policies %}<option value="{{ p.id }}"{% if a.policy_id == p.id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></form>{% else %}{{ (policies|selectattr("id", "equalto", a.policy_id)|map(attribute="name")|first) or "Not managed" }}{% endif %}</td>
+<td>{% if not a.policy_id %}<span class="muted">-</span>{% elif a.in_sync %}<span class="pill badge dot ok">Applied</span>{% elif a.status == "failed" %}<span class="pill badge err" title="{{ a.remote_error }}">Failed</span> <span class="muted small">{{ a.remote_error[:80] }}</span>{% else %}<span class="pill badge">Pushing</span>{% endif %}</td>
+<td class="r muted">{{ (a.last_seen * 1000000000)|when }}</td>
+<td class="r">{% if a.effective_config %}<details class="sqlpeek"><summary>Running config</summary><pre>{{ a.effective_config }}</pre></details>{% endif %}{% if can_admin %}<form method="post" action="{{ base }}/fleet/opamp/{{ a.id }}/forget{{ tq }}" class="inline" data-confirm="Forget this Collector? It comes back on its next message."><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="danger">Forget</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="tcard opampsetup"><p class="adesc">Run your Collector under the <a href="https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/cmd/opampsupervisor" target="_blank" rel="noopener">OpAMP Supervisor</a> and it shows up here: its health, the config it runs, and a Fleet policy you pick for it, pushed and applied without logging in to the host.</p>
+<div class="codeblk"><button type="button" class="copybtn" data-copy="opamp-yaml"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1.5"/><path d="M3 11V3.5A1.5 1.5 0 014.5 2H10"/></svg>Copy</button><pre id="opamp-yaml" data-lang="yaml"># supervisor.yaml  (opampsupervisor --config supervisor.yaml)
+server:
+  endpoint: {{ endpoint }}/v1/opamp
+  headers:
+    Authorization: "Bearer ${env:OPENLOGFIRE_TOKEN}"   # a write token; not needed in local mode
+capabilities:
+  accepts_remote_config: true
+  reports_effective_config: true
+  reports_health: true
+agent:
+  executable: /usr/local/bin/otelcol-contrib
+storage:
+  directory: /var/lib/otelcol/supervisor</pre></div></div>{% endif %}
+<h2 class="inth">Reporting their own metrics</h2>
 {% if cols %}<div class="tcard"><table class="grid llmtable"><thead><tr><th>Collector</th><th class="r">Accepted</th><th class="r">Refused</th><th class="r">Sent</th><th class="r">Send failed</th><th>Health</th><th class="r">Last seen</th></tr></thead><tbody>
 {% for c in cols %}<tr><td><b>{{ c.collector }}</b></td><td class="r">{{ c.otelcol_receiver_accepted_spans|int if c.otelcol_receiver_accepted_spans is not none else "-" }}</td><td class="r{{ ' err' if c.otelcol_receiver_refused_spans }}">{{ c.otelcol_receiver_refused_spans|int if c.otelcol_receiver_refused_spans is not none else "-" }}</td><td class="r">{{ c.otelcol_exporter_sent_spans|int if c.otelcol_exporter_sent_spans is not none else "-" }}</td><td class="r{{ ' err' if c.otelcol_exporter_send_failed_spans }}">{{ c.otelcol_exporter_send_failed_spans|int if c.otelcol_exporter_send_failed_spans is not none else "-" }}</td><td><span class="pill fh-{{ c.health }}">{{ c.health }}</span></td><td class="r muted">{{ c.last_ns|when }}</td></tr>{% endfor %}</tbody></table></div>
 {% else %}<div class="tcard"><div class="aempty plain"><h2>No collectors reporting</h2><p>Turn on the Collector's own metrics (<code>service.telemetry.metrics</code>) and export them here to see accepted, refused and failed spans.</p></div></div>{% endif %}
@@ -51,4 +74,4 @@
 </tbody></table></div>{% else %}<div class="tcard"><div class="aempty plain"><h2>No keys yet</h2><p>Connect a Collector or application to create its connection keys.</p>{% if can_admin %}<p><a class="btnlink" href="{{ base }}/fleet/policies/new{{ q }}kind=host">Add host</a></p>{% endif %}</div></div>{% endif %}
 <p class="muted small">{{ keys|length }} key{{ '' if keys|length == 1 else 's' }} shown</p>
 {% endif %}
-</section>{% endblock %}
+</section><script src="/static/integrations.js?v={{ asset_v }}"></script>{% endblock %}

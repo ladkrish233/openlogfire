@@ -831,3 +831,60 @@ def test_tab_icons_are_served_without_login(srv):
         assert c.get(path).status_code == 200
     page = srv.a.get("/o/acme/p/app/").text
     assert 'rel="icon" type="image/svg+xml"' in page and 'sizes="32x32"' in page and 'rel="apple-touch-icon"' in page
+
+
+def test_opamp_registers_collectors_and_pushes_their_policy(srv):
+    """A Collector under the OpAMP Supervisor reports itself; its assigned Fleet policy is pushed until it reports it applied,
+    pushed again when the policy changes, and not resent after it failed. Needs a write token in server mode."""
+    from traceviewer import fleet_policies as fp, opamp
+    A, S = opamp._classes()
+    _, write = srv.acc.create_token(srv.pid, "write")
+    c = srv.client()
+    H = {"Authorization": f"Bearer {write}", "Content-Type": "application/x-protobuf"}
+
+    def send(**kw):
+        m = A(instance_uid=b"\x01" * 16, **kw)
+        r = c.post("/v1/opamp", content=m.SerializeToString(), headers=H)
+        assert r.status_code == 200, r.text
+        return S.FromString(r.content)
+
+    assert c.post("/v1/opamp", content=b"", headers={"Content-Type": "application/x-protobuf"}).status_code == 401
+    desc = A().agent_description
+    kv = desc.identifying_attributes.add(); kv.key = "service.name"; kv.value.string_value = "otelcol-contrib"
+    first = A(instance_uid=b"\x01" * 16, capabilities=0x7)
+    first.agent_description.CopyFrom(desc)
+    first.health.healthy = True
+    r = S.FromString(c.post("/v1/opamp", content=first.SerializeToString(), headers=H).content)
+    assert r.capabilities & opamp.OFFERS_REMOTE_CONFIG and not r.HasField("remote_config")  # nothing assigned yet
+    agent = opamp.agents(srv.store, srv.pid)[0]
+    assert agent["name"] == "otelcol-contrib" and agent["healthy"] == 1 and agent["online"]
+
+    pol = fp.create(srv.store, srv.pid, "hosts", "host", components=fp.template_components("host"))
+    assert opamp.assign(srv.store, srv.pid, agent["id"], pol["id"])
+    r = send()
+    body = r.remote_config.config.config_map[""].body.decode()
+    assert "openlogfire Fleet policy: hosts" in body and r.remote_config.config_hash == opamp.config_hash(body)
+    m = A(instance_uid=b"\x01" * 16)
+    m.remote_config_status.last_remote_config_hash = r.remote_config.config_hash
+    m.remote_config_status.status = 1  # APPLIED
+    assert not S.FromString(c.post("/v1/opamp", content=m.SerializeToString(), headers=H).content).HasField("remote_config")
+    assert opamp.agents(srv.store, srv.pid)[0]["in_sync"]
+    assert not send().HasField("remote_config")  # still in sync: nothing to send
+
+    comp = fp.template_components("host")
+    comp["receivers"] = [x for x in comp["receivers"] if x["type"] != "filelog"]
+    fp.update(srv.store, srv.pid, pol["id"], comp)
+    r2 = send()
+    assert r2.HasField("remote_config") and r2.remote_config.config_hash != r.remote_config.config_hash
+    m.remote_config_status.last_remote_config_hash = r2.remote_config.config_hash
+    m.remote_config_status.status = 3  # FAILED
+    m.remote_config_status.error_message = "bad receiver"
+    assert not S.FromString(c.post("/v1/opamp", content=m.SerializeToString(), headers=H).content).HasField("remote_config")
+    assert not send().HasField("remote_config")  # a failed config is not resent every poll
+    a = opamp.agents(srv.store, srv.pid)[0]
+    assert a["status"] == "failed" and a["remote_error"] == "bad receiver"
+    page = srv.a.get("/o/acme/p/app/fleet", params={"tab": "collectors"}).text
+    assert "Managed with OpAMP" in page and "otelcol-contrib" in page and "bad receiver" in page
+    assert form(srv, srv.v, f"/o/acme/p/app/fleet/opamp/{a['id']}/policy", policy="").status_code == 403
+    assert form(srv, srv.a, f"/o/acme/p/app/fleet/opamp/{a['id']}/policy", policy="").status_code == 303
+    assert opamp.agents(srv.store, srv.pid)[0]["policy_id"] is None

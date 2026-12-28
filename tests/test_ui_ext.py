@@ -747,3 +747,12 @@ def test_integrations_show_brand_logos(srv):
     assert 'class="intico" style="--h:' in page  # no logo shipped (e.g. Memcached): the initial badge
     r = srv.client().get("/static/logos/redis.svg")
     assert r.status_code == 200 and "svg" in r.headers["content-type"] and "<script" not in r.text
+
+
+def test_redis_setup_turns_on_maxmemory_for_the_memory_alert():
+    """Found with a real Redis + OpenTelemetry Collector: redis.maxmemory is off by default in the receiver, so the memory alert
+    could never fire unless the setup config switches it on."""
+    from traceviewer.integrations_catalog import BY_KEY, alert_rules, collector_config
+    cfg = collector_config(BY_KEY["redis"], "http://127.0.0.1:4318")
+    assert "redis.maxmemory:" in cfg and "enabled: true" in cfg
+    assert any("redis.maxmemory" in r["sql"] for r in alert_rules(BY_KEY["redis"]))

@@ -104,7 +104,7 @@
     Array.prototype.forEach.call(list.querySelectorAll("[role=option]"), function (li) { var on = +li.dataset.i === sel; li.setAttribute("aria-selected", on ? "true" : "false"); if (on) li.scrollIntoView({ block: "nearest" }); });
     if (prev) { var e = items[sel]; prev.textContent = ""; if (e) { var t = document.createElement("b"), m = document.createElement("p"), u = document.createElement("code"); t.textContent = e.label; m.textContent = e.group + (e.sub ? " · " + e.sub : ""); u.textContent = e.href || ""; prev.appendChild(t); prev.appendChild(m); if (e.href) prev.appendChild(u); } else prev.textContent = "Highlight a result to preview it"; }
   }
-  function go(e) { if (!e) return; if (e.action) { e.action(); return; } if (e.href) location.href = e.href; }
+  function go(e) { if (!e) return; if (e.action) { e.action(); return; } if (e.href) { closeCmd(); if (window.olfNavigate) window.olfNavigate(e.href); else location.href = e.href; } }
   function fetchRemote() {
     var v = q.value.trim(); if (!base || v.length < 2 || v.charAt(0) === "!") return;
     fetch(base + "/api/search?q=" + encodeURIComponent(v) + (tok ? "&token=" + tok : ""), { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : { items: [] }; })
@@ -277,34 +277,56 @@ document.addEventListener("submit", function (e) {
   paint();
 })();
 
-// Tabs switch in place, like Logfire: fetch the tab's page, swap only the content and keep the scroll position.
+// In-app navigation without page reloads, like Logfire: tabs, filters and every in-app link fetch the next page and swap only the
+// content; the sidebar, top bar and their scroll stay. Live and trace views (they set themselves up on load), another project or
+// a page with a different sidebar fall back to a normal load.
 (function () {
   var TABS = ".utabs a[href], .tabs a[href], .ptabs a[href], .acttabs a[href], .nbtabs a[href], .seg a[href], [role=tablist] a[href]";
-  function swap(url, push) {
-    var box = document.querySelector(".content"); if (!box) { location.href = url; return; }
+  var SKIP = /\/(logout|login|share\/|static\/|v1\/|oauth\/|api\/)|\.(csv|json|jsonl|md|svg|png|zip)(\?|$)|\/(export|download)\b/;
+  function shell(doc) {  // what must stay the same for a content-only swap: body type, sidebar and its links
+    var side = doc.querySelector(".side");
+    return (doc.body.getAttribute("class") || "").replace(/\b(side-collapsed|nav-open)\b/g, "").trim() + "|" +
+      (side ? Array.prototype.map.call(side.querySelectorAll("nav a.nl:not(#favs a)"), function (a) { return a.getAttribute("href"); }).join(",") : "");
+  }
+  var here = shell(document);
+  function syncSide(doc) {  // mark the active sidebar item the way the new page would
+    var on = {};
+    doc.querySelectorAll(".side a.nl").forEach(function (a) { if (a.classList.contains("on")) on[a.getAttribute("href")] = 1; });
+    document.querySelectorAll(".side a.nl").forEach(function (a) {
+      var y = !!on[a.getAttribute("href")]; a.classList.toggle("on", y); if (y) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+  }
+  function swap(url, push, page) {
+    var box = document.querySelector(".content"); if (!box || document.getElementById("frame")) { location.href = url; return; }
     var y = window.scrollY, sy = box.scrollTop;
+    document.body.classList.add("olf-loading");
     fetch(url, { credentials: "same-origin" }).then(function (r) {
       if (!r.ok || r.redirected || (r.headers.get("content-type") || "").indexOf("text/html") < 0) throw 0;
       return r.text();
     }).then(function (h) {
       var doc = new DOMParser().parseFromString(h, "text/html"), nc = doc.querySelector(".content");
-      if (!nc || nc.querySelector("#frame")) throw 0;  // Live and trace pages wire themselves up in app.js on load
-      if (push) history.pushState({ olfTab: 1 }, "", url);
+      if (!nc || nc.querySelector("#frame") || (page && shell(doc) !== here)) throw 0;
+      if (push) history.pushState({ olfTab: 1, page: !!page }, "", url);
       document.title = doc.title;
       box.innerHTML = nc.innerHTML;
       box.querySelectorAll("script[src]").forEach(function (old) {  // innerHTML does not run scripts: re-add them
         var s = document.createElement("script"); s.src = old.src; old.replaceWith(s);
       });
-      window.scrollTo(0, y); box.scrollTop = sy;
+      if (page) { syncSide(doc); window.scrollTo(0, 0); box.scrollTop = 0; document.body.classList.remove("nav-open"); }
+      else { window.scrollTo(0, y); box.scrollTop = sy; }
+      document.body.classList.remove("olf-loading");
     }).catch(function () { location.href = url; });
   }
+  window.olfNavigate = function (url) { swap(new URL(url, location.href).href, true, true); };
   document.addEventListener("click", function (e) {
-    var a = e.target.closest(TABS);
-    if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target || a.hasAttribute("download")) return;
+    var a = e.target.closest("a[href]");
+    if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target || a.hasAttribute("download") || a.hasAttribute("data-full")) return;
     var u = new URL(a.href, location.href);
-    if (u.origin !== location.origin) return;
+    if (u.origin !== location.origin || SKIP.test(u.pathname)) return;
+    if (u.pathname === location.pathname && u.search === location.search && u.hash) return;  // an anchor on this page
+    var tab = !!a.closest(TABS);
     e.preventDefault();
-    swap(u.href, true);
+    swap(u.href, true, !tab);
   });
   // Filter and time-window forms (GET) refresh the content in place too.
   document.addEventListener("submit", function (e) {
@@ -317,8 +339,8 @@ document.addEventListener("submit", function (e) {
     e.preventDefault();
     swap(u.href, true);
   });
-  addEventListener("popstate", function (e) { if (e.state && e.state.olfTab) swap(location.href, false); });
-  if (!history.state) history.replaceState({ olfTab: 1 }, "", location.href);
+  addEventListener("popstate", function (e) { if (e.state && e.state.olfTab) swap(location.href, false, e.state.page); });
+  if (!history.state) history.replaceState({ olfTab: 1, page: true }, "", location.href);
 })();
 
 // Environment picker (sidebar, every page): remembered in a cookie the server reads, so every page filters by it.

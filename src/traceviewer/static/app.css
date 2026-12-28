@@ -1077,3 +1077,5 @@ html[data-theme=dark] .mcpcl.on{background:rgba(54,121,217,.15)}
 .cmdk-prev b{display:block;color:var(--text);font-size:14px;margin-bottom:6px;overflow-wrap:anywhere}.cmdk-prev p{margin:0 0 10px}.cmdk-prev code{font-size:11px;overflow-wrap:anywhere}
 @media (max-width:820px){.cmdk-panes{grid-template-columns:1fr}.cmdk-prev{display:none}}
 .intico.logo{background:#fff;border:1px solid var(--bd)}.intico.logo img{display:block}.intico.big{width:36px;height:36px;font-size:16px;margin-right:4px}
+.cmdk-btn{transform:none;translate:-50% 0}
+@media (max-width:820px){.cmdk-btn{translate:none}}

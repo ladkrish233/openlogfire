@@ -1064,3 +1064,16 @@ html[data-theme=dark] .mcpcl.on{background:rgba(54,121,217,.15)}
 .excard .extags{display:flex;gap:4px;flex-wrap:wrap}.excard .extag{border:1px solid var(--bd);background:var(--hover);border-radius:6px;font:500 11px/16px var(--font);padding:0 6px}
 .pgcomp textarea{font:14px/20px var(--font)}
 .page #pg-compare{border:1px solid var(--bd);background:var(--surface);color:var(--text);height:30px}
+/* Search or jump to, like Logfire's command palette */
+.cmdk{background:rgba(10,10,12,.08);backdrop-filter:none;padding-top:48px}
+.cmdk-box{width:min(840px,94vw);border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.18)}
+.cmdk-box input{height:44px;font-size:13px;border-bottom:1px solid var(--bd)}
+.cmdk-panes{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);height:min(400px,60vh)}
+#cmdk-list{max-height:none;height:100%;padding:4px 6px}
+#cmdk-list li.cmdk-group{display:block;cursor:default;padding:10px 6px 4px;font:500 10px/14px var(--font);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+#cmdk-list li[role=option]{padding:6px 8px;font-size:13px}#cmdk-list li[role=option] small{margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%}
+#cmdk-list li[aria-selected=true]{background:var(--hover)}
+.cmdk-prev{background:var(--hover);border-left:1px solid var(--bd);padding:18px;color:var(--muted);font-size:12px;overflow:auto}
+.cmdk-prev b{display:block;color:var(--text);font-size:14px;margin-bottom:6px;overflow-wrap:anywhere}.cmdk-prev p{margin:0 0 10px}.cmdk-prev code{font-size:11px;overflow-wrap:anywhere}
+@media (max-width:820px){.cmdk-panes{grid-template-columns:1fr}.cmdk-prev{display:none}}
+.intico.logo{background:#fff;border:1px solid var(--bd)}.intico.logo img{display:block}.intico.big{width:36px;height:36px;font-size:16px;margin-right:4px}

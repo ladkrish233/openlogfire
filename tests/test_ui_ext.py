@@ -718,3 +718,32 @@ def test_logs_are_queryable_in_sql_and_logs_page_links_there(srv):
     assert r["rows"] == [["error", "api", "disk full"]] and "logs" in (sqlquery.__doc__ or "")
     page = srv.v.get("/o/acme/p/app/logs").text
     assert "Open in SQL Workbench" in page and "Open in Live view" in page and "FROM%20logs" in page
+
+
+def test_search_or_jump_to_finds_project_things(srv):
+    """Ctrl+K searches the project, not only page names: services, agents, trace ids, dashboards, settings and setup guides."""
+    import json as _j
+    import time as _t
+    from traceviewer import dashboards
+    from traceviewer.models import Span
+    now = _t.time_ns()
+    srv.store.upsert_spans(srv.pid, [Span(trace_id=bytes.fromhex("ab" * 16), span_id=(1).to_bytes(8, "big"), name="invoke_agent travel", kind=1, start_ns=now, end_ns=now + 10**6,
+                                          status=0, service_name="checkout-api", attributes=_j.dumps({"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "travel"}),
+                                          resource="{}", received_at=1, error=False, semantic_kind="agent")])
+    dashboards.create(srv.store, srv.pid, "Checkout health", [])
+    base = "/o/acme/p/app"
+    get = lambda q: {(i["group"], i["label"]) for i in srv.v.get(f"{base}/api/search", params={"q": q}).json()["items"]}
+    assert ("Services", "checkout-api") in get("checkout") and ("Dashboards", "Checkout health") in get("checkout")
+    assert ("Agents", "travel") in get("trav")
+    assert ("Traces", "ab" * 16) in get("abababab")
+    assert ("Project settings", "Custom panels") in get("panel") and any(g == "Setup guides" for g, _ in get("python"))
+    assert srv.v.get(f"{base}/api/search", params={"q": "x"}).json()["items"] == []
+    assert 'id="cmdk-prev"' in srv.v.get(f"{base}/").text
+
+
+def test_integrations_show_brand_logos(srv):
+    page = srv.v.get("/o/acme/p/app/integrations").text
+    assert '<img src="/static/logos/redis.svg"' in page and '<img src="/static/logos/postgresql.svg"' in page
+    assert 'class="intico" style="--h:' in page  # no logo shipped (e.g. Memcached): the initial badge
+    r = srv.client().get("/static/logos/redis.svg")
+    assert r.status_code == 200 and "svg" in r.headers["content-type"] and "<script" not in r.text

@@ -46,39 +46,81 @@
   }
   var mb = document.getElementById("menu-btn");  // phone widths: the sidebar is a drawer behind this button
   if (mb) mb.addEventListener("click", function () { mb.setAttribute("aria-expanded", document.body.classList.toggle("nav-open")); });
-  var cmd = document.getElementById("cmdk"), q = document.getElementById("cmdk-q"), list = document.getElementById("cmdk-list"), items = [], sel = 0;
-  function entries() {
+  var cmd = document.getElementById("cmdk"), q = document.getElementById("cmdk-q"), list = document.getElementById("cmdk-list"), prev = document.getElementById("cmdk-prev"), items = [], sel = 0, remote = [], rq = "", timer = null;
+  var base = (location.pathname.match(/^\/o\/[^/]+\/p\/[^/]+/) || [""])[0], tok = new URLSearchParams(location.search).get("token");
+  function pages() {  // every sidebar / top bar / menu link, grouped like the sidebar
     var out = [], seen = {};
     Array.prototype.forEach.call(document.querySelectorAll(".side a.nl, .topbar a.tb-link, .swt .menu a, .side .proj .menu a"), function (a) {
       var label = (a.textContent || "").replace(/\s+/g, " ").trim(), href = a.getAttribute("href");
-      if (!label || !href || seen[href + label]) return; seen[href + label] = 1;
-      var g = a.closest(".ngrp"); out.push({ label: label, href: href, group: g ? g.querySelector("summary .t").textContent : a.closest(".proj,.org") ? "Switch" : "Go to" });
+      if (!label || !href || seen[href + label] || a.closest("#news")) return; seen[href + label] = 1;
+      var g = a.closest(".ngrp"); out.push({ label: label.replace(/(Beta|New)$/, ""), href: href, group: g ? g.querySelector("summary .t").textContent : a.closest(".proj,.org") ? "Switch to" : "Go to page", sub: "Page" });
     });
     return out;
   }
-  function draw() {
-    var needle = q.value.trim().toLowerCase(); list.textContent = "";
-    items = entries().filter(function (e) { return !needle || (e.label + " " + e.group).toLowerCase().indexOf(needle) >= 0; });
-    if (sel >= items.length) sel = 0;
-    items.forEach(function (e, i) {
-      var li = document.createElement("li"), s = document.createElement("span"), g = document.createElement("small");
-      s.textContent = e.label; g.textContent = e.group; li.setAttribute("role", "option"); li.setAttribute("aria-selected", i === sel ? "true" : "false");
-      li.appendChild(s); li.appendChild(g); li.addEventListener("click", function () { location.href = e.href; });
-      li.addEventListener("mousemove", function () { sel = i; mark(); }); list.appendChild(li);
-    });
+  function setTheme(v) { try { if (v) localStorage.setItem("olf.theme", v); else localStorage.removeItem("olf.theme"); } catch (e) { /* ignore */ } if (v) document.documentElement.setAttribute("data-theme", v); else document.documentElement.removeAttribute("data-theme"); }
+  function recentQueries(needle) {
+    var out = [];
+    try { Object.keys(localStorage).filter(function (k) { return k.indexOf("olf.livehist:") === 0; }).forEach(function (k) {
+      (JSON.parse(localStorage.getItem(k)) || []).forEach(function (h) { if ((!needle || h.toLowerCase().indexOf(needle) >= 0) && out.length < 4) out.push({ label: h, group: "Recent queries", sub: "Filter Live", href: k.slice(13) + "/?sql=" + encodeURIComponent(h) }); });
+    }); } catch (e) { /* ignore */ }
+    return out;
   }
-  function mark() { Array.prototype.forEach.call(list.children, function (li, i) { li.setAttribute("aria-selected", i === sel ? "true" : "false"); }); }
-  function openCmd() { if (!cmd) return; cmd.hidden = false; q.value = ""; sel = 0; draw(); q.focus(); }
+  function entries() {
+    var raw = q.value.trim(), needle = raw.toLowerCase(), all = pages();
+    if (raw.charAt(0) === "!") {  // "!" runs an SQL filter in Live, like Logfire's Run Query
+      var sqlq = raw.slice(1).trim();
+      return [{ label: sqlq ? "Run query: " + sqlq : "Type an SQL condition after !", group: "Run query", sub: "Live", href: sqlq ? base + "/?sql=" + encodeURIComponent(sqlq) + (tok ? "&token=" + tok : "") : null }];
+    }
+    if (!needle) {
+      var live = all.filter(function (e) { return e.label === "Live"; }).slice(0, 1).map(function (e) { return Object.assign({}, e, { group: "Project" }); });
+      var favs = Array.prototype.map.call(document.querySelectorAll("#favs a.nl"), function (a) { return { label: a.textContent.replace(/\s+/g, " ").trim(), href: a.getAttribute("href"), group: "Favorites", sub: "Page" }; });
+      var visits = {}; try { visits = JSON.parse(localStorage.getItem("olf.visits") || "{}"); } catch (e) { /* ignore */ }
+      var recent = Object.keys(visits).sort(function (x, y) { return visits[y] - visits[x]; }).slice(0, 3).map(function (path) { var m = all.filter(function (e) { return e.href.split("?")[0].replace(base, "") === path; })[0]; return m ? Object.assign({}, m, { group: "Recent activity" }) : null; }).filter(Boolean);
+      var quick = [{ label: "Run query", group: "Quick actions", sub: "Type ! then an SQL condition", action: function () { q.value = "!"; q.focus(); draw(); } },
+                   { label: "Add data", group: "Quick actions", sub: "Send data to this project", href: base + "/settings/setup" },
+                   { label: "Project settings", group: "Quick actions", sub: "General, keys, delivery, panels", href: base + "/settings/general" },
+                   { label: "Light theme", group: "Theme", sub: "Theme", action: function () { setTheme("light"); closeCmd(); } },
+                   { label: "Dark theme", group: "Theme", sub: "Theme", action: function () { setTheme("dark"); closeCmd(); } }];
+      return live.concat(favs, recent, recentQueries(""), quick);
+    }
+    var hits = all.filter(function (e) { return (e.label + " " + e.group).toLowerCase().indexOf(needle) >= 0; });
+    return recentQueries(needle).concat(hits, rq === raw ? remote : []);
+  }
+  function draw() {
+    list.textContent = ""; items = entries().filter(function (e) { return e.href || e.action; }).concat(entries().filter(function (e) { return !e.href && !e.action; }));
+    if (sel >= items.length) sel = 0;
+    var last = null;
+    items.forEach(function (e, i) {
+      if (e.group !== last) { var h = document.createElement("li"); h.className = "cmdk-group"; h.setAttribute("role", "presentation"); h.textContent = e.group; list.appendChild(h); last = e.group; }
+      var li = document.createElement("li"), s = document.createElement("span"), g = document.createElement("small");
+      s.textContent = e.label; g.textContent = e.sub || ""; li.setAttribute("role", "option"); li.dataset.i = i;
+      li.appendChild(s); li.appendChild(g); li.addEventListener("click", function () { go(e); });
+      li.addEventListener("mousemove", function () { if (sel !== i) { sel = i; mark(); } }); list.appendChild(li);
+    });
+    if (!items.length) { var none = document.createElement("li"); none.className = "cmdk-group"; none.textContent = q.value.trim().length < 2 ? "Keep typing to search this project" : "No results"; list.appendChild(none); }
+    mark();
+  }
+  function mark() {
+    Array.prototype.forEach.call(list.querySelectorAll("[role=option]"), function (li) { var on = +li.dataset.i === sel; li.setAttribute("aria-selected", on ? "true" : "false"); if (on) li.scrollIntoView({ block: "nearest" }); });
+    if (prev) { var e = items[sel]; prev.textContent = ""; if (e) { var t = document.createElement("b"), m = document.createElement("p"), u = document.createElement("code"); t.textContent = e.label; m.textContent = e.group + (e.sub ? " · " + e.sub : ""); u.textContent = e.href || ""; prev.appendChild(t); prev.appendChild(m); if (e.href) prev.appendChild(u); } else prev.textContent = "Highlight a result to preview it"; }
+  }
+  function go(e) { if (!e) return; if (e.action) { e.action(); return; } if (e.href) location.href = e.href; }
+  function fetchRemote() {
+    var v = q.value.trim(); if (!base || v.length < 2 || v.charAt(0) === "!") return;
+    fetch(base + "/api/search?q=" + encodeURIComponent(v) + (tok ? "&token=" + tok : ""), { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : { items: [] }; })
+      .then(function (j) { if (q.value.trim() !== v) return; remote = j.items || []; rq = v; draw(); }).catch(function () { /* the pages still show */ });
+  }
+  function openCmd() { if (!cmd) return; cmd.hidden = false; q.value = ""; sel = 0; remote = []; rq = ""; draw(); q.focus(); }
   function closeCmd() { if (cmd) cmd.hidden = true; }
   var ob = document.getElementById("cmdk-open"); if (ob) ob.addEventListener("click", openCmd);
   var tg = document.getElementById("side-toggle"); if (tg) tg.addEventListener("click", toggleSide);
   if (cmd) {
     cmd.addEventListener("mousedown", function (e) { if (e.target === cmd) closeCmd(); });
-    q.addEventListener("input", function () { sel = 0; draw(); });
+    q.addEventListener("input", function () { sel = 0; draw(); clearTimeout(timer); timer = setTimeout(fetchRemote, 150); });
     q.addEventListener("keydown", function (e) {
       if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, items.length - 1); mark(); }
       else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(sel - 1, 0); mark(); }
-      else if (e.key === "Enter" && items[sel]) { e.preventDefault(); location.href = items[sel].href; }
+      else if (e.key === "Enter" && items[sel]) { e.preventDefault(); go(items[sel]); }
     });
   }
   document.addEventListener("keydown", function (e) {

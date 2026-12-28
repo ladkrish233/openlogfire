@@ -130,6 +130,9 @@ CATALOG = [
 GROUPS = ("Data stores", "Messaging", "Web & proxies", "Infrastructure")
 CATALOG.sort(key=lambda i: (GROUPS.index(i["group"]), i["name"].lower()))
 BY_KEY = {i["key"]: i for i in CATALOG}
+_LOGOS = __import__("pathlib").Path(__file__).parent / "static" / "logos"
+for _i in CATALOG:  # a brand logo when one ships with openlogfire (static/logos), else the page shows the initial
+    _i["logo"] = f"/static/logos/{_i['key']}.svg" if (_LOGOS / f"{_i['key']}.svg").exists() else ""
 TAGS = sorted({t for i in CATALOG for t in i["tags"]}, key=str.lower)
 
 

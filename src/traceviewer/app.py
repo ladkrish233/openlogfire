@@ -46,6 +46,7 @@ from .security_routes import router as security_router
 from .prefs import router as prefs_router
 from .setup_routes import router as setup_router
 from .project_settings import router as project_settings_router
+from .search_routes import router as search_router
 from .ui import router as ui_router, static as ui_static
 from .ui_ext import router as ui_ext_router
 
@@ -308,6 +309,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
         app.include_router(mcp_router, prefix=prefix)
         app.include_router(setup_router, prefix=prefix)
         app.include_router(project_settings_router, prefix=prefix)
+        app.include_router(search_router, prefix=prefix)
         app.include_router(sandbox_router, prefix=prefix)
         app.include_router(pg_router, prefix=prefix, dependencies=[Depends(_admins_only)])  # one server-wide DSN: never for plain viewers or read tokens
     app.mount("/static", ui_static, name="static")

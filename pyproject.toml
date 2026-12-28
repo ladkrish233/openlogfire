@@ -78,7 +78,7 @@ traceviewer = "traceviewer.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-traceviewer = ["templates/*.html", "static/*", "static/fonts/*"]
+traceviewer = ["templates/*.html", "static/*", "static/fonts/*", "static/logos/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

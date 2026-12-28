@@ -1,7 +1,29 @@
-# Scale step B: an optional DuckDB-over-Parquet tier (design, no code yet)
+# Scale step B: an optional DuckDB-over-Parquet tier (design; spike passed)
 
-Status: design for issue #27, step B. Nothing here is built. Everything marked **measure** is an assumption that a
-spike must confirm before step B is started (see "Spike first").
+Status: design for issue #27, step B. The spike ran on 2026-12-28 and **passed every go rule** (results below); the
+tier itself is not built yet.
+
+## Spike results (2026-12-28)
+
+50 million synthetic spans over 7 UTC days, one sorted ZSTD Parquet file per day (row groups of 128k), message bodies
+for one day in a separate file (1 KB of incompressible bytes per span, row groups of 2k), DuckDB 2.0.1 with 8 threads
+and an 8 GB memory limit, on the same 16-thread NVMe desktop as docs/perf. Script: `bench/parquet_spike.py` (needs `duckdb`; not part of the
+package).
+
+| Measurement | Result | Go rule | SQLite today |
+|---|---|---|---|
+| open one trace by id (day known from the summary), p50 / p95 | 12.7 / 18.2 ms | p95 under 100 ms: **go** | 1.4 / 1.7 ms |
+| fetch one span's message body, p50 / p95 | 27.0 / 30.3 ms | - | about 1 ms |
+| `GROUP BY service_name`, 24 h / 7 d | 6.8 / 27.3 ms | 7 d under 5 s: **go** | grows with spans |
+| `attributes LIKE '%needle%'` over 7 d (50M rows) | 107 ms | informational | about 70 ms per million rows |
+| agent JSON aggregation (`json_extract_string`) over 7 d | 361 ms | informational | - |
+| analytic columns on disk | 23 MB per million spans | informational | (bodies dominate) |
+| write speed (one day compacted) | 726,000 spans/s | above 6,700/s: **go** | - |
+
+Reading: a cold trace opens about 10x slower than a hot one (still under 20 ms), and scans over a week of 50M spans
+stay well under a second, where SQLite needs seconds. Message bodies keep their size (already compressed), so the gain
+is scan speed and whole-day deletion, as predicted. The bodies file should use even smaller row groups (or a per-day
+index) to bring the 27 ms body fetch down.
 
 ## Why
 

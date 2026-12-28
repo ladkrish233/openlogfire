@@ -161,3 +161,16 @@ def test_connections_page_lists_channel_types_and_where_they_are_used(srv):
     page = srv.a.get("/o/acme/settings/connections").text
     assert "Incident management" in page and "PagerDuty" in page and "Connected in" in page and "Slack" in page and "Not connected" in page
     assert "PagerDuty" not in srv.a.get("/o/acme/settings/connections", params={"q": "slack"}).text
+
+
+def test_add_data_page_options_guides_and_key(srv):
+    """Add data, as in Logfire: coding-agent setup (MCP command + prompt), guides with this project's endpoint, and the key page."""
+    base = "/o/acme/p/app/settings/setup"
+    page = srv.v.get(base).text
+    assert "Set up with my coding agent" in page and "Set it up myself" in page and "Just give me an API key" in page and "Stuck? Ask AI" in page
+    agent = srv.v.get(base, params={"setup": "agent"}).text
+    assert "claude mcp add --transport http openlogfire" in agent and "Authorization: Bearer &lt;read token&gt;" in agent and "Waiting for data" in agent
+    ts = srv.v.get(base, params={"guide": "typescript"}).text
+    assert "OTEL_EXPORTER_OTLP_ENDPOINT=http" in ts and "authorization=Bearer%20&lt;write token&gt;" in ts and "{endpoint}" not in ts
+    assert "Create a write token" in srv.v.get(base, params={"setup": "key"}).text
+    assert "Agent frameworks" in srv.v.get(base, params={"setup": "manual"}).text

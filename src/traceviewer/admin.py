@@ -170,8 +170,9 @@ def org_home(request: Request, org: OrgCtx = Depends(resolve_org)):
 
 
 @router.get("/o/{org}/settings")
-def settings_home(org: OrgCtx = Depends(resolve_org)):
-    return RedirectResponse(f"/o/{org.org_slug}/settings/projects", status_code=303)
+def settings_home(request: Request, org: OrgCtx = Depends(resolve_org)):
+    """General first, as in Logfire (local mode has no General page)."""
+    return RedirectResponse(f"/o/{org.org_slug}/settings/{'projects' if get_auth(request).local else 'organization'}", status_code=303)
 
 
 def _settings(request: Request, org: OrgCtx, section: str, ctx: dict | None = None, error: str | None = None, status: int = 200):

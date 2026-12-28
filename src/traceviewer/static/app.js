@@ -162,12 +162,40 @@
   // Plain text filters the rows as you type; something that reads as an SQL condition is applied on Enter, by the server (?sql=).
   var SQLISH = /[=<>!]|\b(like|is|in|and|or|not|between)\b/i;
   if (q) q.addEventListener("input", function () { query = SQLISH.test(q.value) ? "" : q.value.trim().toLowerCase(); layout(); });
-  if (q) q.addEventListener("keydown", function (e) {
-    if (e.key !== "Enter") return;
+  function runFilter() {
     var v = q.value.trim(), u = new URL(location.href);
-    if (SQLISH.test(v)) u.searchParams.set("sql", v); else if (u.searchParams.has("sql") && !v) u.searchParams.delete("sql"); else return;
-    e.preventDefault(); location.href = u.href;
-  });
+    if (SQLISH.test(v)) u.searchParams.set("sql", v); else if (u.searchParams.has("sql") && !v) u.searchParams.delete("sql"); else return false;
+    location.href = u.href; return true;
+  }
+  if (q) q.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && runFilter()) e.preventDefault(); });
+  // The filter panel (Logfire's "Write a filter"): the search pill opens it; Examples, Add filter chips, Quick / Recent / Saved.
+  var fpanel = $("fpanel"), sbtn = $("searchbtn");
+  function setSearch(on) {
+    if (!fpanel) return;
+    fpanel.hidden = !on; sbtn.setAttribute("aria-expanded", String(on));
+    $("searchbtn-t").textContent = on ? "Close Search" : (new URL(location.href).searchParams.get("sql") || "Search & filter with SQL...");
+    $("searchbtn-k").textContent = on ? "Esc" : "/";
+    if (on) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+    try { sessionStorage.setItem("olf.fpanel", on ? "1" : "0"); } catch (e) { /* ignore */ }
+  }
+  if (sbtn) sbtn.addEventListener("click", function () { setSearch(fpanel.hidden); });
+  if (fpanel) {
+    var addCond = function (c) { var v = q.value.trim(); q.value = v ? v + " and " + c : c; q.dispatchEvent(new Event("input", { bubbles: true })); q.focus(); };
+    $("fp-close").addEventListener("click", function () { setSearch(false); });
+    $("fp-run").addEventListener("click", function () { if (!runFilter()) q.focus(); });
+    $("fp-ex").addEventListener("click", function () { var ex = $("fp-examples"); ex.hidden = !ex.hidden; this.setAttribute("aria-expanded", String(!ex.hidden)); });
+    fpanel.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-sql]"); if (b && !b.closest(".fp-tabs")) { q.value = b.getAttribute("data-sql"); runFilter(); return; }
+      var a = e.target.closest("[data-add]"); if (a) { addCond(a.getAttribute("data-add")); var d = a.closest("details"); if (d) d.open = false; return; }
+      var t = e.target.closest(".fp-tabs [data-tab]");
+      if (t) {
+        fpanel.querySelectorAll(".fp-tabs [data-tab]").forEach(function (x) { x.setAttribute("aria-selected", String(x === t)); });
+        fpanel.querySelectorAll(".fp-list").forEach(function (l) { l.hidden = l.getAttribute("data-tab") !== t.getAttribute("data-tab"); });
+      }
+    });
+    var open0 = false; try { open0 = sessionStorage.getItem("olf.fpanel") === "1"; } catch (e) { /* ignore */ }
+    if (open0 || /[?&]sql=/.test(location.search) && document.querySelector(".sqlnote.err")) setSearch(true);
+  }
   if (rangeEl) rangeEl.addEventListener("change", function () { range = +rangeEl.value; layout(); });
   var fs = $("f-svc"), fe = $("f-err"), fa = $("f-all"), mode = $("mode");
   if (mode) mode.addEventListener("click", function (e) {
@@ -210,8 +238,8 @@
   } catch (e) { /* ignore a bad saved value */ }
   [[rangeEl, "change"], [q, "input"], [fs, "change"], [fe, "change"], [lv, "click"]].forEach(function (p) { if (p[0]) p[0].addEventListener(p[1], save); });
   addEventListener("keydown", function (e) {
-    if (e.key === "/" && q && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) { e.preventDefault(); q.focus(); }
-    if (e.key === "Escape") { if (document.activeElement === q) q.blur(); setOpen(false); }
+    if (e.key === "/" && q && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) { e.preventDefault(); if (fpanel) setSearch(true); else q.focus(); }
+    if (e.key === "Escape") { if (fpanel && !fpanel.hidden) { setSearch(false); return; } if (document.activeElement === q) q.blur(); setOpen(false); }
   });
 
   var panel = $("panel"), pane = $("pane"), handle = $("handle"), KEY = "tv.panelW", MIN = 300, token = 0;
@@ -319,18 +347,18 @@
     host.addEventListener("scroll", function () { nb.hidden = near(); }, { passive: true });
     nb.addEventListener("click", function () { host.scrollTo({ top: host.scrollHeight, behavior: "smooth" }); });
   }
-  // Agent command: a Gateway model turns plain English into the SQL condition the search box takes.
-  var ac = $("agentcmd"), note = $("agentcmd-note");
-  if (ac) ac.addEventListener("submit", function (e) {
-    e.preventDefault();
-    var v = $("agentcmd-q").value.trim(); if (!v) return;
-    note.hidden = false; note.className = "cmdnote muted small"; note.textContent = "Writing the filter...";
-    fetch(ac.getAttribute("data-api"), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ command: v }) })
+  // AI wand: a Gateway model turns the plain English in the filter box into the SQL condition, then runs it.
+  var ai = $("fp-ai"), note = $("agentcmd-note");
+  if (ai) ai.addEventListener("click", function () {
+    var v = q.value.trim(); if (!v) { q.placeholder = "Describe what you want to see, then press the wand"; q.focus(); return; }
+    note.hidden = false; note.className = "cmdnote muted small"; note.textContent = "Writing the filter..."; ai.disabled = true;
+    fetch(ai.getAttribute("data-api"), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ command: v }) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (x) {
+        ai.disabled = false;
         if (!x.ok) { note.className = "cmdnote err small"; note.textContent = x.j.detail || "The filter could not be written."; return; }
-        var u = new URL(location.href); u.searchParams.set("sql", x.j.sql); location.href = u.href;
-      }).catch(function () { note.className = "cmdnote err small"; note.textContent = "The model could not be reached."; });
+        q.value = x.j.sql; runFilter();
+      }).catch(function () { ai.disabled = false; note.className = "cmdnote err small"; note.textContent = "The model could not be reached."; });
   });
   // Filter history: every applied SQL filter, newest first, in this browser. Go back returns to the one before.
   var HK = "olf.livehist:" + location.pathname.replace(/\/$/, ""), cur = new URL(location.href).searchParams.get("sql") || "", fhist = [];
@@ -349,6 +377,32 @@
     clr.addEventListener("click", function () { try { localStorage.removeItem(HK); } catch (e) { /* ignore */ } hl.textContent = ""; });
     hl.appendChild(clr);
   }
+  var rec = $("fp-recent");
+  if (rec && fhist.length) {
+    rec.textContent = "";
+    fhist.forEach(function (h) { var b = document.createElement("button"); b.type = "button"; b.className = "fp-item" + (h === cur ? " on" : ""); var c = document.createElement("code"); c.textContent = h; b.appendChild(c); b.setAttribute("data-sql", h); rec.appendChild(b); });
+  }
+  // Saved filters: kept on the account (olf.live.saved syncs like the other preferences).
+  var SVK = "olf.live.saved", svl = $("fp-saved-list");
+  function savedList() { try { return JSON.parse(localStorage.getItem(SVK) || "[]"); } catch (e) { return []; } }
+  function drawSaved() {
+    if (!svl) return; svl.textContent = ""; var l = savedList();
+    if (!l.length) { var p = document.createElement("p"); p.className = "muted small"; p.textContent = "No saved filters yet."; svl.appendChild(p); return; }
+    l.forEach(function (h, i) {
+      var row = document.createElement("div"); row.className = "fp-row";
+      var b = document.createElement("button"); b.type = "button"; b.className = "fp-item"; b.setAttribute("data-sql", h); var c = document.createElement("code"); c.textContent = h; b.appendChild(c);
+      var x = document.createElement("button"); x.type = "button"; x.className = "iconbtn"; x.setAttribute("aria-label", "Remove saved filter"); x.textContent = "\u00d7";
+      x.addEventListener("click", function () { var a = savedList(); a.splice(i, 1); try { localStorage.setItem(SVK, JSON.stringify(a)); } catch (e) { /* ignore */ } drawSaved(); });
+      row.appendChild(b); row.appendChild(x); svl.appendChild(row);
+    });
+  }
+  var svb = $("fp-save");
+  if (svb) svb.addEventListener("click", function () {
+    var v = q.value.trim(); if (!v) { q.focus(); return; }
+    var a = savedList().filter(function (x) { return x !== v; }); a.unshift(v);
+    try { localStorage.setItem(SVK, JSON.stringify(a.slice(0, 50))); } catch (e) { /* ignore */ } drawSaved();
+  });
+  drawSaved();
   if (tree().hasAttribute("data-poll")) setInterval(function () { if (live && !document.hidden) refresh(); }, 3000);
 })();
 /* tenancy: copy buttons, confirm-before-submit forms, hide the first-run help once rows exist */

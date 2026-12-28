@@ -2,7 +2,7 @@
    so favorites, What's new, log columns, Playground settings and the theme follow the user like in Logfire. */
 (function () {
   var el = document.getElementById("olf-prefs"); if (!el || !window.localStorage) return;
-  var KEYS = ["olf.favs", "olf.news.read", "olf.news.hide", "olf.logcols", "olf.pg.settings", "olf.pgstyle", "olf.theme", "olf.side"];
+  var KEYS = ["olf.favs", "olf.news.read", "olf.news.hide", "olf.logcols", "olf.pg.settings", "olf.pgstyle", "olf.theme", "olf.side", "olf.live.saved"];
   var server; try { server = JSON.parse(el.textContent) || {}; } catch (e) { return; }
   var proto = Storage.prototype, set = proto.setItem, rm = proto.removeItem;
   function push(k, v) {

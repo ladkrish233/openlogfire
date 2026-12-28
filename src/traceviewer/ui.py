@@ -138,6 +138,16 @@ def _env(span) -> str:
     return str(v)[:60] if v else ""
 
 
+def _agents(store, project_id: int) -> list[str]:
+    """Agent names for the Live filter panel's Agent chip."""
+    from . import sqlquery
+    try:
+        r = sqlquery.run(store, project_id, "SELECT DISTINCT replace(span_name, 'invoke_agent ', '') AS a FROM records WHERE kind = 'agent' ORDER BY a LIMIT 30", "7d", 30, internal=True)
+        return [x[0] for x in r["rows"] if x[0]]
+    except sqlquery.QueryError:
+        return []
+
+
 def _envs(groups: list[dict]) -> list[str]:
     return sorted({e for g in groups for e in g["envs"].split("|") if e})
 
@@ -192,7 +202,7 @@ def trace_list(request: Request, theme: str = "", all: int = 1, sql: str = "", n
         m = re.fullmatch(r"token~([A-Za-z0-9_\-]{10,120})", request.cookies.get("olf_flash", ""))
         flash = m.group(1) if m else None
     resp = templates.TemplateResponse(request, "live.html", {
-        "groups": groups, "more": more, "shown_n": n, "services": _services(groups), "envs": _envs(groups), "theme": _theme(theme), "embed": False, "range": "86400" if sql else "3600", "poll": True,
+        "groups": groups, "more": more, "shown_n": n, "services": _services(groups), "agents": _agents(store, scope.project_id), "envs": _envs(groups), "theme": _theme(theme), "embed": False, "range": "86400" if sql else "3600", "poll": True,
         "title": "Live", "expand": False, "show_all": bool(all), "facets": request.query_params, "first_run": first_run, "flash_token": flash, "sql": sql, "sql_error": sql_error,
         "endpoint": f"{request.url.scheme}://{request.url.hostname}:{get_auth(request).config.otlp_port}"})
     if flash:

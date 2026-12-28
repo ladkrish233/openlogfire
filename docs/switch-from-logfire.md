@@ -15,7 +15,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318        # or https://your-host:
 OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<write token>"   # the space must be %20
 ```
 
-Local mode needs no token. Agents, model calls and tool calls appear under Live, Agents and LLMs. Metrics and logs the SDK also sends are accepted and dropped (traces only).
+Local mode needs no token. Agents, model calls and tool calls appear under Live, Agents and LLMs; metrics and logs the SDK sends appear under Metrics and Logs. The top bar's **Add data** page has the same steps for other languages and frameworks.
 
 ## Attach a saved prompt to a request
 

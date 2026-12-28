@@ -158,7 +158,7 @@ document.addEventListener("submit", function (e) {
   var here = rel(location.pathname); if (here && here !== "/") { var vs = load(VKEY, {}), top = "/" + here.split("/")[1].split("?")[0]; vs[top] = (vs[top] || 0) + 1; store(VKEY, vs); }
   var links = {};  // rel path -> the item in its group
   document.querySelectorAll(".navs .ngrp a.nl").forEach(function (a) { var r = rel(a.getAttribute("href")); if (r && !links[r]) links[r] = a; });
-  var list = load(KEY, null) || ["/agents"];
+  var list = load(KEY, null) || ["/agents", "/services"];
   function star(a, r) {
     var w = document.createElement("span"); w.className = "nlw"; if (a.parentNode) a.parentNode.insertBefore(w, a); w.appendChild(a);
     var b = document.createElement("button"); b.type = "button"; b.className = "favstar"; b.setAttribute("data-fav", r);

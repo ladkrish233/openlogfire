@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from .auth import current_user, get_auth
 
-KEYS = ("olf.favs", "olf.news.read", "olf.news.hide", "olf.logcols", "olf.pg.settings", "olf.pgstyle", "olf.theme", "olf.side")
+KEYS = ("olf.favs", "olf.news.read", "olf.news.hide", "olf.logcols", "olf.pg.settings", "olf.pgstyle", "olf.theme", "olf.side", "olf.live.saved")
 MAX_VALUE = 20_000
 router = APIRouter()
 

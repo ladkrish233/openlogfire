@@ -663,5 +663,5 @@ def test_live_agent_command_writes_a_checked_condition(srv, monkeypatch):
     assert srv.m.post(url, json={"command": "x"}).status_code == 422
     assert srv.v.post(url, json={"command": "x"}).status_code == 403  # viewers cannot spend tokens
     page = srv.m.get("/o/acme/p/app/").text
-    for part in ('id="agentcmd"', "Shift timeline back", "Shift timeline forward", "View history", "Scroll to newest"):
+    for part in ('id="fp-ai"', 'Write a filter', 'data-tab="saved"', "Shift timeline back", "Shift timeline forward", "View history", "Scroll to newest"):
         assert part in page

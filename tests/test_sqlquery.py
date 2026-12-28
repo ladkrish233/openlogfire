@@ -244,7 +244,7 @@ def test_live_filters_traces_with_an_sql_condition(srv):
     base = "/o/acme/p/app/"
     assert a.get(base).text.count('<section class="grp"') == 4  # Live shows every trace, like Logfire (agent runs are one click away on Agents)
     only_err = a.get(base, params={"sql": "is_exception = 1"}).text
-    assert only_err.count('<section class="grp"') == 1 and "Clear filter" in only_err and 'value="is_exception = 1"' in only_err
+    assert only_err.count('<section class="grp"') == 1 and "Clear filter" in only_err and '>is_exception = 1</textarea>' in only_err
     assert a.get(base, params={"sql": "span_name LIKE 'chat%' AND model = 'gpt-4o'"}).text.count('<section class="grp"') == 3
     assert a.get(base, params={"sql": "span_name = 'nothing matches'"}).text.count('<section class="grp"') == 0
     assert "theirs" not in a.get(base, params={"sql": "1 = 1"}).text  # another project's data is not reachable

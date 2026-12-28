@@ -44,7 +44,7 @@ class Scheduler:
                            ("alerts", lambda: alerts.evaluate(self.store, now)), ("deliveries", lambda: alerts.process_deliveries(self.store, now)),
                            ("evals", lambda: self.sweep_evals(now)),
                            ("gateway health", lambda: gateway.sweep_health(self.store, now)),
-                           ("api probes", lambda: infra.sweep_probes(self.store, now)), ("docker", lambda: infra.sweep_docker(self.store, now)), ("slos", lambda: slos.sweep(self.store, now)), ("issues", lambda: issues.sweep(self.store, now))):
+                           ("docker", lambda: infra.sweep_docker(self.store, now)), ("slos", lambda: slos.sweep(self.store, now)), ("issues", lambda: issues.sweep(self.store, now))):
             try:
                 step()
             except Exception:

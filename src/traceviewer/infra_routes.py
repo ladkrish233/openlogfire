@@ -1,5 +1,4 @@
-"""Infrastructure page: Docker container health, Docker security findings and API health probes. Docker data is host-wide, so only
-admins see it; probes belong to the project (anyone with read access sees them, admins change them)."""
+"""The Docker page (container health and resource use; host-wide, so admins only) and SLOs."""
 
 from __future__ import annotations
 
@@ -14,19 +13,14 @@ from .tenancy import role_at_least
 from .ui import _theme, templates
 
 router = APIRouter()
-TABS = ("containers", "security", "api")
-
-
-def _go(scope: Scope, tab: str) -> RedirectResponse:
-    return RedirectResponse(f"{scope.base}/infrastructure{scope.tq}{'&' if scope.tq else '?'}tab={tab}", 303)
 
 
 @router.get("/infrastructure", response_class=HTMLResponse)
-def infrastructure(request: Request, tab: str = "containers", theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
-    tab = tab if tab in TABS else "containers"
+def infrastructure(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    tab = "containers"  # Logfire's Docker page has no tabs
     admin = role_at_least(scope.role, "admin")
     boxes, found, docker_error = [], [], None
-    if admin and tab in ("containers", "security"):
+    if admin:
         try:
             raw = dockerwatch.inspect_all()
             boxes, found = dockerwatch.statuses(raw), dockerwatch.findings(raw)
@@ -34,7 +28,7 @@ def infrastructure(request: Request, tab: str = "containers", theme: str = "", s
             docker_error = str(e)
     return templates.TemplateResponse(request, "infrastructure.html", {
         "theme": _theme(theme), "tab": tab, "can_admin": admin, "boxes": boxes, "found": found, "docker_error": docker_error,
-        "probes": infra.list_probes(store, scope.project_id), "alert_project": infra.alert_project(store) is not None})
+        "alert_project": infra.alert_project(store) is not None})
 
 
 @router.get("/api/infra/stats")
@@ -46,37 +40,6 @@ def container_stats(scope: Scope = Depends(resolve_scope)) -> dict:
         return dockerwatch.stats_all(ids)
     except dockerwatch.DockerError as e:
         raise HTTPException(503, str(e)) from None
-
-
-@router.post("/infrastructure/probes")
-async def add_probe(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
-    need(scope, "admin")
-    d = await read_form(request)
-    try:
-        infra.create_probe(store, scope.project_id, d)
-    except infra.InfraError as e:
-        raise HTTPException(e.status, str(e)) from None
-    return _go(scope, "api")
-
-
-@router.post("/infrastructure/probes/{probe_id}/check")
-async def check_probe(request: Request, probe_id: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
-    need(scope, "admin")
-    await read_form(request)
-    p = infra.get_probe(store, scope.project_id, probe_id)
-    if p is None:
-        raise HTTPException(404, "probe not found")
-    infra.run_probe(store, p)
-    return _go(scope, "api")
-
-
-@router.post("/infrastructure/probes/{probe_id}/delete")
-async def remove_probe(request: Request, probe_id: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
-    need(scope, "admin")
-    await read_form(request)
-    if not infra.delete_probe(store, scope.project_id, probe_id):
-        raise HTTPException(404, "probe not found")
-    return _go(scope, "api")
 
 
 @router.get("/slos", response_class=HTMLResponse)

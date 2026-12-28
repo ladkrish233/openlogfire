@@ -33,53 +33,6 @@ def deliveries(store, event=None):
         return [r[0] for r in c.execute("SELECT event FROM webhook_deliveries ORDER BY id")]
 
 
-@pytest.mark.parametrize("b", [{}, {"name": "x", "url": "ftp://a"}, {"name": "x", "url": "http://u:p@a/"}, {"name": "x", "url": "http://a/", "expect_status": "999"},
-                               {"name": "x", "url": "http://a/", "interval_s": "5"}, {"name": "x" * 101, "url": "http://a/"}, {"name": "x", "url": "http://a/", "interval_s": "abc"}])
-def test_bad_probes_are_refused(store, b):
-    with pytest.raises(infra.InfraError):
-        infra.create_probe(store, 1, b)
-
-
-def test_probe_crud_uniqueness_and_project_scope(store):
-    p = infra.create_probe(store, 1, {"name": "api", "url": "http://a/health"})
-    assert p["expect_status"] == 200 and p["interval_s"] == 60
-    with pytest.raises(infra.InfraError, match="already"):
-        infra.create_probe(store, 1, {"name": "api", "url": "http://a/"})
-    assert infra.create_probe(store, 2, {"name": "api", "url": "http://a/"})["id"] != p["id"]
-    assert infra.get_probe(store, 2, p["id"]) is None and infra.delete_probe(store, 2, p["id"]) is False
-    assert infra.delete_probe(store, 1, p["id"]) is True
-
-
-def test_probe_alerts_after_two_failures_once_and_on_recovery(store, monkeypatch):
-    hooks(store)
-    p = infra.create_probe(store, 1, {"name": "api", "url": "http://a/health"})
-    result = {"v": (500, b"")}
-
-    def fake(url, **kw):
-        if isinstance(result["v"], Exception):
-            raise result["v"]
-        return result["v"]
-    monkeypatch.setattr(netguard, "request", fake)
-    cur = lambda: infra.get_probe(store, 1, p["id"])
-    assert infra.run_probe(store, cur(), 1000)["error"] == "expected HTTP 200, got 500" and deliveries(store) == []  # one failure: no alert yet
-    infra.run_probe(store, cur(), 1060)
-    assert deliveries(store) == ["probe.down"]
-    infra.run_probe(store, cur(), 1120)
-    assert deliveries(store) == ["probe.down"]  # cooldown: no repeat
-    result["v"] = (200, b"ok")
-    assert infra.run_probe(store, cur(), 1180)["ok"] and deliveries(store) == ["probe.down", "probe.recovered"]
-    assert cur()["fails"] == 0 and cur()["last_ok"] == 1
-    for exc, msg in ((netguard.Blocked("no"), "blocked"), (OSError("x"), "could not connect")):
-        result["v"] = exc
-        assert msg in infra.run_probe(store, cur(), 2000)["error"]
-
-
-def test_sweep_runs_only_due_probes(store, monkeypatch):
-    monkeypatch.setattr(netguard, "request", lambda *a, **k: (200, b""))
-    infra.create_probe(store, 1, {"name": "a", "url": "http://a/", "interval_s": "60"})
-    assert infra.sweep_probes(store, 1000) == 1 and infra.sweep_probes(store, 1030) == 0 and infra.sweep_probes(store, 1061) == 1
-
-
 def test_docker_sweep_alerts_high_findings_once_a_day(store, monkeypatch):
     with store.catalog() as c:
         org, proj, pid = c.execute("SELECT o.slug, p.slug, p.id FROM projects p JOIN organizations o ON o.id = p.org_id LIMIT 1").fetchone()
@@ -116,35 +69,21 @@ def form(world, c, name, target):
     return c.post(f"{A}/infrastructure/probes", data={"csrf": tok, "name": name, "url": target})
 
 
-def test_page_roles_and_probe_forms(world, monkeypatch):
+def test_docker_page_roles_and_no_extra_tabs(world, monkeypatch):
+    """Logfire's Docker page has no tabs: the old Security and API health views are gone (the tab is ignored)."""
     monkeypatch.setenv(dockerwatch.SOCKET, "/no/such.sock")
-    monkeypatch.setattr(netguard, "request", lambda *a, **k: (200, b""))
-    page = world.a.get(f"{A}/infrastructure?tab=containers").text
-    assert "Docker is not connected" in page and "OPENLOGFIRE_DOCKER_SOCKET" in page
-    assert "Admins only" in world.v.get(f"{A}/infrastructure?tab=security").text
-    assert "No probes yet" in world.v.get(f"{A}/infrastructure?tab=api").text and "New API probe" not in world.v.get(f"{A}/infrastructure?tab=api").text
-    assert world.a.get(f"{A}/infrastructure?tab=bogus").status_code == 200
-    r = form(world, world.a, "<b>cap</b>", "http://127.0.0.1:8000/health")
-    assert r.status_code in (200, 303)
-    page = world.v.get(f"{A}/infrastructure?tab=api").text
-    assert "&lt;b&gt;cap&lt;/b&gt;" in page and "<b>cap</b>" not in page and "pending" in page
-    assert form(world, world.a, "x", "ftp://x").status_code == 422
-    assert form(world, world.m, "y", "http://y/").status_code == 403
-    pid = infra.list_probes(world.store, world.pid)[0]["id"]
-    assert world.post(world.a, f"{A}/infrastructure/probes/{pid}/check", f"{A}/infrastructure?tab=api").status_code in (200, 303)
-    assert "up" in world.v.get(f"{A}/infrastructure?tab=api").text
-    assert world.post(world.a, f"{A}/infrastructure/probes/999/check", f"{A}/infrastructure?tab=api").status_code == 404
-    assert world.post(world.a, f"{A}/infrastructure/probes/999/delete", f"{A}/infrastructure?tab=api").status_code == 404
-    assert world.post(world.a, f"{A}/infrastructure/probes/{pid}/delete", f"{A}/infrastructure?tab=api").status_code in (200, 303)
+    page = world.a.get(f"{A}/infrastructure").text
+    assert "Docker is not connected" in page and "OPENLOGFIRE_DOCKER_SOCKET" in page and "API health" not in page and "New API probe" not in page
+    assert "Admins only" in world.v.get(f"{A}/infrastructure").text
+    assert "Docker is not connected" in world.a.get(f"{A}/infrastructure?tab=api").text
+    assert world.post(world.a, f"{A}/infrastructure/probes", f"{A}/infrastructure", name="x").status_code in (404, 405)
 
 
 def test_page_lists_containers_and_findings(world, monkeypatch):
     bad = [{"Name": "/db", "Id": "x" * 64, "Mounts": [], "RestartCount": 0, "Config": {"Image": "pg:16", "User": "1"},
             "State": {"Status": "running", "Running": True, "Health": {"Status": "healthy"}}, "HostConfig": {"Privileged": True, "Memory": 1}, "NetworkSettings": {"Ports": {}}}]
     monkeypatch.setattr(dockerwatch, "inspect_all", lambda: bad)
-    assert "db" in world.a.get(f"{A}/infrastructure?tab=containers").text
-    sec = world.a.get(f"{A}/infrastructure?tab=security").text
-    assert "critical" in sec and "privileged" in sec and "OPENLOGFIRE_DOCKER_ALERT_PROJECT" in sec
+    assert "db" in world.a.get(f"{A}/infrastructure").text
 
 
 def test_stats_api_is_admin_only_and_reports_docker_errors(world, monkeypatch):

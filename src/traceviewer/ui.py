@@ -353,9 +353,10 @@ def dashboard_page(request: Request, range: str = "24h", theme: str = "", store:
     return templates.TemplateResponse(request, "dashboard.html", {"d": d, "theme": _theme(theme)})
 
 
-@router.get("/users", response_class=HTMLResponse)
-def users_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
-    return templates.TemplateResponse(request, "users.html", {"users": store.list_users(scope.project_id), "theme": _theme(theme)})
+@router.get("/users")
+def users_page(scope: Scope = Depends(ui_scope)):
+    """Logfire has no Users page: the Live view's user filter (and /api/users) cover it."""
+    return RedirectResponse(f"{scope.base}/{scope.tq}", 303)
 
 
 @router.get("/traces/{trace_id}", response_class=HTMLResponse)

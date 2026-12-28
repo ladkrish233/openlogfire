@@ -136,9 +136,8 @@ def test_api_users_and_filters(world):
 
 
 def test_users_page_and_filtered_live_page(world):
-    html = world.a.get("/o/acme/p/alpha/users").text
-    assert "ann" in html and "zed" not in html
-    assert "/o/acme/p/alpha/?all=1&amp;user=ann" in html
+    r = world.a.get("/o/acme/p/alpha/users", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/o/acme/p/alpha/"  # no Users page in Logfire: Live's user filter
     live = world.a.get("/o/acme/p/alpha/?all=1&user=ann").text
     assert 's1' in live and 'name="user" value="ann"' in live
     assert "s1" not in world.a.get("/o/acme/p/alpha/?all=1&user=zed").text
@@ -150,7 +149,7 @@ def test_users_isolation_and_empty_state(world):
     assert world.a.get("/o/bravo/p/beta/api/users").status_code == 404
     assert "zed" not in world.a.get("/o/acme/p/alpha/api/users").text
     empty = world.project("acme", "empty")
-    assert empty and "No users yet" in world.a.get("/o/acme/p/empty/users").text
+    assert empty
     assert world.a.get("/o/acme/p/empty/api/users").json() == []
 
 

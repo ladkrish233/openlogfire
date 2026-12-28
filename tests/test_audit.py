@@ -84,17 +84,19 @@ def test_gateway_and_alert_changes_carry_the_project_and_no_keys(srv):
     assert srv.m.post(f"{api}/gateway/limits", json={"rpm": 1}).status_code == 403 and len(events(srv)) == 8  # forbidden: not recorded
 
 
-def test_audit_page_permissions_filter_and_escaping(srv):
+def test_audit_events_api_permissions_and_filter(srv):
+    """No Audit log page (Logfire has none): events stay recorded and admins read them as JSON."""
     srv.post(srv.o, "/o/acme/settings/projects", "/account", name="audited project")
     srv.a.post("/o/acme/p/alpha/api/gateway/limits", json={"rpm": 2})
-    page = srv.a.get("/o/acme/settings/audit")
-    assert page.status_code == 200 and "project.create" in page.text and "gateway.limits" in page.text and "owner@a.test" in page.text and 'aria-label="Settings"' in page.text
-    assert srv.m.get("/o/acme/settings/audit").status_code == 403 and srv.v.get("/o/acme/settings/audit").status_code == 403 and srv.b.get("/o/acme/settings/audit").status_code == 404
-    only = srv.a.get("/o/acme/settings/audit", params={"action": "gateway"}).text
+    ev = srv.a.get("/o/acme/api/audit").json()["events"]
+    acts = {e["action"] for e in ev}
+    assert {"project.create", "gateway.limits"} <= acts and any(e.get("actor_email") == "owner@a.test" or "owner@a.test" in str(e) for e in ev)
+    assert srv.m.get("/o/acme/api/audit").status_code == 403 and srv.v.get("/o/acme/api/audit").status_code == 403 and srv.b.get("/o/acme/api/audit").status_code == 404
+    only = {e["action"] for e in srv.a.get("/o/acme/api/audit", params={"action": "gateway"}).json()["events"]}
     assert "gateway.limits" in only and "project.create" not in only
-    assert "No events" in srv.a.get("/o/acme/settings/audit", params={"action": "nothing%_"}).text  # wildcard characters are literal
-    assert srv.client().get("/o/acme/settings/audit").status_code in (303, 401)
-    assert "Audit log" not in srv.a.get("/o/acme/settings/roles").text  # off the menu (only Logfire's pages are listed); the URL still works
+    assert srv.a.get("/o/acme/api/audit", params={"action": "nothing%_"}).json()["events"] == []  # wildcard characters are literal
+    assert srv.a.get("/o/acme/settings/audit", follow_redirects=False).status_code == 303
+    assert "Audit log" not in srv.a.get("/o/acme/settings/roles").text
 
 
 def test_a_failing_audit_never_breaks_the_request(srv, monkeypatch):

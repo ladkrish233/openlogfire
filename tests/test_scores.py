@@ -214,7 +214,7 @@ def test_ui_thumbs_need_csrf_and_role(world):
     world.post(world.a, url, page, thumb="down", span_id=sid(2))
     assert {x["value"] for x in world.store.list_scores(world.pa, T(1))} == {0.0, 1.0}  # span-level vote is separate
     # viewer: forbidden (even with a valid CSRF token taken from any page)
-    assert world.post(world.v, url, f"{A}/users", thumb="up").status_code == 403
+    assert world.post(world.v, url, f"{A}/datasets", thumb="up").status_code == 403
     assert 'name="thumb"' not in world.v.get(page).text
 
 

@@ -1,9 +1,0 @@
-{% extends "base.html" %}{% block title %}Audit log - {{ org.org_name }}{% endblock %}
-{% block body %}<section class="pane">
-<div class="phead"><div><h1>Audit log</h1><p class="sub">Who changed what in this organization. Bodies are never recorded, so keys and passwords cannot appear here.</p></div>
-<form method="get" class="filters" action="/o/{{ org.org_slug }}/settings/audit"><input type="search" name="action" value="{{ action }}" placeholder="Filter, e.g. member or gateway" aria-label="Filter by action"><button type="submit">Filter</button></form></div>
-<div class="card tbl"><table class="grid"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Address</th></tr></thead><tbody>
-{% for e in events %}<tr><td>{{ (e.ts * 1000000000)|when }}</td><td>{{ e.actor or '-' }}</td><td class="mono">{{ e.action }}</td><td class="mono">{{ e.target or '' }}</td><td class="mono">{{ e.ip or '' }}</td></tr>
-{% else %}<tr><td colspan="5" class="empty-row">No events{% if action %} matching "{{ action }}"{% endif %} yet. Changes to members, tokens, projects, SSO, providers, limits and alerts are recorded here.</td></tr>{% endfor %}</tbody></table></div>
-<p class="muted small">The newest 300 events are shown, and events are kept for a year. The address is the connection's peer: behind a reverse proxy it is the proxy.</p>
-</section>{% endblock %}

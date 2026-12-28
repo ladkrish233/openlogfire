@@ -281,38 +281,6 @@ def _human_bytes(n: int) -> str:
     return f"{v:.1f} TiB"
 
 
-def _retention_ctx(a: Auth, org: OrgCtx, slug: str | None, request: Request) -> dict:
-    ps = a.accounts.projects(org.org_id)
-    proj = next((p for p in ps if p["slug"] == slug), None) if slug else (ps[0] if ps else None)
-    if slug and proj is None:
-        raise HTTPException(404, "not found")
-    info = None
-    if proj:
-        from .api import get_store_for
-
-        store = get_store_for(request.app)
-        parts = store.partitions(proj["id"])
-        days, error_days, max_bytes = store.project_retention(proj["id"])
-        info = {"shards": len(parts), "used": _human_bytes(sum(p["bytes"] for p in parts)),
-                "days": f"{days} days" if days else None,
-                "error_days": f"{error_days} days" if error_days else None,
-                "max_bytes": _human_bytes(max_bytes) if max_bytes else None}
-    cfg = a.config
-    return {"projects": [dict(p) for p in ps], "project": dict(proj) if proj else None, "info": info,
-            "defaults": {"days": f"{cfg.retention_days} days" if cfg.retention_days else None,
-                         "error_days": f"{cfg.retention_error_days} days" if cfg.retention_error_days else None,
-                         "max_bytes": _human_bytes(cfg.max_bytes) if cfg.max_bytes else None},
-            "defaults_raw": {"days": cfg.retention_days, "error_days": cfg.retention_error_days, "max_bytes": cfg.max_bytes},
-            "flash": pop_flash(request)}
-
-
-@router.get("/o/{org}/settings/retention", response_class=HTMLResponse)
-def retention_page(request: Request, project: str | None = None, org: OrgCtx = Depends(resolve_org)):
-    # readable by any member (like the projects page), and it works in local mode too
-    a = get_auth(request)
-    return _settings(request, org, "retention", _retention_ctx(a, org, project, request))
-
-
 def _retention_values(data: dict[str, str]) -> tuple[int | None, int | None, int | None]:
     """Form values -> (days, error_days, max_bytes); a blank field means 'server default'."""
     out = []
@@ -331,22 +299,15 @@ def _retention_values(data: dict[str, str]) -> tuple[int | None, int | None, int
     return tuple(out)
 
 
-@router.post("/o/{org}/settings/retention")
-async def retention_save(request: Request, org: OrgCtx = Depends(resolve_org)):
+@router.get("/o/{org}/settings/retention")
+def retention_page(request: Request, project: str | None = None, org: OrgCtx = Depends(resolve_org)):
+    """Retention lives in each project's settings (General), as in Logfire."""
     a = get_auth(request)
-    need(org, "admin")
-    data = await read_form(request)
-    p = a.accounts.project(org.org_id, data.get("project", ""))
-    if p is None:
+    ps = a.accounts.projects(org.org_id)
+    proj = next((p for p in ps if p["slug"] == project), None) if project else (ps[0] if ps else None)
+    if project and proj is None:
         raise HTTPException(404, "not found")
-    try:
-        days, error_days, max_bytes = _retention_values(data)
-    except Conflict as e:
-        return _settings(request, org, "retention", _retention_ctx(a, org, p["slug"], request), str(e), 400)
-    from .api import get_store_for
-
-    get_store_for(request.app).set_project_retention(p["id"], days, error_days, max_bytes)
-    return _go(request, f"/o/{org.org_slug}/settings/retention?project={quote(p['slug'])}")
+    return RedirectResponse(f"/o/{org.org_slug}/p/{proj['slug']}/settings/general" if proj else f"/o/{org.org_slug}/settings/projects", 303)
 
 
 def _members_ctx(a: Auth, org: OrgCtx, request: Request) -> dict:
@@ -472,16 +433,18 @@ async def organization_delete(request: Request, org: OrgCtx = Depends(resolve_or
 
 
 # -- audit log and roles reference ---------------------------------------------------------------------------
-@router.get("/o/{org}/settings/audit", response_class=HTMLResponse)
-def audit_page(request: Request, action: str = "", org: OrgCtx = Depends(resolve_org)):
+@router.get("/o/{org}/settings/audit")
+def audit_page(org: OrgCtx = Depends(resolve_org)):
+    """Logfire has no Audit log page; the events are still recorded and admins read them at /o/<org>/api/audit."""
+    return RedirectResponse(f"/o/{org.org_slug}/settings", status_code=303)
+
+
+@router.get("/o/{org}/api/audit")
+def audit_api(request: Request, action: str = "", limit: int = 300, org: OrgCtx = Depends(resolve_org)):
     need(org, "admin")
     from . import audit
     from .api import get_store_for
-
-    a = get_auth(request)
-    events = audit.recent(get_store_for(request.app), org.org_id, 300, action[:40])
-    return _page(request, "audit.html", {"section": "audit", "org": org, "can_admin": True, "is_owner": org.role == "owner", "local": a.local, "base": "", "tq": "",
-                                         "events": events, "action": action[:40], "title": "Audit log", "error": None})
+    return {"events": audit.recent(get_store_for(request.app), org.org_id, max(1, min(limit, 1000)), action[:40])}
 
 
 @router.get("/o/{org}/settings/roles", response_class=HTMLResponse)

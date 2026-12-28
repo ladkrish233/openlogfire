@@ -261,8 +261,8 @@ def test_ui_pages_forms_csrf_and_roles(world):
     # viewer: read-only fields, no Save button, cannot post
     vh = world.v.get(f"{A}/datasets/{dsid}").text
     assert "readonly" in vh and ">Save<" not in vh
-    assert world.post(world.v, edit, f"{A}/users", input="x", expected_output="y").status_code == 403
-    assert world.post(world.v, f"{A}/datasets", f"{A}/users", name="nope").status_code == 403
+    assert world.post(world.v, edit, f"{A}/datasets", input="x", expected_output="y").status_code == 403
+    assert world.post(world.v, f"{A}/datasets", f"{A}/datasets", name="nope").status_code == 403
     # delete item, then dataset (admin only)
     assert world.post(world.m, f"{A}/datasets/{dsid}/items/{item['id']}/delete", f"{A}/datasets/{dsid}").status_code == 303
     assert world.post(world.m, f"{A}/datasets/{dsid}/delete", f"{A}/datasets/{dsid}").status_code == 403
@@ -273,7 +273,7 @@ def test_ui_pages_forms_csrf_and_roles(world):
 def test_ui_idor(world):
     ds = datasets.create(world.store, world.pb, "secret")
     it = datasets.add_item(world.store, world.pb, ds["id"], input="classified")
-    page = f"{A}/users"
+    page = f"{A}/datasets"
     assert world.a.get(f"{B}/datasets").status_code == 404
     assert world.a.get(f"{A}/datasets/{ds['id']}").status_code == 404
     assert world.post(world.a, f"{A}/datasets/{ds['id']}/items/{it['id']}/edit", page, input="pwn", expected_output="").status_code == 404

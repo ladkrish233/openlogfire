@@ -101,8 +101,12 @@ def settings_page(request: Request, section: str, theme: str = "", store: Store 
     a = get_auth(request)
     ctx = {"theme": _theme(theme), "psection": section, "local": a.local, "can_admin": role_at_least(scope.role, "admin"), "error": request.query_params.get("error")}
     if section == "general":
+        from .admin import _human_bytes
         days, err_days, max_bytes = store.project_retention(scope.project_id)
-        ctx.update(days=days, err_days=err_days, max_bytes=max_bytes, traces=len(store.list_traces(scope.project_id, None, 1)) > 0)
+        parts, cfg = store.partitions(scope.project_id), a.config
+        ctx.update(days=days, err_days=err_days, max_bytes=max_bytes, traces=len(store.list_traces(scope.project_id, None, 1)) > 0,
+                   shards=len(parts), used=_human_bytes(sum(x["bytes"] for x in parts)), max_h=_human_bytes(max_bytes) if max_bytes else None,
+                   defaults={"days": cfg.retention_days, "error_days": cfg.retention_error_days, "max_bytes": _human_bytes(cfg.max_bytes) if cfg.max_bytes else None})
     elif section == "members":
         ctx["members"] = [] if a.local else [dict(m) for m in a.accounts.members(scope.org_id)]
     elif section == "security":
@@ -132,6 +136,8 @@ async def save_retention(request: Request, store: Store = Depends(get_store), sc
         days, error_days, max_bytes = _retention_values(d)
     except Conflict as e:
         return RedirectResponse(f"{scope.base}/settings/general{scope.tq}{'&' if scope.tq else '?'}error={quote(str(e))}", 303)
+    from .api import get_store_for
+    store = get_store_for(request.app)  # the same store the retention sweep reads
     store.set_project_retention(scope.project_id, days, error_days, max_bytes)
     return RedirectResponse(f"{scope.base}/settings/general{scope.tq}", 303)
 

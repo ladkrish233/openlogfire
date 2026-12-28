@@ -21,9 +21,10 @@
 {% if psection == 'general' %}
 <h1>General</h1>
 <div class="tcard pcard"><dl class="kv"><dt>Project</dt><dd>{{ scope.project_name }}</dd><dt>Slug</dt><dd class="mono">{{ scope.project_slug }}</dd><dt>Organization</dt><dd>{{ scope.org_name }}</dd>
-<dt>Keeps data</dt><dd>{% if days %}{{ days }} days{% if err_days %} (errors {{ err_days }} days){% endif %}{% else %}the server default{% endif %}{% if max_bytes %}, up to {{ (max_bytes / 1e9)|round(1) }} GB{% endif %}</dd>
+<dt>Keeps data</dt><dd>{% if days %}{{ days }} days{% else %}server default ({{ defaults.days ~ ' days' if defaults.days else 'forever' }}){% endif %}{% if err_days %}, error traces {{ err_days }} days{% endif %}{% if max_h %}, up to {{ max_h }}{% elif defaults.max_bytes %}, up to {{ defaults.max_bytes }} (default){% endif %}</dd>
+<dt>Storage in use</dt><dd>{{ used }} in {{ shards }} shard{{ '' if shards == 1 else 's' }}</dd>
 <dt>Data</dt><dd>{{ 'Receiving traces' if traces else 'No traces yet' }} &middot; <a href="{{ base }}/settings/setup{{ tq }}">Add data</a></dd></dl></div>
-{% if can_admin %}<h2>Data retention</h2><p class="adesc">How long this project keeps data. Leave a field blank for the server default.</p>
+{% if can_admin %}<h2>Data retention</h2><p class="adesc">How long this project keeps data. Leave a field blank for the server default (RETENTION_DAYS, RETENTION_ERROR_DAYS, MAX_BYTES). Cleanup runs hourly: whole old shards are dropped first, then the oldest traces are trimmed to fit a size cap.</p>
 <form method="post" action="{{ base }}/settings/general/retention{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
 <label>Days<input name="days" inputmode="numeric" value="{{ days or '' }}" placeholder="default"></label><label>Error traces, days<input name="error_days" inputmode="numeric" value="{{ err_days or '' }}" placeholder="same"></label>
 <label>Size cap, bytes<input name="max_bytes" inputmode="numeric" value="{{ max_bytes or '' }}" placeholder="none"></label><button class="primary" type="submit">Save</button></form>

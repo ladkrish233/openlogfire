@@ -577,41 +577,36 @@ def test_retention_api_session_write_needs_csrf(world):
 # -- retention settings page (issue #27 step A) -------------------------------------------------------------
 
 def test_retention_settings_page_server(srv):
+    """Retention lives in Project settings > General (as in Logfire); the old org page redirects there."""
     _roles_world(srv)
     pid = srv.acc.project(srv.acc.org_by_slug("acme")["id"], "alpha")["id"]
-    # viewers can read the page but not save
+    base = "/o/acme/p/alpha/settings/general"
     c = srv.login("viewer@a.test")
-    assert c.get("/o/acme/settings/retention").status_code == 200
+    assert c.get("/o/acme/settings/retention?project=alpha").headers["location"] == base
+    assert c.get("/o/acme/settings/retention?project=nope").status_code == 404
     tok = csrf_of(c.get("/account").text)
-    assert c.post("/o/acme/settings/retention", data={"csrf": tok, "project": "alpha", "days": "7"}).status_code == 403
-    # admins and owners can
+    assert c.post(base + "/retention", data={"csrf": tok, "days": "7"}).status_code == 403  # viewers read, admins save
     c = srv.login("admin@a.test")
     tok = csrf_of(c.get("/account").text)
-    r = c.post("/o/acme/settings/retention", data={"csrf": tok, "project": "alpha", "days": "7", "error_days": "30", "max_bytes": "2048"})
-    assert r.status_code == 303 and r.headers["location"] == "/o/acme/settings/retention?project=alpha"
+    r = c.post(base + "/retention", data={"csrf": tok, "days": "7", "error_days": "30", "max_bytes": "2048"})
+    assert r.status_code == 303 and r.headers["location"] == base
     assert srv.store.project_retention(pid) == (7, 30, 2048)
-    # the page shows the saved values and the storage in use
-    page = c.get("/o/acme/settings/retention?project=alpha").text
-    assert "7 days" in page and "30 days" in page and "2.0 KiB" in page and "shard" in page
-    # bad values come back on the page, nothing is written
-    r = c.post("/o/acme/settings/retention", data={"csrf": tok, "project": "alpha", "days": "0"})
-    assert r.status_code == 400 and "at least 1" in r.text
-    assert srv.store.project_retention(pid) == (7, 30, 2048)
-    # an unknown project is a 404, like the other settings pages
-    assert c.get("/o/acme/settings/retention?project=nope").status_code == 404
+    page = c.get(base).text
+    assert "7 days" in page and "error traces 30 days" in page and "2.0 KiB" in page and "shard" in page
+    r = c.post(base + "/retention", data={"csrf": tok, "days": "0"})
+    assert "at+least+1" in r.headers["location"] or "at%20least%201" in r.headers["location"]
+    assert srv.store.project_retention(pid) == (7, 30, 2048)  # nothing written
 
 
 def test_retention_settings_page_local_mode(local):
-    # retention works in local mode too, like the projects page
     local.ingest(None, otlp(trace=1), headers={"X-OpenLogfire-Project": "My Agent"})
     c = local.client()
-    page = c.get("/o/local/settings/retention")
-    assert page.status_code == 200 and "my-agent" in page.text  # local projects are named by their slug
-    r = local.post(c, "/o/local/settings/retention", "/o/local/settings/retention", project="my-agent", days="7", max_bytes="2048")
+    assert c.get("/o/local/settings/retention?project=my-agent").headers["location"] == "/o/local/p/my-agent/settings/general"
+    r = local.post(c, "/o/local/p/my-agent/settings/general/retention", "/o/local/p/my-agent/settings/general", days="7", max_bytes="2048")
     assert r.status_code == 303
     p = local.acc.project(local.acc.org_by_slug("local")["id"], "my-agent")
     assert local.store.project_retention(p["id"]) == (7, None, 2048)
-    assert "7 days" in c.get("/o/local/settings/retention?project=my-agent").text
+    assert "7 days" in c.get("/o/local/p/my-agent/settings/general").text
 
 
 # -- local mode --------------------------------------------------------------------------------------------------

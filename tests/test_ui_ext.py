@@ -592,6 +592,26 @@ def test_fleet_policies_templates_publish_config_url_and_flows(srv):
     assert form(srv, srv.a, f"{base}/fleet/policies/{pid}/delete").status_code == 303 and c.get(f"/v1/fleet/config/{p['token']}").status_code == 404
 
 
+def test_fleet_policy_import_from_collector_yaml(srv):
+    """Import: a pasted Collector config becomes a draft policy with each component's settings and the signals its pipelines
+    use; a component outside the catalog is refused with the reason, keeping the pasted text."""
+    from traceviewer import fleet_policies as fp
+    base = "/o/acme/p/app"
+    y = ("receivers:\n  otlp:\n    protocols:\n      http: {}\n  hostmetrics:\n    scrapers:\n      cpu: {}\nprocessors:\n  batch: {}\n"
+         "exporters:\n  otlphttp:\n    endpoint: http://x:4318\nservice:\n  pipelines:\n    traces:\n      receivers: [otlp]\n      exporters: [otlphttp]\n"
+         "    metrics:\n      receivers:\n        - hostmetrics\n      processors: [batch]\n      exporters: [otlphttp]\n")
+    assert "Import an existing Collector config" in srv.a.get(f"{base}/fleet/policies/new").text
+    assert form(srv, srv.m, f"{base}/fleet/policies/import", name="x", yaml=y).status_code == 403
+    r = form(srv, srv.a, f"{base}/fleet/policies/import", name="imported", yaml=y)
+    assert r.status_code == 303 and r.headers["location"].endswith("/edit") or "/edit?" in r.headers["location"]
+    p = fp.list_all(srv.store, srv.pid)[0]
+    comp = {x["type"]: x for sec in fp.CATALOG for x in p["components"][sec]}
+    assert comp["otlp"]["signals"] == ["traces"] and comp["hostmetrics"]["signals"] == ["metrics"] and comp["batch"]["signals"] == ["metrics"]
+    assert "endpoint: http://x:4318" in comp["otlphttp"]["config"] and "http: {}" in comp["otlp"]["config"]
+    bad = form(srv, srv.a, f"{base}/fleet/policies/import", name="bad", yaml="receivers:\n  madeup: {}\nexporters:\n  otlphttp: {}\n")
+    assert bad.status_code == 422 and "not in the catalog" in bad.text and "madeup" in bad.text
+
+
 def test_fleet_settings_remove_after_and_keys(srv):
     """Fleet Settings like Logfire: the disconnected-host limit (default 90 days) narrows the inventory; Fleet keys lists policy
     config links (connection keys) and write tokens, filtered by type, status and client."""

@@ -917,3 +917,8 @@ body.side-collapsed .nbadge{display:none}.nlw .nbadge{margin-right:18px}
 .intcard p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .intcard .pill { flex: none; }
 .fsetrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 10px; }
+.importbox { padding: 10px 14px; margin: 0 0 14px; }
+.importbox summary { cursor: pointer; font-weight: 600; }
+.importbox form { display: grid; gap: 8px; margin-top: 8px; }
+.importbox textarea { width: 100%; box-sizing: border-box; }
+.importbox button { justify-self: start; }

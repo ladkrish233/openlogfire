@@ -80,11 +80,11 @@ def _form_components(d: dict) -> dict:
     return comp
 
 
-def _editor(request: Request, theme: str, policy: dict | None, kind: str, error: str = ""):
+def _editor(request: Request, theme: str, policy: dict | None, kind: str, error: str = "", imported: str = ""):
     comp = policy["components"] if policy else fp.template_components(kind)
     chosen = {sec: {x["type"]: x for x in comp[sec]} for sec in fp.CATALOG}
     return templates.TemplateResponse(request, "fleet_policy_edit.html", {"theme": _theme(theme), "p": policy, "kind": kind, "catalog": fp.CATALOG, "chosen": chosen,
-                                                                          "platforms": fp.PLATFORMS, "templates_": fp.TEMPLATES, "error": error},
+                                                                          "platforms": fp.PLATFORMS, "templates_": fp.TEMPLATES, "error": error, "imported": imported},
                                       status_code=422 if error else 200)
 
 
@@ -92,6 +92,18 @@ def _editor(request: Request, theme: str, policy: dict | None, kind: str, error:
 def new_policy(request: Request, kind: str = "host", theme: str = "", scope: Scope = Depends(ui_scope)):
     need(scope, "admin")
     return _editor(request, theme, None, kind if kind in fp.KINDS else "custom")
+
+
+@router.post("/fleet/policies/import")
+async def import_policy(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    """Import an existing Collector config as a draft policy, then open it in the editor."""
+    need(scope, "admin")
+    d = await read_form(request, 400_000)
+    try:
+        p = fp.create(store, scope.project_id, d.get("name"), "custom", "", "Imported from a Collector config", fp.parse_collector_yaml(d.get("yaml", "")))
+    except fp.PolicyError as e:
+        return _editor(request, theme, None, "custom", f"Import failed: {e}", imported=d.get("yaml", ""))
+    return RedirectResponse(f"{scope.base}/fleet/policies/{p['id']}/edit{scope.tq}", 303)
 
 
 @router.post("/fleet/policies")

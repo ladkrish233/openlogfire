@@ -131,6 +131,73 @@ def clean_components(raw: dict) -> dict:
     return out
 
 
+def _blocks(lines: list[str]) -> list[tuple[str, list[str]]]:
+    """Split YAML lines into (key, body lines de-indented) at the shallowest indent; comments and blanks between keys drop."""
+    rows = [ln for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
+    if not rows:
+        return []
+    ind = min(len(ln) - len(ln.lstrip(" ")) for ln in rows)
+    out: list[tuple[str, list[str]]] = []
+    for ln in lines:
+        if ln.strip() and not ln.lstrip().startswith("#") and len(ln) - len(ln.lstrip(" ")) == ind:
+            key, _, rest = ln.strip().partition(":")
+            out.append((key.strip().strip("'\""), [rest.strip()] if rest.strip() and rest.strip() != "{}" else []))
+        elif out:
+            out[-1][1].append(ln)
+    return [(k, body if body and not body[0].startswith(" ") and len(body) == 1 and ":" not in body[0] else _dedent(body)) for k, body in out]
+
+
+def _dedent(body: list[str]) -> list[str]:
+    rows = [ln for ln in body if ln.strip()]
+    ind = min((len(ln) - len(ln.lstrip(" ")) for ln in rows), default=0)
+    return [ln[ind:] for ln in body]
+
+
+def _names(body: list[str]) -> list[str]:
+    """A YAML list of component names, flow ([a, b]) or block (- a)."""
+    text = " ".join(ln.strip() for ln in body if ln.strip() and not ln.strip().startswith("#"))
+    if text.startswith("["):
+        return [x.strip().strip("'\"") for x in text.strip("[] ").split(",") if x.strip()]
+    return [ln.strip()[1:].strip().strip("'\"") for ln in body if ln.strip().startswith("-")]
+
+
+def parse_collector_yaml(text: str) -> dict:
+    """Import an existing Collector config: its receivers, processors and exporters (by catalog type) with their config
+    blocks, and the signals each one is used for in service.pipelines. Our own resource/openlogfire tag is skipped.
+    shortcut: indentation-based reader for the block YAML Collector configs use (no anchors or multi-document files);
+    swap in a YAML library if real configs need more."""
+    text = str(text or "").replace("\r\n", "\n").replace("\t", "  ")
+    if len(text) > 200_000:
+        raise PolicyError("the config is too large")
+    top = dict(_blocks(text.split("\n")))
+    if not any(sec in top for sec in CATALOG):
+        raise PolicyError("no receivers, processors or exporters found; paste a Collector config")
+    used: dict[str, set] = {}
+    for sig, body in _blocks(dict(_blocks(top.get("service", []))).get("pipelines", [])):
+        base_sig = sig.split("/")[0]
+        if base_sig not in SIGNALS:
+            continue
+        for part, names in _blocks(body):
+            for n in _names(names):
+                used.setdefault(f"{part}:{n}", set()).add(base_sig)
+    comp: dict[str, list] = {}
+    for sec in CATALOG:
+        items, seen = [], set()
+        for name, body in _blocks(top.get(sec, [])):
+            if name == "resource/openlogfire":
+                continue
+            base = name.split("/")[0]
+            if base not in BY_TYPE[sec]:
+                raise PolicyError(f"{sec[:-1]} '{name[:40]}' is not in the catalog yet")
+            if base in seen:
+                raise PolicyError(f"two {base} {sec}: the editor keeps one of each type; merge them first")
+            seen.add(base)
+            sig = sorted(used.get(f"{sec}:{name}", set()), key=SIGNALS.index) or list(BY_TYPE[sec][base]["signals"])
+            items.append({"type": base, "config": "\n".join(body).rstrip(), "signals": sig})
+        comp[sec] = items
+    return clean_components(comp)
+
+
 def pipelines(comp: dict) -> dict:
     """signal -> {receivers, processors, exporters}, for every signal that has both a receiver and an exporter."""
     out = {}

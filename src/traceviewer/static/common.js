@@ -95,7 +95,7 @@
       var li = document.createElement("li"), s = document.createElement("span"), g = document.createElement("small");
       s.textContent = e.label; g.textContent = e.sub || ""; li.setAttribute("role", "option"); li.dataset.i = i;
       li.appendChild(s); li.appendChild(g); li.addEventListener("click", function () { go(e); });
-      li.addEventListener("mousemove", function () { if (sel !== i) { sel = i; mark(); } }); list.appendChild(li);
+      li.addEventListener("mousemove", function (ev) { if (!moved) { if (!ev.movementX && !ev.movementY) return; moved = true; } if (sel !== i) { sel = i; mark(); } }); list.appendChild(li);
     });
     if (!items.length) { var none = document.createElement("li"); none.className = "cmdk-group"; none.textContent = q.value.trim().length < 2 ? "Keep typing to search this project" : "No results"; list.appendChild(none); }
     mark();
@@ -110,7 +110,14 @@
     fetch(base + "/api/search?q=" + encodeURIComponent(v) + (tok ? "&token=" + tok : ""), { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : { items: [] }; })
       .then(function (j) { if (q.value.trim() !== v) return; remote = j.items || []; rq = v; draw(); }).catch(function () { /* the pages still show */ });
   }
-  function openCmd() { if (!cmd) return; cmd.hidden = false; q.value = ""; sel = 0; remote = []; rq = ""; draw(); q.focus(); }
+  var moved = false;  // the list opens under the pointer: hovering must not change the selection until the mouse really moves
+  function place() {  // open from the search box, like Logfire: centred on it, just below the top bar, kept inside the window
+    var box = cmd.querySelector(".cmdk-box"), btn = document.getElementById("cmdk-open");
+    if (!box || !btn || innerWidth < 820) { if (box) { box.style.marginLeft = ""; } return; }
+    var r = btn.getBoundingClientRect(), w = box.offsetWidth, left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2));
+    box.style.marginLeft = (left - (innerWidth - w) / 2) * 2 + "px";
+  }
+  function openCmd() { if (!cmd) return; cmd.hidden = false; moved = false; q.value = ""; sel = 0; remote = []; rq = ""; draw(); place(); q.focus(); }
   function closeCmd() { if (cmd) cmd.hidden = true; }
   var ob = document.getElementById("cmdk-open"); if (ob) ob.addEventListener("click", openCmd);
   var tg = document.getElementById("side-toggle"); if (tg) tg.addEventListener("click", toggleSide);

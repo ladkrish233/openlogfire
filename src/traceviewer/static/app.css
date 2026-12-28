@@ -1152,3 +1152,7 @@ html[data-theme=dark] .dangerbox{background:rgba(229,32,43,.12);border-color:rgb
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark}}
 .svcname a,.agname a,.agtable .modelink,.provname b{white-space:nowrap}
 @media (max-width:820px){.actpane,.chartbox{overflow-x:auto}.actpane .actsvg{min-width:640px}}
+/* Metrics explorer: one metric charted with aggregate, group by and filters */
+.mexp{padding:12px 14px;margin-bottom:12px}.mexphead{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.mexptitle{display:flex;align-items:baseline;gap:6px;font-size:14px}
+.mexphead select{max-width:220px}.mexpfilters{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}.mexpfilters a{color:var(--text)}.mexpnone{padding:24px 0;text-align:center}
+.mexp .actpane{margin-top:8px}

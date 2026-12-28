@@ -783,3 +783,22 @@ def test_live_timeline_counts_every_record_in_fixed_buckets(srv):
     assert r["w"] == w and [t0 // w, 3] == r["b"][0][:2]
     assert srv.v.get("/o/acme/p/app/api/timeline", params={"lo": now_ms - 600_000, "hi": now_ms, "w": w, "sql": "service_name = 'nope'"}).json()["b"] == []
     assert srv.v.get("/o/acme/p/app/api/timeline", params={"lo": 0, "hi": now_ms, "w": 1000}).status_code == 400  # too many buckets
+
+
+def test_metrics_explorer_charts_groups_and_filters(srv):
+    """Pick a metric: it is charted with the chosen aggregate, one line per value of the group attribute, after filters."""
+    import json as _j
+    import time as _t
+    from traceviewer import metrics
+    now = _t.time_ns()
+    pts = [("http.server.duration", "ms", "api", now - i * 10**9, float(v), 1, _j.dumps({"http.route": {"stringValue": route}}))
+           for i, (route, v) in enumerate([("/a", 10), ("/a", 30), ("/b", 100), ("/b", 300), ("/b", 500)])]
+    metrics.store_points(srv.db, srv.pid, pts)
+    e = metrics.explore(srv.store, srv.pid, "http.server.duration", now - 3600 * 10**9, now + 10**9, "max", "http.route", buckets=1)
+    assert {k: [v for _, v in s] for k, s in e["series"].items()} == {"/b": [500.0], "/a": [30.0]}
+    assert "http.route" in e["attr_keys"] and "service.name" in e["attr_keys"] and e["unit"] == "ms"
+    e = metrics.explore(srv.store, srv.pid, "http.server.duration", now - 3600 * 10**9, now + 10**9, "avg", "", [("http.route", "/a")], buckets=1)
+    assert [v for _, v in e["series"]["http.server.duration"]] == [20.0]
+    page = srv.v.get("/o/acme/p/app/metrics", params={"metric": "http.server.duration", "group": "http.route", "agg": "sum", "f": "http.route=/b"}).text
+    assert 'class="tcard mexp"' in page and "http.route = /b" in page and "<svg" in page
+    assert 'metric=http.server.duration"' in srv.v.get("/o/acme/p/app/metrics").text  # rows open the explorer

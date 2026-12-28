@@ -623,10 +623,17 @@ def _spark(vals: list[float], w: int = 140, h: int = 28) -> str:
 
 
 @router.get("/metrics", response_class=HTMLResponse)
-def metrics_page(request: Request, theme: str = "", window: str = "24h", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+def metrics_page(request: Request, theme: str = "", window: str = "24h", q: str = "", metric: str = "", agg: str = "avg", group: str = "",
+                 store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
     secs_ = WINDOW_SECS.get(window) or metrics.RETENTION_DAYS * 86400
     since = int((time.time() - secs_) * 1e9)
+    explore = None
+    if metric:  # Logfire's metrics explorer: one metric charted, combined, grouped and filtered
+        filters = [tuple(f.split("=", 1)) for f in request.query_params.getlist("f") if "=" in f][:5]
+        explore = metrics.explore(store, scope.project_id, metric[:200], since, time.time_ns(), agg, group[:200], filters)
+        explore.update(name=metric, agg=agg if agg in metrics.AGGS else "avg", group=group, filters=filters,
+                       chart=_chart([], "latency", span_s=secs_, multi=explore["series"]) if explore["series"] else Markup(""))
     needle = q.strip().lower()[:100]
     rows = [r for r in metrics.summary(store, scope.project_id, since) if not needle or needle in r["name"].lower()]
     cache: dict[str, str] = {}
@@ -634,7 +641,8 @@ def metrics_page(request: Request, theme: str = "", window: str = "24h", q: str 
         if r["name"] not in cache:
             cache[r["name"]] = _spark(metrics.series(store, scope.project_id, r["name"], since))
         r["spark"] = cache[r["name"]]
-    return templates.TemplateResponse(request, "metrics.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS})
+    return templates.TemplateResponse(request, "metrics.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS,
+                                                                "explore": explore, "aggs": metrics.AGGS})
 
 
 LOG_WINDOWS = {"5m": 300, "15m": 900, "1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400}

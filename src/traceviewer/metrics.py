@@ -152,3 +152,60 @@ def k8s(store, project_id: int, since_ns: int) -> list[dict]:
                 c[field].add(a[key])
         c["last_ns"] = max(c["last_ns"], ts)
     return sorted(({"cluster": c["cluster"], "nodes": len(c["nodes"]), "namespaces": len(c["namespaces"]), "pods": len(c["pods"]), "last_ns": c["last_ns"]} for c in by.values()), key=lambda r: r["cluster"])
+
+
+AGGS = {"avg": "Average", "sum": "Sum", "min": "Min", "max": "Max", "last": "Last", "count": "Count"}
+EXPLORE_MAX_POINTS = 200_000  # points read for one chart; older ones past this are left out
+
+
+def explore(store, project_id: int, name: str, since_ns: int, until_ns: int, agg: str = "avg", group: str = "",
+            filters: list[tuple[str, str]] | None = None, buckets: int = 80, top: int = 8) -> dict:
+    """One metric as a chart, as Logfire's metrics explorer shows it: values combined per time bucket with ``agg``, one
+    line per value of the ``group`` attribute (the ``top`` busiest), after keeping only points whose attributes match
+    every (key, value) in ``filters``. ``service.name`` works as an attribute too. Returns
+    {"series": {label: [(t_s, v)]}, "attr_keys": [...], "attr_values": {key: [top values]}, "unit": str, "points": n}."""
+    from .sqlquery import env_attrs_clause
+    agg = agg if agg in AGGS else "avg"
+    ec, ea = env_attrs_clause()
+    with store.catalog() as c:
+        rows = c.execute(f"SELECT ts_ns, value, count, attrs, service, unit FROM metric_points WHERE project_id = ? AND name = ? AND ts_ns >= ? "
+                         f"AND ts_ns < ?{ec} ORDER BY ts_ns DESC LIMIT {EXPLORE_MAX_POINTS}", (project_id, name, since_ns, until_ns, *ea)).fetchall()
+    width = max((until_ns - since_ns) // buckets, 1)
+    keys: dict[str, dict[str, int]] = {}
+    groups: dict[str, dict[int, list]] = {}
+    sizes: dict[str, int] = {}
+    unit = ""
+    for ts, value, count, attrs, service, u in reversed(rows):  # oldest first, so "last" is the newest value
+        unit = unit or u or ""
+        try:
+            a = {k: str(_plain(v)) for k, v in (json.loads(attrs or "{}") or {}).items()}
+        except (ValueError, AttributeError):
+            a = {}
+        a["service.name"] = service or ""
+        for k, v in a.items():
+            seen = keys.setdefault(k, {})
+            seen[v] = seen.get(v, 0) + 1
+        if filters and any(a.get(k) != v for k, v in filters):
+            continue
+        label = a.get(group, "(none)") if group else name
+        b = groups.setdefault(label, {}).setdefault((ts - since_ns) // width, [])
+        b.append((value, count or 1))
+        sizes[label] = sizes.get(label, 0) + 1
+
+    def combine(vals: list) -> float:
+        if agg == "sum":
+            return sum(v for v, _ in vals)
+        if agg == "min":
+            return min(v for v, _ in vals)
+        if agg == "max":
+            return max(v for v, _ in vals)
+        if agg == "last":
+            return vals[-1][0]
+        if agg == "count":
+            return float(sum(n for _, n in vals))
+        return sum(v for v, _ in vals) / len(vals)
+
+    keep = sorted(sizes, key=lambda k: -sizes[k])[:top]
+    series = {lab: [((since_ns + i * width) // 10**9, combine(v)) for i, v in sorted(groups[lab].items())] for lab in keep}
+    values = {k: [v for v, _ in sorted(seen.items(), key=lambda x: -x[1])[:20]] for k, seen in keys.items()}
+    return {"series": series, "attr_keys": sorted(keys), "attr_values": values, "unit": unit, "points": len(rows)}

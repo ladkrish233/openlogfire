@@ -61,10 +61,31 @@ def _template(con, expr: str) -> dict:
     return copy.deepcopy(_ONCE[expr])
 
 
+def _lit(node) -> tuple[str, object] | None:
+    """(kind, value) of a constant in either syntax-tree shape: DuckDB 2.x {"literal": {"kind", "text"}} or 1.x
+    {"value": {"type": {"id"}, "value"}}. kind is STRING, NUMBER, NULL or OTHER."""
+    if not isinstance(node, dict) or node.get("class") != "CONSTANT":
+        return None
+    if "literal" in node:
+        k = str(node["literal"].get("kind", ""))
+        kind = "STRING" if k == "STRING" else "NULL" if k == "NULL" else "NUMBER" if k.startswith(("INTEGER", "BIGINT", "SMALLINT", "TINYINT", "DECIMAL", "DOUBLE", "FLOAT", "HUGEINT")) else "OTHER"
+        return kind, node["literal"].get("text")
+    v = node.get("value", {})
+    t = str(v.get("type", {}).get("id", ""))
+    kind = "NULL" if v.get("is_null") else "STRING" if t == "VARCHAR" else "NUMBER" if t in ("INTEGER", "BIGINT", "SMALLINT", "TINYINT", "DECIMAL", "DOUBLE", "FLOAT", "HUGEINT", "UBIGINT") else "OTHER"
+    return kind, v.get("value")
+
+
+def _set_text(node: dict, text: str) -> None:
+    if "literal" in node:
+        node["literal"]["text"] = text
+    else:
+        node["value"]["value"] = text
+
+
 def _const(node) -> str | None:
-    if isinstance(node, dict) and node.get("class") == "CONSTANT" and node.get("literal", {}).get("kind") == "STRING":
-        return node["literal"]["text"]
-    return None
+    lit = _lit(node)
+    return str(lit[1]) if lit and lit[0] == "STRING" else None
 
 
 def _args(fn: dict) -> list[dict]:
@@ -84,7 +105,7 @@ def _strf(con, fmt: str, ts: dict) -> dict:
     inner = _args(node)[0]
     _set_args(inner, [ts])
     fmt_node = _args(node)[1]
-    fmt_node["literal"]["text"] = fmt.replace("%f", "%S.%g")
+    _set_text(fmt_node, fmt.replace("%f", "%S.%g"))
     _set_args(node, [inner, fmt_node])
     return node
 
@@ -114,8 +135,7 @@ def _rewrite(con, node):
     if node.get("class") == "COMPARISON":  # json_extract(...) compared with a number: compare as a number, like SQLite
         for side, other in (("left", "right"), ("right", "left")):
             s, o = node.get(side), node.get(other)
-            if isinstance(s, dict) and s.get("function_name") == "json_extract_string" and isinstance(o, dict) and o.get("class") == "CONSTANT" \
-                    and o.get("literal", {}).get("kind") not in ("STRING", "NULL", None):
+            if isinstance(s, dict) and s.get("function_name") == "json_extract_string" and (_lit(o) or ("",))[0] == "NUMBER":
                 cast = _template(con, "TRY_CAST(NULL AS DOUBLE)")
                 cast["child"] = s
                 node[side] = cast
@@ -157,8 +177,7 @@ def _bare_columns(con, node):
     if node.get("type") == "SELECT_NODE" and node.get("group_expressions"):
         grouped = {_colname(g) for g in node["group_expressions"] if isinstance(g, dict) and g.get("class") == "COLUMN_REF"}
         exprs = [json.dumps(g, sort_keys=True) for g in node["group_expressions"]]
-        positions = {int(g["literal"]["value"] if "value" in g["literal"] else g["literal"]["text"]) for g in node["group_expressions"]
-                     if isinstance(g, dict) and g.get("class") == "CONSTANT" and str(g.get("literal", {}).get("kind", "")).startswith(("INTEGER", "BIGINT", "TINYINT", "SMALLINT"))}
+        positions = {int(float(_lit(g)[1])) for g in node["group_expressions"] if (_lit(g) or ("",))[0] == "NUMBER"}
         new = []
         for i, e in enumerate(node["select_list"], 1):
             if i in positions:  # GROUP BY 1, 2 ...

@@ -280,3 +280,13 @@ document.addEventListener("submit", function (e) {
     if (!document.getElementById("frame")) location.reload();  // Live and trace pages filter in place
   });
 })();
+
+// Keep the sidebar's scroll position across page loads (clicking an item low in the list must not jump back to the top).
+(function () {
+  var side = document.getElementById("side"); if (!side) return;
+  var K = "olf.sidescroll";
+  try { var y = +sessionStorage.getItem(K); if (y) side.scrollTop = y; } catch (e) { /* storage blocked */ }
+  function keep() { try { sessionStorage.setItem(K, String(side.scrollTop)); } catch (e) { /* ignore */ } }
+  side.addEventListener("click", function (e) { if (e.target.closest("a")) keep(); });
+  addEventListener("pagehide", keep);
+})();

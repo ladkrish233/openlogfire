@@ -705,3 +705,16 @@ def test_environment_picker_filters_every_page(srv):
         sqlquery.ENV.reset(tok)
     assert "prod-line" in bodies and "staging-line" not in bodies and names == {"req.production"}
     assert "req.staging" in {r["name"] for r in metrics_mod.summary(srv.store, srv.pid, now - 10**9)}
+
+
+def test_logs_are_queryable_in_sql_and_logs_page_links_there(srv):
+    """Logfire's Logs page has "Open in SQL Workbench": log records are a ``logs`` table in the SQL sandbox."""
+    import time as _t
+    from traceviewer import sqlquery
+    now = _t.time_ns()
+    with srv.store.catalog() as c:
+        c.execute("INSERT INTO log_records (project_id, ts_ns, level, source, service, body, attrs) VALUES (?, ?, 'error', 'otlp', 'api', 'disk full', '{}')", (srv.pid, now))
+    r = sqlquery.run(srv.store, srv.pid, "SELECT level, service_name, body FROM logs ORDER BY ts_ns DESC", "1h", 10, internal=True)
+    assert r["rows"] == [["error", "api", "disk full"]] and "logs" in (sqlquery.__doc__ or "")
+    page = srv.v.get("/o/acme/p/app/logs").text
+    assert "Open in SQL Workbench" in page and "Open in Live view" in page and "FROM%20logs" in page

@@ -12,5 +12,7 @@
 <p class="muted">With the Python SDK, add <code>logfire.instrument_system_metrics()</code> and set <code>OTEL_RESOURCE_ATTRIBUTES=host.name=my-machine</code>. Or run an OpenTelemetry Collector with the <code>hostmetrics</code> receiver and send it to <code>{{ endpoint }}</code>.</p>
 {% else %}<h2>No Kubernetes data in this range</h2><p>No Collector has sent Kubernetes cluster metrics to this project in the selected window.</p>
 <p class="muted">Run an OpenTelemetry Collector in the cluster with the <code>k8s_cluster</code> and <code>kubeletstats</code> receivers and the <code>k8sattributes</code> processor, exporting to <code>{{ endpoint }}</code>.</p>{% endif %}
-<a class="btnlink primary" href="{{ base }}/integrations{{ tq }}">Set up</a></div></div>{% endif %}
+<div class="setupbtns">{% if kind == "hosts" %}<a class="btnlink primary" href="{{ base }}/fleet/policies/new{{ tq }}{{ '&' if tq else '?' }}kind=host">Install a managed Collector</a><a class="btnlink" href="{{ base }}/settings/setup{{ tq }}{{ '&' if tq else '?' }}guide=collector">Set up host monitoring</a><a class="btnlink" href="{{ base }}/settings/setup{{ tq }}{{ '&' if tq else '?' }}guide=python">Use Python SDK</a>
+{% else %}<a class="btnlink primary" href="{{ base }}/fleet/policies/new{{ tq }}{{ '&' if tq else '?' }}kind=kubernetes">Connect a cluster with Fleet</a><a class="btnlink" href="{{ base }}/settings/setup{{ tq }}{{ '&' if tq else '?' }}guide=kubernetes">Set up Kubernetes</a>{% endif %}
+<a class="btnlink" href="{{ base }}/settings/setup{{ tq }}{{ '&' if tq else '?' }}setup=agent">Set up with coding agent</a></div></div></div>{% endif %}
 </section>{% endblock %}

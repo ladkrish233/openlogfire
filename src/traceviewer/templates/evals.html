@@ -13,12 +13,12 @@
 <form method="post" action="{{ base }}/evals/{{ e.id }}/delete{{ tq }}" class="inline" data-confirm="Delete eval {{ e.name }}? Scores it wrote stay."><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</td></tr>
 {% endfor %}</tbody></table></div>
 {% else %}<div class="tcard"><div class="aempty plain"><svg class="ic big" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13V8M7 13V3M11 13V6M14 13H2"/></svg><h2>No evaluation activity yet</h2><p>Attach a judge to your traces to stream numeric, pass/fail and categorical scores into this page. Scores also come from your own code.</p></div>
-<div class="howgrid"><article class="card howcard"><h3>Judge every matching trace</h3><p>An LLM-as-judge scores new traces as they settle. The endpoint and key come from the viewer's environment, never from this page. Then press <b>New evaluator</b>.</p>
-<pre class="codeblk">OPENLOGFIRE_JUDGE_URL=https://api.openai.com/v1
+<div class="howgrid"><article class="card howcard"><h3>Evaluate every agent run</h3><p>An LLM-as-judge scores every new agent run (or any trace matching a filter) as it settles. The endpoint and key come from the viewer's environment, never from this page. Then press <b>New evaluator</b>.</p>
+<button type="button" class="copy" data-copy-target="ev-judge">Copy</button><pre class="codeblk" id="ev-judge">OPENLOGFIRE_JUDGE_URL=https://api.openai.com/v1
 OPENLOGFIRE_JUDGE_KEY=sk-...
 OPENLOGFIRE_JUDGE_MODEL=gpt-4o-mini</pre></article>
-<article class="card howcard"><h3>Score from your own code</h3><p>Any program can attach a score to a trace with the API: a numeric rating, a pass/fail or a category.</p>
-<pre class="codeblk">curl -X POST {{ base }}/api/traces/&lt;trace_id&gt;/scores \
+<article class="card howcard"><h3>Evaluate any function</h3><p>Score any function's result from your own code: attach a numeric rating, a pass/fail or a category to its trace with the API.</p>
+<button type="button" class="copy" data-copy-target="ev-api">Copy</button><pre class="codeblk" id="ev-api">curl -X POST {{ base }}/api/traces/&lt;trace_id&gt;/scores \
   -H 'authorization: Bearer $OPENLOGFIRE_TOKEN' \
   -H 'content-type: application/json' \
   -d '{"name": "helpfulness", "value": 0.9}'</pre></article></div></div>{% endif %}

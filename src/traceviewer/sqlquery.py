@@ -13,6 +13,8 @@ rate limit. The data shows up as two views:
            point_count (histograms: the mean is scalar_value), attributes (JSON text); kept 7 days
   traces   one row per trace: trace_id, root_name, service_name, session_id, user_id, start_ns, end_ns, duration_ms, span_count,
            error_count, tokens_in, tokens_out, cost, is_agent
+  logs     one row per log record (Kubernetes, Docker, hosts, OTLP logs): ts_ns, timestamp, level, source, service_name, body,
+           attributes (JSON text; resource attributes as "resource.*" keys); kept 7 days
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ EXAMPLES = [
     ("Tool calls", "SELECT span_name, count(*) AS calls, round(avg(duration_ms), 1) AS avg_ms\nFROM records\nWHERE kind = 'tool'\nGROUP BY span_name\nORDER BY calls DESC"),
     ("Traces per hour", "SELECT strftime('%Y-%m-%d %H:00', start_ns / 1e9, 'unixepoch') AS hour, count(*) AS traces, sum(error_count) AS errors\nFROM traces\nGROUP BY hour\nORDER BY hour DESC"),
     ("Top users", "SELECT user_id, count(*) AS traces, sum(cost) AS cost\nFROM traces\nWHERE user_id IS NOT NULL\nGROUP BY user_id\nORDER BY traces DESC"),
+    ("Recent error logs", "SELECT timestamp, service_name, body FROM logs WHERE level = 'error' ORDER BY ts_ns DESC LIMIT 50"),
 ]
 
 
@@ -114,13 +117,26 @@ def _authorizer(action, a1, a2, db, source):
         return sqlite3.SQLITE_OK
     if action == sqlite3.SQLITE_READ:
         # a table with no database name is a CTE or subquery of the user's own statement; named ones must be the exposed tables
-        return sqlite3.SQLITE_OK if db is None or a1 in ("records", "traces", "spans", "trace_summary", "metrics") else sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK if db is None or a1 in ("records", "traces", "spans", "trace_summary", "metrics", "logs") else sqlite3.SQLITE_DENY
     if action == sqlite3.SQLITE_FUNCTION:
         return sqlite3.SQLITE_DENY if str(a2).lower().startswith(("load_", "writefile", "readfile", "edit", "fts3_tokenizer")) else sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY
 
 
 MAX_METRIC_ROWS = 200_000
+
+
+MAX_LOG_ROWS = 200_000
+
+
+def _load_logs(conn, store: Store, project_id: int, lo_ns: int | None) -> None:
+    """The ``logs`` table: log records (Kubernetes, Docker, hosts, OTLP logs) copied from the catalog, newest first, capped."""
+    conn.execute("CREATE TEMP TABLE logs (ts_ns INTEGER, timestamp TEXT, level TEXT, source TEXT, service_name TEXT, body TEXT, attributes TEXT)")
+    ec, ea = env_attrs_clause()
+    with store.catalog() as c:
+        rows = c.execute(f"SELECT ts_ns, level, source, service, body, attrs FROM log_records WHERE project_id = ? AND ts_ns >= ?{ec} ORDER BY ts_ns DESC LIMIT ?",
+                         (project_id, lo_ns or 0, *ea, MAX_LOG_ROWS)).fetchall()
+    conn.executemany("INSERT INTO logs VALUES (?, strftime('%Y-%m-%dT%H:%M:%SZ', ? / 1000000000, 'unixepoch'), ?, ?, ?, ?, ?)", [(r[0], r[0], *r[1:]) for r in rows])
 
 
 def _load_metrics(conn, store: Store, project_id: int, lo_ns: int | None) -> None:
@@ -180,6 +196,8 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
         conn.execute(f"CREATE TEMP VIEW traces AS {trs}")
         if "metrics" in sql.lower():
             _load_metrics(conn, store, project_id, lo_ns)
+        if "logs" in sql.lower():
+            _load_logs(conn, store, project_id, lo_ns)
         conn.set_authorizer(_authorizer)
         conn.set_progress_handler(lambda: 1 if time.monotonic() - t0 > TIMEOUT_S else 0, 2000)
         cur = conn.execute(("EXPLAIN QUERY PLAN " if explain else "") + sql)
@@ -192,7 +210,7 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
         elif "interrupted" in msg:
             msg = f"the query took longer than {TIMEOUT_S:g} s and was stopped; narrow the time window or add a WHERE"
         elif "not authorized" in msg:
-            msg = "that statement is not allowed: only SELECT over the records, traces and metrics tables"
+            msg = "that statement is not allowed: only SELECT over the records, traces, metrics and logs tables"
         raise QueryError(msg[:300]) from None
     finally:
         conn.close()

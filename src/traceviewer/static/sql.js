@@ -74,7 +74,17 @@
     var csv = [res.columns.map(qt).join(",")].concat(res.rows.map(function (r) { return r.map(qt).join(","); })).join("\n");
     var a = el("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "query.csv"; a.click();
   }
+  function fmtOn() { try { return localStorage.getItem("olf.sql.fmt") === "1"; } catch (e) { return false; } }
+  // A small formatter: clause keywords on their own lines and upper-cased; quoted text is left exactly as typed.
+  function formatSql(sql) {
+    var parts = sql.split(/('(?:[^']|'')*'|"(?:[^"]|"")*")/), KW = /\b(select|from|where|group by|order by|having|limit|left join|inner join|join|union all|union|with)\b/gi;
+    return parts.map(function (p, i) {
+      if (i % 2) return p;
+      return p.replace(/\s+/g, " ").replace(KW, function (m) { return "\n" + m.toUpperCase(); }).replace(/\b(and|or|as|on|desc|asc|count|sum|avg|min|max|distinct|not|null|is|in|like|between|case|when|then|else|end)\b/gi, function (m) { return m.toUpperCase(); });
+    }).join("").replace(/^\s*\n/, "").replace(/ +\n/g, "\n").replace(/\n\s+/g, "\n").trim();
+  }
   function run(cell, ui, explain) {
+    if (fmtOn() && ui.ta && !explain) { cell.text = formatSql(cell.text); ui.ta.value = cell.text; autoGrow(ui.ta); save(); }
     ui.err.hidden = true; ui.stat.textContent = "Running...";
     fetch(base + "/api/query" + tq, { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ sql: cell.text, window: cell.win, limit: Number(cell.lim), explain: !!explain }) })
@@ -143,7 +153,7 @@
     var wl = el("label", "inl"); wl.appendChild(document.createTextNode("Time window "));
     var ws = el("select"); windows.forEach(function (w) { var o = el("option", "", WL[w] || w); o.value = w; if (w === cell.win) o.selected = true; ws.appendChild(o); });
     ws.setAttribute("aria-label", "Time window"); ws.addEventListener("change", function () { cell.win = ws.value; save(); }); wl.appendChild(ws); head.appendChild(wl); head.appendChild(tools(cell));
-    ta.value = cell.text; ta.spellcheck = false; ta.rows = 4; ta.setAttribute("aria-label", "SQL query");
+    ta.value = cell.text; ta.spellcheck = false; ta.rows = 4; ta.setAttribute("aria-label", "SQL query"); ui.ta = ta;
     ta.addEventListener("input", function () { cell.text = ta.value; autoGrow(ta); save(); });
     ta.addEventListener("focus", function () { focused = cell; });
     ta.addEventListener("keydown", function (e) { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run(cell, ui, false); } });
@@ -153,6 +163,16 @@
     var ls = el("select"); [100, 500, maxRows].forEach(function (n) { var o = el("option", "", String(n)); o.value = n; if (Number(cell.lim) === n) o.selected = true; ls.appendChild(o); });
     ls.setAttribute("aria-label", "Limit"); ls.addEventListener("change", function () { cell.lim = Number(ls.value); save(); }); ll.appendChild(ls); foot.appendChild(ll);
     foot.appendChild(btn("Explain", "", "", function () { run(cell, ui, true); }));
+    // Undo / Redo (the textarea's own history), Auto-format on run, Share query: as in Logfire's editor toolbar
+    foot.appendChild(btn("\u21b6", "iconmini", "Undo", function () { ta.focus(); document.execCommand("undo"); }));
+    foot.appendChild(btn("\u21b7", "iconmini", "Redo", function () { ta.focus(); document.execCommand("redo"); }));
+    var fl = el("label", "inl"), fc = el("input"); fc.type = "checkbox"; fc.checked = fmtOn(); fc.addEventListener("change", function () { try { localStorage.setItem("olf.sql.fmt", fc.checked ? "1" : "0"); } catch (e) { /* ignore */ } });
+    fl.appendChild(fc); fl.appendChild(document.createTextNode(" Auto-format on run")); foot.appendChild(fl);
+    foot.appendChild(btn("Share query", "", "Copy a link that opens this query", function () {
+      var u = new URL(location.href); u.search = ""; u.searchParams.set("q", ta.value); var t = new URLSearchParams(tq.replace(/^\?/, "")).get("token"); if (t) u.searchParams.set("token", t);
+      var done = function () { ui.stat.textContent = "Link copied"; };
+      if (navigator.clipboard) navigator.clipboard.writeText(u.href).then(done, function () { prompt("Copy this link", u.href); }); else prompt("Copy this link", u.href);
+    }));
     ui.csv = btn("Download CSV", "", "", function () { if (cell.res) downloadCsv(cell.res); }); ui.csv.hidden = true; foot.appendChild(ui.csv);
     foot.appendChild(el("span", "grow")); ui.stat = el("span", "muted small"); ui.stat.setAttribute("role", "status"); foot.appendChild(ui.stat);
     ui.err = el("div", "reveal err"); ui.err.setAttribute("role", "alert"); ui.err.hidden = true; ui.out = el("div", "results");

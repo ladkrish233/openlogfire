@@ -70,7 +70,8 @@ def api_schema(scope: Scope = Depends(resolve_scope)) -> dict:
 @router.get("/sql", response_class=HTMLResponse)
 def sql_page(request: Request, theme: str = "", q: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     from . import coldstore
-    cold = sorted(coldstore.cold_days(store, scope.project_id)) if coldstore.has_cold(store, scope.project_id) else []
+    from . import coldquery
+    cold = sorted(coldstore.cold_days(store, scope.project_id)) if coldstore.has_cold(store, scope.project_id) and not coldquery.ready() else []
     return templates.TemplateResponse(request, "sql.html", {"cold_until": cold[-1] if cold else None,
         "theme": _theme(theme), "records": sqlquery.RECORDS_COLUMNS, "traces": sqlquery.TRACES_COLUMNS, "examples": sqlquery.EXAMPLES,
         "windows": list(sqlquery.WINDOWS), "q": q[:4000] or sqlquery.EXAMPLES[0][1], "max_rows": sqlquery.MAX_ROWS})

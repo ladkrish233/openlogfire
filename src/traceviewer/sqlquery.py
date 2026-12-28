@@ -129,23 +129,40 @@ MAX_METRIC_ROWS = 200_000
 MAX_LOG_ROWS = 200_000
 
 
+def _log_rows(store: Store, project_id: int, lo_ns: int | None) -> list:
+    ec, ea = env_attrs_clause()
+    with store.catalog() as c:
+        return c.execute(f"SELECT ts_ns, level, source, service, body, attrs FROM log_records WHERE project_id = ? AND ts_ns >= ?{ec} ORDER BY ts_ns DESC LIMIT ?",
+                         (project_id, lo_ns or 0, *ea, MAX_LOG_ROWS)).fetchall()
+
+
+def _metric_rows(store: Store, project_id: int, lo_ns: int | None) -> list:
+    with store.catalog() as c:
+        ec, ea = env_attrs_clause()
+        return c.execute(f"SELECT name, unit, service, ts_ns, value, count, attrs FROM metric_points WHERE project_id = ? AND ts_ns >= ?{ec} ORDER BY ts_ns DESC LIMIT ?",
+                         (project_id, lo_ns or 0, *ea, MAX_METRIC_ROWS)).fetchall()
+
+
+def _duck_table(con, name: str, cols: list[str], rows: list, select: str) -> None:
+    """Copy catalog rows (metrics, logs) into the DuckDB connection as table ``name``."""
+    import pyarrow as pa
+    data = list(zip(*rows)) if rows else [[] for _ in cols]
+    con.register(f"{name}_src", pa.table({c: pa.array(list(data[i])) if rows else pa.array([], pa.string() if c in ("t",) else pa.null()) for i, c in enumerate(cols)}))
+    con.execute(f"CREATE TABLE {name} AS SELECT {select} FROM {name}_src")
+    con.unregister(f"{name}_src")
+
+
 def _load_logs(conn, store: Store, project_id: int, lo_ns: int | None) -> None:
     """The ``logs`` table: log records (Kubernetes, Docker, hosts, OTLP logs) copied from the catalog, newest first, capped."""
     conn.execute("CREATE TEMP TABLE logs (ts_ns INTEGER, timestamp TEXT, level TEXT, source TEXT, service_name TEXT, body TEXT, attributes TEXT)")
-    ec, ea = env_attrs_clause()
-    with store.catalog() as c:
-        rows = c.execute(f"SELECT ts_ns, level, source, service, body, attrs FROM log_records WHERE project_id = ? AND ts_ns >= ?{ec} ORDER BY ts_ns DESC LIMIT ?",
-                         (project_id, lo_ns or 0, *ea, MAX_LOG_ROWS)).fetchall()
+    rows = _log_rows(store, project_id, lo_ns)
     conn.executemany("INSERT INTO logs VALUES (?, strftime('%Y-%m-%dT%H:%M:%SZ', ? / 1000000000, 'unixepoch'), ?, ?, ?, ?, ?)", [(r[0], r[0], *r[1:]) for r in rows])
 
 
 def _load_metrics(conn, store: Store, project_id: int, lo_ns: int | None) -> None:
     """The ``metrics`` table: one row per exported data point (copied from the catalog, newest first, capped)."""
     conn.execute("CREATE TEMP TABLE metrics (metric_name TEXT, unit TEXT, service_name TEXT, recorded_ns INTEGER, recorded_timestamp TEXT, scalar_value REAL, point_count INTEGER, attributes TEXT)")
-    with store.catalog() as c:
-        ec, ea = env_attrs_clause()
-        rows = c.execute(f"SELECT name, unit, service, ts_ns, value, count, attrs FROM metric_points WHERE project_id = ? AND ts_ns >= ?{ec} ORDER BY ts_ns DESC LIMIT ?",
-                         (project_id, lo_ns or 0, *ea, MAX_METRIC_ROWS)).fetchall()
+    rows = _metric_rows(store, project_id, lo_ns)
     conn.executemany("INSERT INTO metrics VALUES (?,?,?,?,strftime('%Y-%m-%dT%H:%M:%SZ', ? / 1000000000, 'unixepoch'),?,?,?)", [(r[0], r[1], r[2], r[3], r[3], r[4], r[5], r[6]) for r in rows])
 
 
@@ -175,6 +192,20 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
     if not internal:  # pages built on fixed queries are not what the user-facing limit is for
         _rate(project_id)
     lo_ns = None if WINDOWS[window] is None else time.time_ns() - WINDOWS[window] * 10**9
+    note = None
+    from . import coldstore
+    if not explain and coldstore.has_cold(store, project_id):
+        reach = [d for d in coldstore.cold_days(store, project_id) if lo_ns is None or coldstore._day_lo(d) + coldstore.DAY_NS > lo_ns]
+        if reach:  # the window reaches days that live in Parquet: run on DuckDB over both tiers
+            from . import coldquery
+            if coldquery.ready():
+                ts = "strftime(make_timestamp(ts // 1000), '%Y-%m-%dT%H:%M:%SZ')"
+                return coldquery.run(store, project_id, sql, lo_ns, limit, ENV.get(), TIMEOUT_S, _cell,
+                                     lambda con: _duck_table(con, "metrics", ["name", "unit", "service", "ts", "value", "count", "attrs"], _metric_rows(store, project_id, lo_ns),
+                                                             f"name AS metric_name, unit, service AS service_name, ts AS recorded_ns, {ts} AS recorded_timestamp, value AS scalar_value, count AS point_count, attrs AS attributes"),
+                                     lambda con: _duck_table(con, "logs", ["ts", "level", "source", "service", "body", "attrs"], _log_rows(store, project_id, lo_ns),
+                                                             f"ts AS ts_ns, {ts} AS timestamp, level, source, service AS service_name, body, attrs AS attributes"))
+            note = f"{len(reach)} older day(s) are in cold storage and are not included: run `traceviewer cold-setup` once to query them"
     months = store.months(project_id)
     if lo_ns is not None:
         months = [m for m in months if m >= month_of_ns(max(lo_ns, 0))]
@@ -214,4 +245,7 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
         raise QueryError(msg[:300]) from None
     finally:
         conn.close()
-    return {"columns": cols, "rows": rows[:limit], "truncated": len(rows) > limit, "ms": round((time.monotonic() - t0) * 1000, 1), "shards": len(months)}
+    out = {"columns": cols, "rows": rows[:limit], "truncated": len(rows) > limit, "ms": round((time.monotonic() - t0) * 1000, 1), "shards": len(months)}
+    if note:
+        out["note"] = note
+    return out

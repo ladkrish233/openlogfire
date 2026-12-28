@@ -27,6 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     mig.add_argument("--delete-backup", action="store_true", help="remove the backup once counts are verified")
     subparsers.add_parser("rebuild-rollups", help="recompute the hourly rollup tables from span data")
     subparsers.add_parser("cold-compact", help="move days older than OPENLOGFIRE_HOT_DAYS to Parquet now (needs the [cold] extra)")
+    subparsers.add_parser("cold-setup", help="one-time download of DuckDB's sqlite extension so SQL queries can include cold days")
     return parser
 
 
@@ -125,6 +126,15 @@ def main(argv: Sequence[str] | None = None, *, server=None) -> int:
     if args.command == "rebuild-rollups":
         with Store(config.db_path) as store:
             print(f"rebuilt {store.rebuild_rollups()} rollup rows")
+        return 0
+
+    if args.command == "cold-setup":
+        from . import coldquery, coldstore
+        if not coldstore.available():
+            print('the cold tier needs DuckDB and PyArrow: pip install "openlogfire[cold]"')
+            return 1
+        coldquery.setup()
+        print("ready: SQL queries now include cold days (works offline from here on)")
         return 0
 
     if args.command == "cold-compact":

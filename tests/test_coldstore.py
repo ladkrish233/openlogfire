@@ -112,3 +112,76 @@ def test_off_without_the_switch(monkeypatch):
     assert not coldstore.enabled()
     monkeypatch.setenv("OPENLOGFIRE_COLD", "1")
     assert coldstore.enabled()
+
+
+QUERIES = [
+    "SELECT count(*) FROM records",
+    "SELECT service_name, count(*) AS n FROM records GROUP BY service_name ORDER BY service_name",
+    "SELECT count(*) FROM records WHERE span_name LIKE 'OP1%'",  # SQLite LIKE ignores case
+    "SELECT count(*) FROM records WHERE json_extract(attributes, '$.k') = 1",
+    "SELECT strftime('%Y-%m-%d', start_ns / 1e9, 'unixepoch') AS day, count(*) FROM records GROUP BY day ORDER BY day",
+    "SELECT count(*), sum(error_count), sum(span_count) FROM traces",
+    "SELECT 7 / 2, count(*) / 2 FROM records",  # integer division stays integer
+    "SELECT service_name, kind, count(*), max(span_name) FROM records GROUP BY 1, 2 ORDER BY 1, 2",  # positional GROUP BY
+    "WITH t AS (SELECT trace_id, count(*) AS n FROM records GROUP BY trace_id) SELECT n, count(*) FROM t GROUP BY n ORDER BY n",
+    "SELECT trace_id, span_id, start_timestamp, is_exception FROM records ORDER BY start_ns, span_id LIMIT 5",
+]
+
+
+@pytest.fixture
+def ext():
+    from traceviewer import coldquery
+    if not coldquery.ready():
+        try:
+            coldquery.setup()  # one-time download of DuckDB's sqlite extension
+        except Exception:
+            pytest.skip("DuckDB's sqlite extension is not available here")
+    return coldquery
+
+
+def test_workbench_answers_the_same_over_cold_days(store, ext):
+    from traceviewer import sqlquery
+    run = lambda q: sqlquery.run(store, 1, q, "30d", 100, internal=True)
+    before = [run(q)["rows"] for q in QUERIES]
+    coldstore.compact(store, NOW / 1e9)
+    after = [run(q) for q in QUERIES]
+    assert all(r["engine"] == "duckdb" and r["cold_days"] > 0 for r in after)
+    for q, b, a in zip(QUERIES, before, after):
+        assert a["rows"] == b, q
+    assert "engine" not in sqlquery.run(store, 1, "SELECT count(*) FROM records", "24h", 10, internal=True)  # recent window: plain SQLite
+
+
+def test_workbench_on_cold_days_stays_sandboxed(store, ext, tmp_path):
+    from traceviewer import sqlquery
+    coldstore.compact(store, NOW / 1e9)
+    secret = tmp_path / "secret.csv"
+    secret.write_text("a\n1\n")
+    for bad in (f"SELECT * FROM read_csv('{secret}')", "SELECT * FROM spans", "SELECT * FROM main.records",
+                f"SELECT * FROM sqlite_scan('{store.db_path}', 'tokens')", "DELETE FROM records", "ATTACH 'x.db'",
+                "SELECT 1; SELECT 2", f"COPY (SELECT 1) TO '{tmp_path / 'out.csv'}'"):
+        with pytest.raises(sqlquery.QueryError):
+            sqlquery.run(store, 1, bad, "30d", 10, internal=True)
+    assert not (tmp_path / "out.csv").exists()
+
+
+def test_without_the_extension_the_workbench_says_what_is_missing(store, monkeypatch):
+    from traceviewer import coldquery, sqlquery
+    coldstore.compact(store, NOW / 1e9)
+    monkeypatch.setattr(coldquery, "ready", lambda: False)
+    r = sqlquery.run(store, 1, "SELECT count(*) FROM records", "30d", 10, internal=True)
+    assert "cold-setup" in r["note"] and "engine" not in r
+
+
+def test_the_apps_own_queries_run_over_cold_days(store, ext):
+    """Pages run built-in SQLite queries through the same path; over a window that reaches cold days they must translate
+    and give the same answer as before the days were moved."""
+    from traceviewer import explore_routes as er, fleet, issues, sqlquery
+    qs = [er.AGENTS_SQL, er.AGENT_USAGE_SQL.format(bsec=3600), er.MODELS_SQL, er.ERRORS_SQL, er.SERVICES_AGG, er.SERVICES_SAMPLE + " LIMIT 50",
+          fleet.SDK_SQL, issues.EXC_SQL.format(after=0, limit=500), *[q for _, q in sqlquery.EXAMPLES if "logs" not in q.lower()],
+          f"SELECT service_name AS service, cast(start_ns / {3600 * 10**9} AS INTEGER) AS b, count(*) AS n {er.ROOTS} GROUP BY service_name, b ORDER BY b, service"]
+    norm = lambda rows: sorted((tuple(round(v, 6) if isinstance(v, float) else v for v in r) for r in rows), key=repr)
+    before = [norm(sqlquery.run(store, 1, q, "30d", 1000, internal=True)["rows"]) for q in qs]
+    coldstore.compact(store, NOW / 1e9)
+    for q, b in zip(qs, before):
+        r = sqlquery.run(store, 1, q, "30d", 1000, internal=True)
+        assert r.get("engine") == "duckdb" and norm(r["rows"]) == b, q[:80]

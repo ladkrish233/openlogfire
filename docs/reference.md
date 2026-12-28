@@ -354,8 +354,10 @@ implements it; [docs/storage.md](storage.md) says how each method maps. Nothing 
 bodies of days older than `OPENLOGFIRE_HOT_DAYS` (default 7) move each hour from the SQLite shards into one Parquet folder per day
 under `cold/<project>/`, read back with DuckDB. Lists, summaries, metrics and scores stay in SQLite, so pages are unchanged; opening
 an old trace reads Parquet (about 2 ms, against 0.1 ms hot). Rows leave SQLite only after the Parquet copy is read back and counted,
-and retention deletes whole cold days as folders. `traceviewer cold-compact` runs it once by hand. For now SQL Workbench queries
-cover the hot days only (the page says when older days are cold). Measured: 42,000 spans/s moved; at 50M spans a trace opens in
+and retention deletes whole cold days as folders. `traceviewer cold-compact` runs it once by hand. SQL Workbench queries whose window reaches cold days run on DuckDB over
+both tiers after a one-time `traceviewer cold-setup` (downloads DuckDB's signed sqlite extension; offline afterwards): the
+query is still written for SQLite and is translated (LIKE case, json_extract, 'unixepoch' dates, integer division, grouped
+bare columns, NULL order), sandboxed to the project's own files. Without the setup the page says the older days are left out. Measured: 42,000 spans/s moved; at 50M spans a trace opens in
 18 ms p95 and a 7-day group-by takes 27 ms ([scale-parquet.md](scale-parquet.md)).
 
 Upgrading from an older single-file database is automatic (backup `traces.db.bak-<time>` kept; counts are compared

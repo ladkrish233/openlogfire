@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ d.name }} - Dashboards - {{ scope.project_name }}{% endblock %}
-{% block body %}<section class="pane agentspage dashview" id="dash" data-base="{{ base }}" data-tq="{{ tq }}" data-id="{{ d.id }}" data-name="{{ d.name }}" data-write="{{ 'true' if can_write else 'false' }}" data-panels='{{ d.panels|tojson }}' data-kinds='{{ kinds|tojson }}' data-windows='{{ windows|tojson }}' data-labels='{{ window_labels|tojson }}'>
+{% block body %}<section class="pane agentspage dashview" id="dash" data-base="{{ base }}" data-tq="{{ tq }}" data-id="{{ d.id }}" data-name="{{ d.name }}" data-write="{{ 'true' if can_write else 'false' }}" data-panels='{{ d.panels|tojson }}' data-vars='{{ d.variables|tojson }}' data-kinds='{{ kinds|tojson }}' data-windows='{{ windows|tojson }}' data-labels='{{ window_labels|tojson }}'>
 <div class="ahead"><nav class="crumbs" aria-label="Breadcrumb"><a href="{{ base }}/dashboards{{ tq }}">Dashboards</a><span aria-hidden="true">/</span></nav><h1 id="dash-title">{{ d.name }}</h1><span class="grow"></span>
-{% if can_write %}<button type="button" id="rename">Rename</button><button type="button" class="primarybtn" id="add-panel"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Add panel</button>{% endif %}
+{% if can_write %}<button type="button" id="edit-vars">Variables</button><button type="button" id="rename">Rename</button><button type="button" class="primarybtn" id="add-panel"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Add panel</button>{% endif %}
 {% if can_admin %}<button type="button" class="dangerbtn" id="del-dash">Delete</button>{% endif %}</div>
 <form id="panel-form" class="card panelform" hidden>
 <div class="fgrid"><label>Title<input type="text" name="title" maxlength="100" placeholder="Spans per hour"></label>
@@ -11,6 +11,10 @@
 <label class="wide">SQL<textarea name="sql" rows="5" spellcheck="false" maxlength="4000" required placeholder="SELECT service_name, count(*) AS spans FROM records GROUP BY service_name"></textarea></label>
 <p class="hint small muted wide">Drag a panel by its header to move it. Stat shows the first value. Bar and line use the first column as the label and the second as the number.</p>
 <div class="factions wide"><button type="submit" class="primarybtn">Save panel</button><button type="button" id="panel-cancel">Cancel</button><span class="err small" id="panel-err" role="alert"></span></div></div></form>
+<form id="vars-form" class="card panelform varsform" hidden><h2 class="psh2">Variables</h2>
+<p class="hint small muted">A variable adds a picker above the panels. Write <code>$name</code> in a panel's SQL, for example <code>WHERE service_name = $service</code>; the picked value goes in as a quoted string. Options come from a query (its first column) or a comma-separated list.</p>
+<div id="vars-rows"></div><div class="factions"><button type="button" id="vars-add">+ Add variable</button><span class="grow"></span><button type="submit" class="primarybtn">Save variables</button><button type="button" id="vars-cancel">Cancel</button><span class="err small" id="vars-err" role="alert"></span></div></form>
+<div id="varbar" class="varbar" hidden></div>
 <div id="panels" class="panels"></div>
 <p class="muted dashempty" id="no-panels" hidden>This dashboard has no panels yet.{% if can_write %} Use <b>Add panel</b> to chart a SQL query.{% endif %}</p>
 </section><script src="/static/dashboards.js?v={{ asset_v }}"></script>{% endblock %}

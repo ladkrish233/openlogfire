@@ -339,7 +339,7 @@ def list_dashboards(store: Store = Depends(get_store), scope: Scope = Depends(re
 @router.post("/dashboards", status_code=201)
 async def create_dashboard(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
     body = await json_body(request)
-    return _dash(dashboards.create, store, scope.project_id, body.get("name"), body.get("panels"))
+    return _dash(dashboards.create, store, scope.project_id, body.get("name"), body.get("panels"), body.get("variables"))
 
 
 @router.get("/dashboards/{dash_id}")
@@ -350,7 +350,7 @@ def get_dashboard(dash_id: int, store: Store = Depends(get_store), scope: Scope 
 @router.put("/dashboards/{dash_id}")
 async def update_dashboard(dash_id: int, request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
     body = await json_body(request)
-    return _found(_dash(dashboards.update, store, scope.project_id, dash_id, body.get("name"), body.get("panels")), "dashboard")
+    return _found(_dash(dashboards.update, store, scope.project_id, dash_id, body.get("name"), body.get("panels"), body.get("variables")), "dashboard")
 
 
 @router.delete("/dashboards/{dash_id}", status_code=204)

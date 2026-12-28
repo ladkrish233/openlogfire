@@ -5,12 +5,15 @@ Every function takes the caller's ``project_id`` and answers None / False for an
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 
 from .store import Store
 
 MAX_NAME, MAX_PANELS, MAX_SQL, MAX_TITLE = 100, 24, 4000, 100
+MAX_VARS, MAX_VALUES = 10, 100
+_VAR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,39}$")
 KINDS = ("stat", "table", "bar", "line")
 SIZES = ("s", "m", "l")  # a third, half or the full width of the dashboard grid
 WINDOWS = ("1h", "6h", "24h", "7d", "30d", "90d", "all")
@@ -41,6 +44,38 @@ def _panels(raw: Any) -> list[dict]:
     return out
 
 
+def _variables(raw: Any) -> list[dict]:
+    """Dashboard variables, as in Logfire: a picker above the panels whose value replaces ``$name`` in panel queries (as a
+    quoted SQL string). Options come from a query (its first column) or a fixed list."""
+    if not isinstance(raw, list):
+        raise DashboardError("variables must be a list")
+    if len(raw) > MAX_VARS:
+        raise DashboardError(f"a dashboard is limited to {MAX_VARS} variables")
+    out, seen = [], set()
+    for v in raw:
+        if not isinstance(v, dict) or not _VAR.match(str(v.get("name") or "")):
+            raise DashboardError("a variable name starts with a letter and has only letters, digits and _ (up to 40)")
+        if v["name"] in seen:
+            raise DashboardError(f"variable {v['name']} is defined twice")
+        seen.add(v["name"])
+        sql = str(v.get("sql") or "").strip()
+        values = v.get("values") or []
+        if isinstance(values, str):
+            values = [x.strip() for x in values.split(",") if x.strip()]
+        if not isinstance(values, list) or len(values) > MAX_VALUES or not all(isinstance(x, (str, int, float)) for x in values):
+            raise DashboardError(f"values: up to {MAX_VALUES} plain values")
+        if len(sql) > MAX_SQL:
+            raise DashboardError(f"a query is limited to {MAX_SQL} characters")
+        if not sql and not values:
+            raise DashboardError(f"variable {v['name']} needs an options query or a list of values")
+        win = v.get("window", "24h")
+        if win not in WINDOWS:
+            raise DashboardError(f"window must be one of {', '.join(WINDOWS)}")
+        out.append({"name": v["name"], "label": str(v.get("label") or v["name"])[:60], "sql": sql, "values": [str(x)[:200] for x in values],
+                    "window": win})
+    return out
+
+
 def _name(name: Any) -> str:
     name = str(name or "").strip()
     if not name or len(name) > MAX_NAME:
@@ -49,18 +84,19 @@ def _name(name: Any) -> str:
 
 
 def _row(r) -> dict:
-    return {"id": r["id"], "name": r["name"], "panels": json.loads(r["panels"]), "created_at": r["created_at"], "updated_at": r["updated_at"]}
+    return {"id": r["id"], "name": r["name"], "panels": json.loads(r["panels"]), "variables": json.loads(r["variables"] or "[]") if "variables" in r.keys() else [],
+            "created_at": r["created_at"], "updated_at": r["updated_at"]}
 
 
-def create(store: Store, project_id: int, name: Any, panels: Any = None) -> dict:
-    name, panels = _name(name), _panels(panels or [])
+def create(store: Store, project_id: int, name: Any, panels: Any = None, variables: Any = None) -> dict:
+    name, panels, variables = _name(name), _panels(panels or []), _variables(variables or [])
     now = int(time.time())
     with store.catalog() as c:
         if c.execute("SELECT 1 FROM dashboards WHERE project_id = ? AND name = ?", (project_id, name)).fetchone():
             raise DashboardError("a dashboard with this name already exists")
-        cur = c.execute("INSERT INTO dashboards (project_id, name, panels, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-                        (project_id, name, json.dumps(panels), now, now))
-        return {"id": cur.lastrowid, "name": name, "panels": panels, "created_at": now, "updated_at": now}
+        cur = c.execute("INSERT INTO dashboards (project_id, name, panels, variables, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        (project_id, name, json.dumps(panels), json.dumps(variables), now, now))
+        return {"id": cur.lastrowid, "name": name, "panels": panels, "variables": variables, "created_at": now, "updated_at": now}
 
 
 def list_all(store: Store, project_id: int) -> list[dict]:
@@ -75,17 +111,18 @@ def get(store: Store, project_id: int, dash_id: int) -> dict | None:
     return _row(r) if r else None
 
 
-def update(store: Store, project_id: int, dash_id: int, name: Any = None, panels: Any = None) -> dict | None:
+def update(store: Store, project_id: int, dash_id: int, name: Any = None, panels: Any = None, variables: Any = None) -> dict | None:
     cur = get(store, project_id, dash_id)
     if cur is None:
         return None
     new_name = _name(name) if name is not None else cur["name"]
     new_panels = _panels(panels) if panels is not None else cur["panels"]
+    new_vars = _variables(variables) if variables is not None else cur["variables"]
     with store.catalog() as c:
         if c.execute("SELECT 1 FROM dashboards WHERE project_id = ? AND name = ? AND id != ?", (project_id, new_name, dash_id)).fetchone():
             raise DashboardError("a dashboard with this name already exists")
-        c.execute("UPDATE dashboards SET name = ?, panels = ?, updated_at = ? WHERE id = ? AND project_id = ?",
-                  (new_name, json.dumps(new_panels), int(time.time()), dash_id, project_id))
+        c.execute("UPDATE dashboards SET name = ?, panels = ?, variables = ?, updated_at = ? WHERE id = ? AND project_id = ?",
+                  (new_name, json.dumps(new_panels), json.dumps(new_vars), int(time.time()), dash_id, project_id))
     return get(store, project_id, dash_id)
 
 

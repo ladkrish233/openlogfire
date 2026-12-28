@@ -842,6 +842,11 @@ class Store:
                     self._reg.execute("ALTER TABLE mvars ADD COLUMN type_name TEXT")
                 except sqlite3.OperationalError:  # another opener added it first
                     pass
+            if "variables" not in {r[1] for r in self._reg.execute("PRAGMA table_info(dashboards)")}:
+                try:
+                    self._reg.execute("ALTER TABLE dashboards ADD COLUMN variables TEXT NOT NULL DEFAULT '[]'")
+                except sqlite3.OperationalError:  # another opener added it first
+                    pass
             if "description" not in {r[1] for r in self._reg.execute("PRAGMA table_info(projects)")}:
                 try:
                     self._reg.execute("ALTER TABLE projects ADD COLUMN description TEXT NOT NULL DEFAULT ''")

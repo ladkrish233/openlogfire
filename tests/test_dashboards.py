@@ -117,3 +117,15 @@ def test_pages_list_and_open_a_dashboard(world):
     assert view.status_code == 200 and "&lt;b&gt;Ops&lt;/b&gt;" in view.text and 'id="dash"' in view.text
     assert world.v.get(f"{A}/dashboards/999").status_code == 404
     assert world.b.get(f"{A}/dashboards/{d['id']}").status_code in (403, 404)
+
+
+def test_dashboard_variables_are_checked_and_kept(store):
+    d = dashboards.create(store, 1, "vars", [PANEL], [{"name": "service", "sql": "SELECT DISTINCT service_name FROM records"},
+                                                       {"name": "env", "label": "Environment", "values": "prod, staging"}])
+    assert [v["name"] for v in d["variables"]] == ["service", "env"] and d["variables"][1]["values"] == ["prod", "staging"]
+    assert dashboards.get(store, 1, d["id"])["variables"][1]["label"] == "Environment"
+    assert dashboards.update(store, 1, d["id"], variables=[])["variables"] == [] and dashboards.get(store, 1, d["id"])["panels"] == [PANEL]
+    for bad in ([{"name": "1x", "values": ["a"]}], [{"name": "a"}], [{"name": "a", "values": ["x"]}, {"name": "a", "values": ["y"]}],
+                [{"name": f"v{i}", "values": ["x"]} for i in range(11)], "nope"):
+        with pytest.raises(dashboards.DashboardError):
+            dashboards.create(store, 1, f"bad{id(bad)}", [], bad)

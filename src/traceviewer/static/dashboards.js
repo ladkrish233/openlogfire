@@ -30,6 +30,38 @@
   if (!root) return;
   var base2 = root.dataset.base, tq2 = root.dataset.tq || "", id = root.dataset.id, canWrite = root.dataset.write === "true";
   var panels = JSON.parse(root.dataset.panels || "[]"), labels = JSON.parse(root.dataset.labels || "{}");
+  var vars = JSON.parse(root.dataset.vars || "[]"), cur = {}, qs = new URLSearchParams(location.search);
+  // Dashboard variables: $name in a panel query becomes the picked value as a quoted SQL string.
+  function sub(sql) {
+    return sql.replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, function (m, n) {
+      if (!Object.prototype.hasOwnProperty.call(cur, n)) return m;
+      return "'" + String(cur[n]).replace(/'/g, "''") + "'";
+    });
+  }
+  function options(v) {
+    if (!v.sql) return Promise.resolve(v.values.slice());
+    return fetch(base2 + "/api/query" + tq2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sql: v.sql, window: v.window, limit: 200 }) })
+      .then(function (r) { return r.ok ? r.json() : { rows: [] }; })
+      .then(function (j) { var seen = {}, out = []; j.rows.forEach(function (r) { var x = r[0] == null ? "" : String(r[0]); if (!seen[x]) { seen[x] = 1; out.push(x); } }); return out; })
+      .catch(function () { return []; });
+  }
+  function buildBar() {
+    var bar = $("varbar"); bar.textContent = ""; bar.hidden = !vars.length; cur = {};
+    return Promise.all(vars.map(function (v) {
+      return options(v).then(function (opts) {
+        var want = qs.get("var-" + v.name), val = opts.indexOf(want) >= 0 ? want : (opts[0] || "");
+        cur[v.name] = val;
+        var lab = el("label", "selgrp", v.label + " "), sel = el("select"); sel.name = "var-" + v.name; sel.setAttribute("aria-label", v.label);
+        opts.forEach(function (o) { var op = el("option", "", o === "" ? "(empty)" : o); op.value = o; if (o === val) op.selected = true; sel.appendChild(op); });
+        if (!opts.length) { var none = el("option", "", "no options"); none.value = ""; sel.appendChild(none); }
+        sel.addEventListener("change", function () {
+          cur[v.name] = sel.value; qs.set("var-" + v.name, sel.value);
+          history.replaceState(history.state, "", location.pathname + "?" + qs.toString()); draw();
+        });
+        lab.appendChild(sel); return lab;
+      });
+    })).then(function (labs) { labs.forEach(function (l) { bar.appendChild(l); }); });
+  }
   var grid = $("panels"), pform = $("panel-form"), perr = $("panel-err"), editing = -1;
 
   var dragFrom = -1;
@@ -70,7 +102,7 @@
   }
   function runPanel(p, body) {
     body.textContent = "Loading...";
-    fetch(base2 + "/api/query" + tq2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sql: p.sql, window: p.window, limit: 500 }) })
+    fetch(base2 + "/api/query" + tq2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sql: sub(p.sql), window: p.window, limit: 500 }) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (x) {
         body.textContent = "";
@@ -89,7 +121,7 @@
     grid.textContent = ""; $("no-panels").hidden = panels.length > 0;
     panels.forEach(function (p, i) {
       var card = el("article", "card panelcard kind-" + p.kind + " size-" + (p.size || "m")), head = el("header"), body = el("div", "pbody");
-      head.appendChild(el("h3", "", p.title)); head.appendChild(el("span", "pill scope", p.kind)); head.appendChild(el("span", "muted small", labels[p.window] || p.window)); head.appendChild(el("span", "grow"));
+      head.appendChild(el("h3", "", p.title.replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, function (m, n) { return Object.prototype.hasOwnProperty.call(cur, n) ? cur[n] : m; }))); head.appendChild(el("span", "pill scope", p.kind)); head.appendChild(el("span", "muted small", labels[p.window] || p.window)); head.appendChild(el("span", "grow"));
       if (canWrite) {
         head.appendChild(iconBtn("◀", "Move earlier", function () { move(i, i - 1); }));
         head.appendChild(iconBtn("▶", "Move later", function () { move(i, i + 1); }));
@@ -128,9 +160,40 @@
       if (n && n.trim()) api(base2, tq2, "/" + id, "PUT", { name: n.trim() }).then(function (d) { root.dataset.name = d.name; $("dash-title").textContent = d.name; document.title = d.name + " - Dashboards"; }).catch(function (x) { alert(x.message); });
     });
   }
+  // ---- variables editor
+  var vform = $("vars-form");
+  function varRow(v) {
+    var row = el("div", "fgrid varrow");
+    [["name", "Name", "service", 40], ["label", "Label", "Service", 60], ["values", "Values (comma separated)", "api, worker", 2000]].forEach(function (f) {
+      var l = el("label", "", f[1]), i = el("input"); i.name = f[0]; i.maxLength = f[3]; i.placeholder = f[2];
+      i.value = f[0] === "values" ? (v.values || []).join(", ") : (v[f[0]] || ""); l.appendChild(i); row.appendChild(l);
+    });
+    var ql = el("label", "wide", "Options query (instead of values)"), q = el("textarea"); q.name = "sql"; q.rows = 2; q.maxLength = 4000; q.spellcheck = false;
+    q.placeholder = "SELECT DISTINCT service_name FROM records"; q.value = v.sql || ""; ql.appendChild(q); row.appendChild(ql);
+    var rm = el("button", "", "Remove"); rm.type = "button"; rm.addEventListener("click", function () { row.remove(); }); row.appendChild(rm);
+    return row;
+  }
+  if (vform && canWrite) {
+    $("edit-vars").addEventListener("click", function () {
+      var rows = $("vars-rows"); rows.textContent = ""; $("vars-err").textContent = "";
+      (vars.length ? vars : [{}]).forEach(function (v) { rows.appendChild(varRow(v)); });
+      vform.hidden = false;
+    });
+    $("vars-add").addEventListener("click", function () { $("vars-rows").appendChild(varRow({})); });
+    $("vars-cancel").addEventListener("click", function () { vform.hidden = true; });
+    vform.addEventListener("submit", function (e) {
+      e.preventDefault(); $("vars-err").textContent = "";
+      var list = [].map.call($("vars-rows").querySelectorAll(".varrow"), function (r) {
+        var g = function (n) { return r.querySelector("[name=" + n + "]").value.trim(); };
+        return { name: g("name"), label: g("label"), sql: g("sql"), values: g("values") };
+      }).filter(function (v) { return v.name || v.sql || v.values; });
+      api(base2, tq2, "/" + id, "PUT", { variables: list }).then(function (d) { vars = d.variables; vform.hidden = true; return buildBar(); }).then(draw)
+        .catch(function (x) { $("vars-err").textContent = x.message; });
+    });
+  }
   var del = $("del-dash");
   if (del) del.addEventListener("click", function () {
     if (confirm("Delete this dashboard and all its panels?")) api(base2, tq2, "/" + id, "DELETE").then(function () { location.href = base2 + "/dashboards" + tq2; }).catch(function (x) { alert(x.message); });
   });
-  draw();
+  buildBar().then(draw);
 })();

@@ -283,8 +283,15 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
         """OpAMP over WebSocket: the same exchange as HTTP, and while the Collector stays connected the server pushes a
         changed policy within two seconds instead of waiting for its next message."""
         import asyncio
+        from urllib.parse import urlsplit
         from .api import get_store_for
         from . import opamp
+        origin = ws.headers.get("origin")
+        if origin and urlsplit(origin).netloc != ws.headers.get("host", ""):
+            # Browsers always send Origin on a WebSocket and the OpAMP Supervisor does not: refuse web pages from other
+            # sites, which could otherwise read a Fleet policy from a local-mode viewer (no tokens there)
+            await ws.close(code=1008)
+            return
         try:
             project_id = await run_in_threadpool(auth.ingest_project, ws.headers)
         except Conflict:

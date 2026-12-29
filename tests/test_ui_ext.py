@@ -1026,6 +1026,9 @@ def test_opamp_over_websocket_pushes_a_changed_policy(srv, monkeypatch):
     with pytest.raises(WebSocketDisconnect):  # no token: refused
         with c.websocket_connect("/v1/opamp") as ws:
             ws.receive_bytes()
+    with pytest.raises(WebSocketDisconnect):  # a web page from another site: refused even with a token
+        with c.websocket_connect("/v1/opamp", headers={"Authorization": f"Bearer {write}", "Origin": "https://evil.example"}) as ws:
+            ws.receive_bytes()
     with c.websocket_connect("/v1/opamp", headers={"Authorization": f"Bearer {write}"}) as ws:
         hello = A(instance_uid=b"\x05" * 16, capabilities=0x7)
         kv = hello.agent_description.identifying_attributes.add(); kv.key = "service.name"; kv.value.string_value = "ws-collector"
@@ -1037,3 +1040,12 @@ def test_opamp_over_websocket_pushes_a_changed_policy(srv, monkeypatch):
         opamp.assign(srv.store, srv.pid, agent["id"], pol["id"])
         pushed = S.FromString(opamp.ws_unframe(ws.receive_bytes()))  # sent without the agent asking
         assert "openlogfire Fleet policy: ws-policy" in pushed.remote_config.config.config_map[""].body.decode()
+
+
+def test_override_patterns_that_backtrack_are_refused(srv):
+    from traceviewer import variables
+    variables.create(srv.store, srv.pid, "p", "string", "a")
+    for bad in ("(a+)+", "(\\w*)*x", "(ab+)*", "(a+){2,}"):
+        with pytest.raises(variables.VariableError):
+            variables.set_overrides(srv.store, srv.pid, "p", [{"conditions": [{"attribute": "e", "op": "matches", "value": bad}], "version": 1}])
+    assert variables.set_overrides(srv.store, srv.pid, "p", [{"conditions": [{"attribute": "e", "op": "matches", "value": "[a-z]+@corp\\.com"}], "version": 1}])

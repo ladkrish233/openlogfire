@@ -148,6 +148,7 @@ def bucket(name: str, key: str) -> int:
 OPS = {"equals": "value-equals", "not_equals": "value-does-not-equal", "in": "value-is-in", "not_in": "value-is-not-in",
        "matches": "value-matches-regex", "not_matches": "value-does-not-match-regex", "present": "key-is-present", "absent": "key-is-not-present"}
 MAX_OVERRIDES, MAX_CONDITIONS = 20, 10
+_NESTED_REPEAT = re.compile(r"\((?:[^()\\]|\\.)*[+*}](?:\)|\|[^()]*\))\s*[+*{]")  # a group that repeats and is itself repeated
 
 
 def _cond_ok(c: dict, attrs: dict) -> bool:
@@ -206,6 +207,8 @@ def set_overrides(store: Store, project_id: int, name: str, rules) -> dict | Non
                         re.compile(str(val))
                     except re.error as e:
                         raise VariableError(f"bad pattern: {e}") from None
+                    if _NESTED_REPEAT.search(str(val)):  # (a+)+ and friends backtrack for ages on a crafted value
+                        raise VariableError("that pattern repeats a repeated group, which can take very long to match; simplify it")
                     val = str(val)[:500]
                 elif op in ("present", "absent"):
                     val = None

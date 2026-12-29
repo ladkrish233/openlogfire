@@ -143,12 +143,89 @@ def bucket(name: str, key: str) -> int:
     return zlib.crc32(f"{name}\0{key}".encode()) % 100
 
 
-def resolve(store: Store, project_id: int, name: str, key: str = "") -> dict | None:
-    """{name, value, version}: the rollout version for keys inside the rollout, else the live one. No key: always live."""
+# Override rules, as Logfire's: when every condition on the caller's attributes holds, that version is served instead of
+# the rollout. Operators and the Logfire SDK condition kind each maps to.
+OPS = {"equals": "value-equals", "not_equals": "value-does-not-equal", "in": "value-is-in", "not_in": "value-is-not-in",
+       "matches": "value-matches-regex", "not_matches": "value-does-not-match-regex", "present": "key-is-present", "absent": "key-is-not-present"}
+MAX_OVERRIDES, MAX_CONDITIONS = 20, 10
+
+
+def _cond_ok(c: dict, attrs: dict) -> bool:
+    a, op, val = c["attribute"], c["op"], c.get("value")
+    if op == "present":
+        return a in attrs
+    if op == "absent":
+        return a not in attrs
+    if a not in attrs:
+        return op in ("not_equals", "not_in", "not_matches")
+    got = str(attrs[a])
+    if op == "equals":
+        return got == str(val)
+    if op == "not_equals":
+        return got != str(val)
+    if op in ("in", "not_in"):
+        return (got in [str(x) for x in val]) == (op == "in")
+    try:
+        hit = re.search(str(val), got) is not None
+    except re.error:
+        return False
+    return hit == (op == "matches")
+
+
+def set_overrides(store: Store, project_id: int, name: str, rules) -> dict | None:
+    """Replace a variable's override rules: [{"conditions": [{"attribute", "op", "value"}], "version": N}], first match wins."""
+    if not isinstance(rules, list) or len(rules) > MAX_OVERRIDES:
+        raise VariableError(f"overrides: a list of up to {MAX_OVERRIDES} rules")
+    clean = []
+    with store.catalog() as c:
+        v = _var(c, project_id, name)
+        if v is None:
+            return None
+        for r in rules:
+            conds = r.get("conditions") if isinstance(r, dict) else None
+            if not isinstance(conds, list) or not 1 <= len(conds) <= MAX_CONDITIONS:
+                raise VariableError(f"each override needs 1-{MAX_CONDITIONS} conditions")
+            try:
+                version = int(r.get("version"))
+            except (TypeError, ValueError):
+                raise VariableError("each override needs a version") from None
+            if not _has_version(c, v["id"], version):
+                raise VariableError(f"there is no version {version}")
+            out = []
+            for cd in conds:
+                a, op, val = str(cd.get("attribute") or "").strip()[:200], cd.get("op"), cd.get("value")
+                if not a or op not in OPS:
+                    raise VariableError(f"a condition needs an attribute and one of: {', '.join(OPS)}")
+                if op in ("in", "not_in"):
+                    val = [x.strip() for x in val.split(",") if x.strip()] if isinstance(val, str) else val
+                    if not isinstance(val, list) or not val:
+                        raise VariableError(f"{op}: give a list of values")
+                    val = [str(x)[:200] for x in val][:100]
+                elif op in ("matches", "not_matches"):
+                    try:
+                        re.compile(str(val))
+                    except re.error as e:
+                        raise VariableError(f"bad pattern: {e}") from None
+                    val = str(val)[:500]
+                elif op in ("present", "absent"):
+                    val = None
+                else:
+                    val = str(val if val is not None else "")[:200]
+                out.append({"attribute": a, "op": op, "value": val})
+            clean.append({"conditions": out, "version": version})
+        c.execute("UPDATE mvars SET overrides = ? WHERE id = ?", (json.dumps(clean), v["id"]))
+    return get(store, project_id, name)
+
+
+def resolve(store: Store, project_id: int, name: str, key: str = "", attrs: dict | None = None) -> dict | None:
+    """{name, value, version}: the first override whose conditions all hold for ``attrs``, else the rollout version for keys
+    inside the rollout, else the live one. No key: always live (unless an override matches)."""
     v = get(store, project_id, name)
     if v is None:
         return None
-    use = v["candidate_version"] if v["candidate_version"] and v["rollout_pct"] and key and bucket(name, key) < v["rollout_pct"] else v["live_version"]
+    rules = json.loads(v.get("overrides") or "[]") if isinstance(v.get("overrides"), str) else (v.get("overrides") or [])
+    hit = next((r for r in rules if attrs is not None and all(_cond_ok(c, attrs) for c in r["conditions"])), None)
+    use = hit["version"] if hit else v["candidate_version"] if v["candidate_version"] and v["rollout_pct"] and key and bucket(name, key) < v["rollout_pct"] else v["live_version"]
     row = next(x for x in v["versions"] if x["version"] == use)
     return {"name": name, "kind": v["kind"], "value": json.loads(row["value"]), "version": use}
 
@@ -308,7 +385,25 @@ def sdk_config(store: Store, project_id: int) -> dict:
             latest = max(vers)
             type_name = v["type_name"] if "type_name" in v.keys() else ""
             schema = json.loads(types[type_name]) if type_name and types.get(type_name) else None
+            overrides = []
+            for r in json.loads(v["overrides"] or "[]") if "overrides" in v.keys() else []:
+                if r["version"] not in vers:
+                    continue
+                lab = f"v{r['version']}"
+                labels.setdefault(lab, {"version": r["version"], "serialized_value": vers[r["version"]]})
+                conds = []
+                for c in r["conditions"]:
+                    kind = OPS[c["op"]]
+                    if c["op"] in ("in", "not_in"):
+                        conds.append({"kind": kind, "attribute": c["attribute"], "values": c["value"]})
+                    elif c["op"] in ("matches", "not_matches"):
+                        conds.append({"kind": kind, "attribute": c["attribute"], "pattern": c["value"]})
+                    elif c["op"] in ("present", "absent"):
+                        conds.append({"kind": kind, "attribute": c["attribute"]})
+                    else:
+                        conds.append({"kind": kind, "attribute": c["attribute"], "value": c["value"]})
+                overrides.append({"conditions": conds, "rollout": {"labels": {lab: 1.0}}})
             out[v["name"]] = {"name": v["name"], "description": v["description"] or None, "labels": labels, "rollout": {"labels": share},
-                              "overrides": [], "latest_version": {"version": latest, "serialized_value": vers[latest]},
+                              "overrides": overrides, "latest_version": {"version": latest, "serialized_value": vers[latest]},
                               "json_schema": schema, "type_name": type_name or None}
     return {"variables": out}

@@ -984,3 +984,34 @@ def test_logfire_sdk_gets_live_variable_updates(srv, monkeypatch):
         threading.Timer(0.2, lambda: variables.add_version(srv.store, srv.pid, "flag", True)).start()
         got = next(x for x in lines if x.startswith("data:"))
         assert '"updated"' in got
+
+
+def test_variable_override_rules(srv):
+    """Override rules serve a version to callers whose attributes match (first match wins), over the HTTP API, on the
+    page and in the Logfire SDK's VariablesConfig (as RolloutOverride with a label for that version)."""
+    from traceviewer import variables
+    variables.create(srv.store, srv.pid, "limit", "number", 10)
+    variables.add_version(srv.store, srv.pid, "limit", 100)
+    variables.add_version(srv.store, srv.pid, "limit", 1000)
+    rules = [{"conditions": [{"attribute": "plan", "op": "equals", "value": "enterprise"}], "version": 3},
+             {"conditions": [{"attribute": "country", "op": "in", "value": "IN, US"}, {"attribute": "beta", "op": "present"}], "version": 2}]
+    assert variables.set_overrides(srv.store, srv.pid, "limit", rules)
+    res = lambda **a: variables.resolve(srv.store, srv.pid, "limit", "u1", a)["value"]
+    assert res(plan="enterprise") == 1000 and res(country="IN", beta="1") == 100 and res(country="IN") == 10 and res() == 10
+    for bad in ([{"conditions": [], "version": 2}], [{"conditions": [{"attribute": "a", "op": "nope", "value": 1}], "version": 2}],
+                [{"conditions": [{"attribute": "a", "op": "equals", "value": 1}], "version": 9}],
+                [{"conditions": [{"attribute": "a", "op": "matches", "value": "("}], "version": 2}]):
+        with pytest.raises(variables.VariableError):
+            variables.set_overrides(srv.store, srv.pid, "limit", bad)
+    _, read = srv.acc.create_token(srv.pid, "read")
+    c = srv.client()
+    api = c.get("/o/acme/p/app/api/variables/limit", params={"key": "u1", "attr.plan": "enterprise"}, headers={"Authorization": f"Bearer {read}"}).json()
+    assert api["value"] == 1000 and api["version"] == 3
+    g = c.get("/v1/variables/", headers={"Authorization": f"bearer {read}"}).json()["variables"]["limit"]
+    assert g["labels"]["v3"] == {"version": 3, "serialized_value": "1000"}
+    assert g["overrides"][0] == {"conditions": [{"kind": "value-equals", "attribute": "plan", "value": "enterprise"}], "rollout": {"labels": {"v3": 1.0}}}
+    assert g["overrides"][1]["conditions"] == [{"kind": "value-is-in", "attribute": "country", "values": ["IN", "US"]}, {"kind": "key-is-present", "attribute": "beta"}]
+    page = srv.m.get("/o/acme/p/app/variables/limit").text
+    assert "Overrides" in page and "<code>plan</code> equals <code>enterprise</code>" in page
+    assert form(srv, srv.m, "/o/acme/p/app/variables/limit/overrides", action="remove", index="0").status_code == 303
+    assert len(variables.get(srv.store, srv.pid, "limit")["overrides"] and __import__("json").loads(variables.get(srv.store, srv.pid, "limit")["overrides"])) == 1

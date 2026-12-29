@@ -42,4 +42,6 @@ greeting.get(targeting_key=user_id).value
 ```
 
 Install `logfire[variables]`. The live version is served as the `production` label; a percentage rollout as a `candidate`
-label with that share. The SDK polls every minute; there are no instant (SSE) updates and no conditional overrides yet.
+label with that share; override rules (Managed variables > a variable > Overrides) as the SDK's conditional overrides, so
+`greeting.get(attributes={"plan": "enterprise"})` gets the version the rule names. Changes reach running apps within about
+two seconds over the SDK's live-update stream (it otherwise polls every minute).

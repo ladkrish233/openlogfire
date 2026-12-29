@@ -106,7 +106,9 @@ def variable_page(request: Request, name: str, theme: str = "", store: Store = D
         raise HTTPException(404, "variable not found")
     for x in v["versions"]:
         x["pretty"] = json.dumps(json.loads(x["value"]), indent=2, ensure_ascii=False)
-    return templates.TemplateResponse(request, "variable.html", {"theme": _theme(theme), "v": v, "can_admin": role_at_least(scope.role, "admin")})
+    rules = json.loads(v.get("overrides") or "[]")
+    return templates.TemplateResponse(request, "variable.html", {"theme": _theme(theme), "v": v, "can_admin": role_at_least(scope.role, "admin"),
+                                                                 "rules": rules, "ops": list(variables.OPS)})
 
 
 @router.post("/variables/{name}/versions")
@@ -141,6 +143,26 @@ async def rollout(request: Request, name: str, store: Store = Depends(get_store)
     return _back(scope, name)
 
 
+@router.post("/variables/{name}/overrides")
+async def overrides(request: Request, name: str, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    """Add or remove an override rule (form: action=add with attribute/op/value/version, or action=remove with index)."""
+    need(scope, "member")
+    d = await read_form(request)
+    v = variables.get(store, scope.project_id, name)
+    if v is None:
+        raise HTTPException(404, "variable not found")
+    rules = json.loads(v.get("overrides") or "[]")
+    if d.get("action") == "remove":
+        try:
+            rules.pop(int(d.get("index", "")))
+        except (ValueError, IndexError):
+            raise HTTPException(422, "no such rule") from None
+    else:
+        rules.append({"conditions": [{"attribute": d.get("attribute", ""), "op": d.get("op", "equals"), "value": d.get("value", "")}], "version": d.get("version")})
+    _call(variables.set_overrides, store, scope.project_id, name, rules)
+    return _back(scope, name)
+
+
 @router.post("/variables/{name}/delete")
 async def delete_variable(request: Request, name: str, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     need(scope, "admin")
@@ -151,9 +173,11 @@ async def delete_variable(request: Request, name: str, store: Store = Depends(ge
 
 
 @router.get("/api/variables/{name}")
-def read_variable(name: str, key: str = "", store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> dict:
-    """For apps: a read token (or a session) gets the value this key should see."""
-    r = variables.resolve(store, scope.project_id, name, key[:200])
+def read_variable(request: Request, name: str, key: str = "", store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> dict:
+    """For apps: a read token (or a session) gets the value this key should see. Attributes for override rules come as
+    ``attr.<name>=value`` query parameters (e.g. ?key=u1&attr.plan=enterprise)."""
+    attrs = {k[5:]: v[:200] for k, v in request.query_params.items() if k.startswith("attr.") and len(k) <= 205}
+    r = variables.resolve(store, scope.project_id, name, key[:200], attrs or None)
     if r is None:
         raise HTTPException(404, "variable not found")
     return r

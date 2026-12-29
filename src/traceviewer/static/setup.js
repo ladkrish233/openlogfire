@@ -11,7 +11,7 @@
     var v = document.getElementById("setup-ask-q").value.trim(); if (!v) return;
     out.hidden = false; out.textContent = "Thinking...";
     fetch(f.getAttribute("data-api"), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: v }) })
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (r) { return olfJSON(r); })
       .then(function (x) { out.textContent = x.ok ? x.j.answer : (x.j.detail || "No answer."); })
       .catch(function () { out.textContent = "The model could not be reached."; });
   });

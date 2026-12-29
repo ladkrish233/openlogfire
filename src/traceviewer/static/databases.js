@@ -27,7 +27,7 @@
   function load(schema, table) {
     body.textContent = "Loading..."; host.hidden = false;
     fetch(base + "/api/databases/tables/" + encodeURIComponent(schema) + "/" + encodeURIComponent(table) + tq)
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (r) { return olfJSON(r); })
       .then(function (x) {
         if (!x.ok) { body.textContent = ""; body.appendChild(el("p", "err small", x.j.detail || "The request failed.")); return; }
         draw(x.j, schema, table);

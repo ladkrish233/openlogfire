@@ -133,8 +133,10 @@ def test_trace_page_is_one_plain_span_tree(traj_client):
 def test_span_detail_header_pills_tabs_and_facts(client):
     html = client.get(f"/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment").text
     for s in ("class=\"mlabel\">message</span><h1>llm call</h1>", "service_name", "trace_id", "span_id", "otel_scope_name", "Span took", "Latency p95", "Operations",
-              "Details", "Exception Traceback", "Raw Data", "Pretty", "JSON", 'class="facts"', "Attributes"):
+              "Details", "Raw Data", "Pretty", "JSON", 'class="facts"', "Attributes"):
         assert s in html
+    assert "Exception Traceback" not in html  # as in Logfire, that tab is there only when the span has an exception
+    assert "Exception Traceback" in client.get(f"/traces/{tid(1).hex()}/spans/{sid(3).hex()}/fragment").text
     assert 'class="card system"' in html and 'class="card user"' in html and 'class="card assistant"' in html
     assert "<details class=\"tool\"" in html and 'class="banner"' not in html
     assert 'data-act="close"' in html

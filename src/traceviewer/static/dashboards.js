@@ -7,7 +7,7 @@
   function svg(tag, attrs) { var e = document.createElementNS(SVG, tag); Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); }); return e; }
   function api(base, tq, path, method, body) {
     return fetch(base + "/api/dashboards" + path + tq, { method: method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })
-      .then(function (r) { if (r.status === 204) return null; return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || "The request failed."); return j; }); });
+      .then(function (r) { if (r.status === 204) return null; return olfJSON(r).then(function (x) { if (!x.ok) throw new Error(x.j.detail); return x.j; }); });
   }
 
   // ---- list page
@@ -103,7 +103,7 @@
   function runPanel(p, body) {
     body.textContent = "Loading...";
     fetch(base2 + "/api/query" + tq2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sql: sub(p.sql), window: p.window, limit: 500 }) })
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (r) { return olfJSON(r); })
       .then(function (x) {
         body.textContent = "";
         if (!x.ok) { body.appendChild(el("p", "err small", x.j.detail || "The query failed.")); return; }

@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ title }} - openlogfire</title><link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/app.css?v={{ asset_v }}"><script src="/static/theme.js?v={{ asset_v }}"></script></head>
+<body class="errpage"><main class="errbox" role="main">
+<p class="errcode">{{ status }}</p><h1>{{ title }}</h1><p class="errmsg">{{ message }}</p>
+<p class="erracts">{% if fix %}<a class="btnlink primary" href="{{ fix.href }}">{{ fix.label }}</a>{% endif %}<a class="btnlink" href="{{ back }}">Go back</a></p>
+</main></body></html>

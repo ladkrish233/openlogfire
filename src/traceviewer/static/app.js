@@ -410,7 +410,7 @@
     var v = q.value.trim(); if (!v) { q.placeholder = "Describe what you want to see, then press the wand"; q.focus(); return; }
     note.hidden = false; note.className = "cmdnote muted small"; note.textContent = "Writing the filter..."; ai.disabled = true;
     fetch(ai.getAttribute("data-api"), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ command: v }) })
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (r) { return olfJSON(r); })
       .then(function (x) {
         ai.disabled = false;
         if (!x.ok) { note.className = "cmdnote err small"; note.textContent = x.j.detail || "The filter could not be written."; return; }

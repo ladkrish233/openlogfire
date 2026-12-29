@@ -405,6 +405,8 @@ def test_agent_detail_tabs_icon_optimizer_and_annotation_export(srv):
     assert a.post(f"{base}/icon", data={"csrf": tok, "icon": "", "hue": "0"}).status_code == 303 and "🤖" not in a.get(base).text  # reset
     # no gateway model: the optimizer explains what is missing instead of failing
     assert a.post(f"{base}/optimize", data={"csrf": tok}).status_code == 409
+    nomodel = a.get(base, params={"tab": "optimize"}).text  # and the tab says so up front, with no button that can only fail
+    assert "The optimizer needs a model" in nomodel and "/gateway" in nomodel and "Run optimizer" not in nomodel
     seen = {}
     def fake(model, msgs_):
         seen["prompt"] = msgs_[1]["content"]

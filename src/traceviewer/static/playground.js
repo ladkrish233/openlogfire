@@ -117,7 +117,7 @@
       row = document.createElement("div"); row.className = "cmprow"; thread.appendChild(row);
       var b2 = JSON.parse(JSON.stringify(body)); b2.model = cmp; var s0 = performance.now(), tr2 = null;
       fetch(base + "/gateway/v1/chat/completions" + tq, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b2) })
-        .then(function (r) { tr2 = r.headers.get("x-openlogfire-trace-id"); return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (r) { tr2 = r.headers.get("x-openlogfire-trace-id"); return olfJSON(r); })
         .then(function (x) {
           var m = x.ok && x.j.choices && x.j.choices[0] ? x.j.choices[0].message || {} : null, u = (x.j && x.j.usage) || {};
           var out = m ? (m.content || "") + (m.tool_calls ? "\n" + JSON.stringify(m.tool_calls, null, 2) : "") : ((x.j.error && x.j.error.message) || x.j.detail || "The request failed.");
@@ -128,7 +128,7 @@
     var label = cmp ? ($("pg-anon").checked ? "Response A" : $("model").value) : "";
     if ($("pg-stream").checked) { streamMain(body, t0, label, row); return; }
     fetch(base + "/gateway/v1/chat/completions" + tq, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-      .then(function (r) { trace = r.headers.get("x-openlogfire-trace-id"); return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (r) { trace = r.headers.get("x-openlogfire-trace-id"); return olfJSON(r); })
       .then(function (x) {
         $("send").disabled = false; stat.textContent = "";
         if (!x.ok) { show((x.j.error && x.j.error.message) || x.j.detail || "The request failed."); return; }
@@ -162,8 +162,9 @@
       trace = r.headers.get("x-openlogfire-trace-id");
       var ct = r.headers.get("content-type") || "";
       if (!r.ok || ct.indexOf("text/event-stream") < 0 || !r.body) {  // an error, or a provider that answered in one piece
-        return r.json().then(function (j) {
-          if (!r.ok) { done((j.error && j.error.message) || j.detail || "The request failed."); return; }
+        return olfJSON(r).then(function (x) {
+          var j = x.j;
+          if (!r.ok) { done((j.error && j.error.message) || j.detail); return; }
           var m = (j.choices && j.choices[0] && j.choices[0].message) || {}; text = m.content || ""; calls = m.tool_calls || []; usage = j.usage || {};
           bb = bubble("assistant", text, null, label, row, row ? null : ae); done();
         });

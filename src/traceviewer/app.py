@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
 from pathlib import Path
@@ -461,12 +462,60 @@ def create_app(config: Config | None = None, store: Store | None = None,
         app.include_router(pg_router, prefix=prefix, dependencies=[Depends(_admins_only)])  # one server-wide DSN: never for plain viewers or read tokens
     app.mount("/static", ui_static, name="static")
 
+    from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+    from fastapi.exceptions import RequestValidationError
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    def _browser_page(request: Request) -> bool:
+        """A page the browser itself opened (a link or a plain form), not fetch() from our scripts or an API client: those
+        keep the JSON error, a person gets a page."""
+        path = request.url.path
+        return "text/html" in request.headers.get("accept", "") and "/api/" not in path and not path.startswith(("/v1/", "/static/"))
+
+    def _error_page(request: Request, status: int, message: str):
+        from .ui import templates
+        titles = {500: "Something broke", 400: "That did not work", 401: "Please sign in", 403: "Not allowed", 404: "Not found", 409: "Something is missing first",
+                  413: "Too large", 422: "That did not work", 429: "Too many requests", 502: "Another service failed", 503: "Not available right now"}
+        m = re.match(r"(/o/[^/]+/p/[^/]+)", request.url.path)
+        fix = {"href": m.group(1) + "/gateway", "label": "Open the Gateway page"} if m and "Gateway page" in message else None
+        ref = request.headers.get("referer", "")
+        same = ref.startswith(f"{request.url.scheme}://{request.url.netloc}/")  # never send people back to another site
+        back = ref if same and ref.split("?")[0] != str(request.url).split("?")[0] else (m.group(1) + "/" if m else "/")
+        msg = message[:1].upper() + message[1:] if message else "Something went wrong."
+        return templates.TemplateResponse(request, "http_error.html", {"status": status, "title": titles.get(status, "Something went wrong"),
+                                                                        "message": msg if msg.endswith((".", "?", "!")) else msg + ".", "fix": fix, "back": back},
+                                          status_code=status)
+
     @app.exception_handler(AuthRequired)
     async def _auth_required(request: Request, _: AuthRequired):
+        if request.method != "GET" and _browser_page(request):  # a form sent after the session expired: sign in, then back to that page
+            ref = request.headers.get("referer", "")
+            same = ref.startswith(f"{request.url.scheme}://{request.url.netloc}/")
+            nxt = ref.split(request.url.netloc, 1)[1] if same else "/"
+            return RedirectResponse("/login?" + urlencode({"next": nxt}), status_code=303)
         if "/api" in request.url.path or request.method != "GET":
             return JSONResponse({"detail": "authentication required"}, status_code=401)
         nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
         return RedirectResponse("/login?" + urlencode({"next": nxt}), status_code=303)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, e: StarletteHTTPException):
+        if _browser_page(request) and e.status_code >= 400:
+            return _error_page(request, e.status_code, str(e.detail) if isinstance(e.detail, str) else "")
+        return await http_exception_handler(request, e)
+
+    @app.exception_handler(Exception)
+    async def _crash(request: Request, e: Exception):  # the traceback is still logged by the server
+        logger.exception("unhandled error on %s %s", request.method, request.url.path)
+        if _browser_page(request):
+            return _error_page(request, 500, "something broke on our side; it has been logged. Try again, and if it keeps happening, report it")
+        return JSONResponse({"detail": "internal error"}, status_code=500)
+
+    @app.exception_handler(RequestValidationError)
+    async def _bad_params(request: Request, e: RequestValidationError):
+        if _browser_page(request):
+            return _error_page(request, 422, "some of the values in that link or form are not valid")
+        return await request_validation_exception_handler(request, e)
 
     @app.exception_handler(Redirect)
     async def _redirect(_: Request, r: Redirect):

@@ -1,3 +1,20 @@
+// olfJSON(response) -> {ok, j}: never throws on a non-JSON body (a proxy's error page, a crash) and always gives j.detail as
+// readable text (FastAPI sends a list for invalid input), so pages show a sentence, not [object Object] or nothing.
+window.olfJSON = function (r) {
+  return r.text().then(function (t) {
+    var j;
+    try { j = t ? JSON.parse(t) : {}; } catch (e) { j = {}; }
+    if (j === null || typeof j !== "object" || Array.isArray(j)) j = { data: j };
+    if (!r.ok) {
+      var d = j.detail;
+      if (Array.isArray(d)) d = d.map(function (x) { return (x && x.msg) || String(x); }).join("; ");
+      else if (d && typeof d === "object") d = d.message || JSON.stringify(d);
+      j.detail = d || (r.status === 401 ? "Please sign in again." : r.status === 403 ? "You do not have access to do that." :
+        r.status >= 500 ? "The server could not do that (" + r.status + "). Try again in a moment." : "The request failed (" + r.status + ").");
+    }
+    return { ok: r.ok, j: j };
+  });
+};
 // Every page: send the CSRF token with same-origin writes (cookie-authenticated API calls need X-CSRF-Token),
 // and submit forms whose <select data-autosubmit> changed (the CSP forbids inline handlers).
 (function () {

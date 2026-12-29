@@ -231,7 +231,7 @@ async def agent_optimize(request: Request, name: str, store: Store = Depends(get
 
 @router.get("/agents/{name:path}", response_class=HTMLResponse)
 def agent_page(request: Request, name: str, theme: str = "", window: str = "7d", tab: str = "metrics", q: str = "", page: int = 0,
-               store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+               store: Store = Depends(get_store), scope: Scope = Depends(ui_scope), gw=Depends(get_gateway)):
     window = _win(window)
     tab = tab if tab in ("metrics", "runs", "info", "optimize") else "metrics"
     runs = agents_detail.runs(store, scope.project_id, name, window)
@@ -269,6 +269,11 @@ def agent_page(request: Request, name: str, theme: str = "", window: str = "7d",
         ctx["info"] = agents_detail.info(store, scope.project_id, name, window, runs[0])
     else:
         ctx["opts"] = agents_detail.optimizations(store, scope.project_id, name)
+        try:  # say up front when there is no model, instead of a button that can only fail
+            sqlai.default_model(gw, scope.project_id)
+            ctx["no_model"] = ""
+        except sqlai.SqlAiError as e:
+            ctx["no_model"] = str(e)
     return templates.TemplateResponse(request, "agent.html", ctx)
 
 

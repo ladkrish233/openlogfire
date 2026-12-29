@@ -61,7 +61,7 @@
     ["window", "source", "level", "q", "end"].forEach(function (k) { payload[k] = f.get(k) || ""; });
     sum.hidden = false; sumBody.textContent = "Reading the logs..."; sumMeta.textContent = ""; ai.disabled = true;
     fetch(form.getAttribute("data-api"), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) })
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (r) { return olfJSON(r); })
       .then(function (x) {
         ai.disabled = false;
         if (!x.ok) { sumBody.textContent = x.j.detail || "The summary could not be written."; return; }

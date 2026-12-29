@@ -4,7 +4,7 @@
   function go() {
     run.disabled = true; stat.textContent = "Running..."; out.hidden = err.hidden = true;
     fetch(box.dataset.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: code.value }) })
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (r) { return olfJSON(r); })
       .then(function (x) {
         run.disabled = false;
         if (!x.ok) { stat.textContent = x.j.detail || "The run failed."; return; }

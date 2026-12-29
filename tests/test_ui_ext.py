@@ -1080,3 +1080,34 @@ def test_otlp_logs_show_in_live_as_log_records(srv):
     assert [list(r) for r in rows] == [["log", 0]]  # the error-level log is not an exception, as in Logfire
     from traceviewer.agentrun import service_stats
     assert service_stats(srv.store.service_spans(srv.pid, "shop", agent_only=False), agent_only=False)["requests"] == 1  # logs are not requests
+
+
+def test_errors_reach_people_as_pages_and_scripts_as_json(srv, monkeypatch):
+    """A failing plain form (no model for Optimize) or link shows a page with the message, never raw JSON; fetch() and
+    API clients keep the JSON error."""
+    monkeypatch.delenv("OPENLOGFIRE_SQL_AI_MODEL", raising=False)
+    page_hdr = {"accept": "text/html,application/xhtml+xml"}
+    tok = csrf_of(srv.m.get("/account").text)
+    r = srv.m.post("/o/acme/p/app/agents/support/optimize", data={"csrf": tok}, headers={**page_hdr, "referer": f"{srv.m.base_url}/o/acme/p/app/agents/support"})
+    assert r.status_code == 409 and r.headers["content-type"].startswith("text/html")
+    assert "Add a model on the Gateway page first" in r.text and 'href="/o/acme/p/app/gateway"' in r.text and '{"detail"' not in r.text
+    assert f'href="{srv.m.base_url}/o/acme/p/app/agents/support"' in r.text  # Go back returns to the page the form was on
+    r = srv.m.post("/o/acme/p/app/agents/support/optimize", data={"csrf": tok}, headers={"accept": "*/*"})  # fetch()'s default
+    assert r.status_code == 409 and r.json()["detail"].startswith("add a model")
+    r = srv.m.post("/o/acme/p/app/api/sql/ai", json={"question": "x"}, headers=page_hdr)  # API paths always answer JSON
+    assert r.headers["content-type"].startswith("application/json")
+    r = srv.m.get("/o/acme/p/app/no-such-page", headers=page_hdr)
+    assert r.status_code == 404 and "Not found" in r.text and "<html" in r.text
+    assert srv.m.get("/o/acme/p/app/no-such-page").headers["content-type"].startswith("application/json")
+    r = srv.m.get("/o/acme/p/app/metrics", params={"window": "1h", "metric": "x" * 10}, headers={**page_hdr, "referer": "https://evil.example/"})
+    assert r.status_code == 200  # a normal page is untouched
+    bad = srv.m.get("/o/acme/p/app/traces/zz/spans/zz", headers={**page_hdr, "referer": "https://evil.example/x"})
+    assert bad.status_code in (404, 422) and "evil.example" not in bad.text  # Go back never points at another site
+
+
+def test_a_form_sent_after_the_session_expired_goes_to_sign_in(srv):
+    anon = srv.client()
+    r = anon.post("/o/acme/p/app/agents/support/optimize", data={"csrf": "x"},
+                  headers={"accept": "text/html", "referer": f"{anon.base_url}/o/acme/p/app/agents/support"})
+    assert r.status_code == 303 and r.headers["location"] == "/login?next=%2Fo%2Facme%2Fp%2Fapp%2Fagents%2Fsupport"
+    assert anon.post("/o/acme/p/app/api/sql/ai", json={}).status_code == 401  # scripts still get 401 JSON

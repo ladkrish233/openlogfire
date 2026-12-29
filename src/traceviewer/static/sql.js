@@ -89,7 +89,7 @@
     ui.err.hidden = true; ui.stat.textContent = "Running...";
     fetch(base + "/api/query" + tq, { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ sql: cell.text, window: cell.win, limit: Number(cell.lim), explain: !!explain }) })
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (r) { return olfJSON(r); })
       .then(function (x) {
         if (!x.ok) { ui.out.textContent = ""; ui.stat.textContent = ""; ui.err.hidden = false; ui.err.textContent = x.j.detail || "The query failed."; cell.res = null; }
         else { cell.res = x.j; drawResult(x.j, ui.out, ui.stat, ui.csv); if (!explain) remember(cell.text); }
@@ -144,7 +144,7 @@
     function askAi() {
       var q = aiq.value.trim(); if (!q) return; aist.textContent = "Writing..."; aigo.disabled = true;
       fetch(base + "/api/sql/ai" + tq, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: q }) })
-        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (r) { return olfJSON(r); })
         .then(function (x) {
           aigo.disabled = false;
           if (!x.ok) { aist.textContent = x.j.detail || "The assistant could not answer."; return; }

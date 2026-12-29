@@ -65,3 +65,18 @@ jobs:
         run: python -m pytest -q -p no:cacheprovider tests/test_chstore.py
         env:
           CLICKHOUSE_TEST_URL: http://olf:olftest@127.0.0.1:8123
+      - name: Start a 2-shard ClickHouse cluster
+        run: |
+          docker network create chnet
+          for n in 1 2; do
+            extra=""; [ $n = 1 ] && extra="-v $PWD/tests/clickhouse-cluster/keeper.xml:/etc/clickhouse-server/config.d/keeper.xml:ro"
+            docker run -d --name ch$n --hostname ch$n --network chnet -p 1812$((n + 3)):8123 -e CLICKHOUSE_USER=olf -e CLICKHOUSE_PASSWORD=olftest \
+              --ulimit nofile=262144:262144 -v $PWD/tests/clickhouse-cluster/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro $extra clickhouse/clickhouse-server:25.8
+          done
+          for i in $(seq 60); do curl -sf http://127.0.0.1:18124/ping && curl -sf http://127.0.0.1:18125/ping && break; sleep 2; done
+          sleep 5
+      - name: Test on the cluster
+        run: python -m pytest -q -p no:cacheprovider tests/test_chstore.py
+        env:
+          CLICKHOUSE_TEST_URL: http://olf:olftest@127.0.0.1:18124
+          CLICKHOUSE_TEST_CLUSTER: olf

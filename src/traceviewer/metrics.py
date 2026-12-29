@@ -65,6 +65,8 @@ def store_points(db_path: str, project_id: int, rows: list[tuple], now: float | 
         c.commit()
     finally:
         c.close()
+    from . import chstore
+    chstore.mirror(project_id, rows, "metrics")  # no-op unless CLICKHOUSE_URL is set
     return len(rows)
 
 

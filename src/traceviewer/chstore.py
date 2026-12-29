@@ -87,24 +87,51 @@ def retention_days() -> int:
         return 365
 
 
-def setup() -> None:
-    """Create the database and table (idempotent); the TTL follows CLICKHOUSE_RETENTION_DAYS."""
-    base, db, auth = _conn()
-    request(f"CREATE DATABASE IF NOT EXISTS {db}", settings={"database": "default"})
-    request(f"CREATE DATABASE IF NOT EXISTS {db}_query", settings={"database": "default"})  # empty: the default database of Workbench queries
-    ttl = f"toDateTime(intDiv(start_ns, 1000000000)) + INTERVAL {retention_days()} DAY"
-    request(f"""CREATE TABLE IF NOT EXISTS spans (
-        project_id UInt32, trace_id FixedString(32), span_id FixedString(16), parent_span_id Nullable(FixedString(16)),
+def cluster() -> str:
+    """CLICKHOUSE_CLUSTER names a cluster from the server's remote_servers: tables are then created on every node and read
+    through Distributed tables (spans sharded by trace, so one trace stays on one shard and FINAL stays correct)."""
+    c = os.environ.get("CLICKHOUSE_CLUSTER", "").strip()
+    if c and not c.replace("_", "").replace("-", "").isalnum():
+        raise ChError("CLICKHOUSE_CLUSTER may use letters, digits, _ and - only")
+    return c
+
+
+TABLES = {  # name: (columns, engine and keys, TTL time column, sharding key on a cluster)
+    "spans": ("""project_id UInt32, trace_id FixedString(32), span_id FixedString(16), parent_span_id Nullable(FixedString(16)),
         name String, kind Nullable(Int32), start_ns Int64, end_ns Nullable(Int64), status Nullable(Int32),
         service_name Nullable(String), scope_name Nullable(String), session_id Nullable(String), semantic_kind Nullable(String),
         operation_name Nullable(String), model Nullable(String), tokens_in Nullable(Int64), tokens_out Nullable(Int64), cost Nullable(Float64),
         error UInt8, attributes String CODEC(ZSTD(3)), resource String CODEC(ZSTD(3)), received_at Int64, content String CODEC(ZSTD(3)),
-        INDEX by_name name TYPE bloom_filter GRANULARITY 4)
-    ENGINE = ReplacingMergeTree(received_at)
-    PARTITION BY toYYYYMM(toDateTime(intDiv(start_ns, 1000000000)))
-    ORDER BY (project_id, trace_id, span_id)
-    TTL {ttl}""")
-    request(f"ALTER TABLE spans MODIFY TTL {ttl}")  # a changed retention applies to an existing table too
+        INDEX by_name name TYPE bloom_filter GRANULARITY 4""",
+              "ReplacingMergeTree(received_at) PARTITION BY toYYYYMM(toDateTime(intDiv(start_ns, 1000000000))) ORDER BY (project_id, trace_id, span_id)",
+              "start_ns", "cityHash64(trace_id)"),
+    "metric_points": ("project_id UInt32, name String, unit String, service String, ts_ns Int64, value Float64, count UInt64, "
+                      "attrs String CODEC(ZSTD(3)), mtype LowCardinality(String)",
+                      "MergeTree PARTITION BY toYYYYMM(toDateTime(intDiv(ts_ns, 1000000000))) ORDER BY (project_id, name, ts_ns)", "ts_ns", "rand()"),
+    "log_records": ("project_id UInt32, ts_ns Int64, level LowCardinality(String), source LowCardinality(String), service String, "
+                    "body String CODEC(ZSTD(3)), attrs String CODEC(ZSTD(3))",
+                    "MergeTree PARTITION BY toYYYYMM(toDateTime(intDiv(ts_ns, 1000000000))) ORDER BY (project_id, ts_ns)", "ts_ns", "rand()"),
+}
+
+
+def _local(table: str) -> str:
+    """Where rows physically live: the table itself on one server, <table>_local on each node of a cluster."""
+    return table + "_local" if cluster() else table
+
+
+def setup() -> None:
+    """Create the databases and tables (idempotent); the TTL follows CLICKHOUSE_RETENTION_DAYS."""
+    base, db, auth = _conn()
+    cl = cluster()
+    on = f" ON CLUSTER `{cl}`" if cl else ""
+    request(f"CREATE DATABASE IF NOT EXISTS {db}{on}", settings={"database": "default"})
+    request(f"CREATE DATABASE IF NOT EXISTS {db}_query{on}", settings={"database": "default"})  # empty: the default database of Workbench queries
+    for table, (cols, engine, tcol, shard) in TABLES.items():
+        ttl = f"toDateTime(intDiv({tcol}, 1000000000)) + INTERVAL {retention_days()} DAY"
+        request(f"CREATE TABLE IF NOT EXISTS {_local(table)}{on} ({cols}) ENGINE = {engine} TTL {ttl}")
+        request(f"ALTER TABLE {_local(table)}{on} MODIFY TTL {ttl}")  # a changed retention applies to an existing table too
+        if cl:
+            request(f"CREATE TABLE IF NOT EXISTS {table}{on} AS {_local(table)} ENGINE = Distributed(`{cl}`, {db}, {_local(table)}, {shard})")
 
 
 _set_up: set[str] = set()
@@ -128,9 +155,28 @@ def _row(project_id: int, s: Span) -> dict:
             "attributes": s.attributes or "{}", "resource": s.resource or "{}", "received_at": s.received_at or 0, "content": (content or "")[:MAX_CONTENT]}
 
 
+def _insert(table: str, rows: list[dict]) -> None:
+    request(f"INSERT INTO {table} FORMAT JSONEachRow", "\n".join(json.dumps(r, ensure_ascii=False) for r in rows).encode(),
+            {"input_format_skip_unknown_fields": 1, "distributed_foreground_insert": 1})  # on a cluster: return once the shards have the rows
+
+
 def insert(project_id: int, spans: list[Span]) -> None:
-    rows = "\n".join(json.dumps(_row(project_id, s), ensure_ascii=False) for s in spans)
-    request("INSERT INTO spans FORMAT JSONEachRow", rows.encode(), {"input_format_skip_unknown_fields": 1})
+    _insert("spans", [_row(project_id, s) for s in spans])
+
+
+def insert_points(project_id: int, rows: list[tuple]) -> None:
+    """metrics.store_points rows: (name, unit, service, ts_ns, value, count, attrs[, type])."""
+    _insert("metric_points", [{"project_id": project_id, "name": r[0], "unit": r[1] or "", "service": r[2] or "", "ts_ns": r[3], "value": r[4],
+                               "count": r[5] or 1, "attrs": r[6] or "{}", "mtype": r[7] if len(r) > 7 else ""} for r in rows])
+
+
+def insert_logs(project_id: int, rows: list[tuple]) -> None:
+    """logs.store_records rows: (ts_ns, level, source, service, body, attrs)."""
+    _insert("log_records", [{"project_id": project_id, "ts_ns": r[0], "level": r[1], "source": r[2], "service": r[3] or "", "body": r[4], "attrs": r[5] or "{}"}
+                            for r in rows])
+
+
+INSERTERS = {"spans": insert, "metrics": insert_points, "logs": insert_logs}
 
 
 class _Mirror:
@@ -144,7 +190,7 @@ class _Mirror:
         self._lk = threading.Lock()
         threading.Thread(target=self._run, name="clickhouse-mirror", daemon=True).start()
 
-    def put(self, project_id: int, spans: list[Span]) -> None:
+    def put(self, project_id: int, spans: list, kind: str = "spans") -> None:
         if self.q.qsize() >= MAX_QUEUED:
             try:
                 _, old = self.q.get_nowait()
@@ -153,7 +199,7 @@ class _Mirror:
             except queue.Empty:
                 pass
         self._count(len(spans))
-        self.q.put((project_id, list(spans)))
+        self.q.put(((kind, project_id), list(spans)))
 
     def _count(self, n: int, dropped: int = 0) -> None:
         with self._lk:
@@ -163,7 +209,7 @@ class _Mirror:
     def _run(self) -> None:
         while True:
             first = self.q.get()
-            batch: dict[int, list[Span]] = {first[0]: list(first[1])}
+            batch: dict[tuple, list] = {first[0]: list(first[1])}  # (kind, project) -> rows
             n, until = len(first[1]), time.monotonic() + FLUSH_S
             while n < BATCH_ROWS and time.monotonic() < until:
                 try:
@@ -176,8 +222,8 @@ class _Mirror:
             while True:
                 try:
                     ensure()
-                    for pid, spans in batch.items():
-                        insert(pid, spans)  # a retry may insert some rows twice: ReplacingMergeTree + FINAL keeps one
+                    for (kind, pid), rows in batch.items():
+                        INSERTERS[kind](pid, rows)  # a retry may insert some rows twice: ReplacingMergeTree + FINAL keeps one
                     break
                 except ChError as e:
                     logger.warning("could not copy %d spans to ClickHouse (retrying in %.0f s): %s", n, delay, e)
@@ -193,15 +239,16 @@ _mirror: _Mirror | None = None
 _mlock = threading.Lock()
 
 
-def mirror(project_id: int, spans: list[Span]) -> None:
-    """Queue spans for ClickHouse (no-op unless CLICKHOUSE_URL is set). Never raises into the ingest path."""
+def mirror(project_id: int, spans: list, kind: str = "spans") -> None:
+    """Queue spans (or metric points / log records: kind "metrics" / "logs") for ClickHouse; no-op unless CLICKHOUSE_URL
+    is set. Never raises into the ingest path."""
     global _mirror
     if not spans or not enabled():
         return
     with _mlock:
         if _mirror is None:
             _mirror = _Mirror()
-    _mirror.put(project_id, spans)
+    _mirror.put(project_id, spans, kind)
 
 
 def wait(timeout: float = 30) -> bool:
@@ -262,6 +309,16 @@ def backfill(store, chunk: int = BATCH_ROWS) -> int:
                 spans.append(sp)
             insert(p["project_id"], spans)
             n += len(spans)
+    with store.catalog() as c:  # metric points and log records (the catalog keeps 7 days of them)
+        for table, cols, fn in (("metric_points", "project_id, name, unit, service, ts_ns, value, count, attrs, mtype", insert_points),
+                                ("log_records", "project_id, ts_ns, level, source, service, body, attrs", insert_logs)):
+            cur = c.execute(f"SELECT {cols} FROM {table} ORDER BY project_id")
+            while rows := cur.fetchmany(chunk):
+                by: dict[int, list] = {}
+                for r in rows:
+                    by.setdefault(r[0], []).append(tuple(r[1:]))
+                for pid, part in by.items():
+                    fn(pid, part)
     return n
 
 
@@ -275,5 +332,7 @@ def query_db() -> tuple[str, str]:
 
 def drop_project(project_id: int) -> None:
     """A deleted project's spans go from ClickHouse too."""
-    request(f"ALTER TABLE spans DELETE WHERE project_id = {int(project_id)}")
+    on = f" ON CLUSTER `{cluster()}`" if cluster() else ""
+    for t in TABLES:
+        request(f"ALTER TABLE {_local(t)}{on} DELETE WHERE project_id = {int(project_id)}")
 

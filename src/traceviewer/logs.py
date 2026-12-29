@@ -120,6 +120,8 @@ def store_records(db_path: str, project_id: int, rows: list[tuple], now: float |
         c.commit()
     finally:
         c.close()
+    from . import chstore
+    chstore.mirror(project_id, rows, "logs")  # no-op unless CLICKHOUSE_URL is set
     return len(rows)
 
 

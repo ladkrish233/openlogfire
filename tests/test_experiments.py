@@ -191,4 +191,5 @@ def test_detail_page_shows_the_real_creation_date(w):
     eid = w.run(ds).json()["id"]
     w.wait(eid)
     html = w.a.get(f"/o/acme/p/app/experiments/{eid}").text
-    assert "1970" not in html and str(time.gmtime().tm_year) in html
+    sub = html.split('<p class="sub">', 1)[1].split("</p>", 1)[0]  # the date line only: random ids elsewhere on the page may hold any digits
+    assert "1970" not in sub and str(time.gmtime().tm_year) in sub, sub

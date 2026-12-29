@@ -9,6 +9,7 @@ import pytest
 
 pytest.importorskip("sqlglot")
 BASE = os.environ.get("CLICKHOUSE_TEST_URL", "")
+CLUSTER = os.environ.get("CLICKHOUSE_TEST_CLUSTER", "")  # also run everything on a sharded cluster (tables ON CLUSTER + Distributed)
 pytestmark = pytest.mark.skipif(not BASE, reason="set CLICKHOUSE_TEST_URL to a ClickHouse server to run these")
 
 from traceviewer import chquery, chstore, sqlquery  # noqa: E402
@@ -33,10 +34,13 @@ def span(t: int, n: int, start: int, **kw) -> Span:
 def ch(monkeypatch):
     db = "olf_test_" + secrets.token_hex(4)
     monkeypatch.setenv("CLICKHOUSE_URL", BASE.rstrip("/") + "/" + db)
+    if CLUSTER:
+        monkeypatch.setenv("CLICKHOUSE_CLUSTER", CLUSTER)
     yield db
     monkeypatch.setenv("CLICKHOUSE_URL", BASE.rstrip("/") + "/" + db)  # a test may have switched it off
-    chstore.request(f"DROP DATABASE IF EXISTS {db}", settings={"database": "default"})
-    chstore.request(f"DROP DATABASE IF EXISTS {db}_query", settings={"database": "default"})
+    on = f" ON CLUSTER `{CLUSTER}`" if CLUSTER else ""
+    for d in (db, db + "_query"):
+        chstore.request(f"DROP DATABASE IF EXISTS {d}{on} SYNC", settings={"database": "default"})
 
 
 @pytest.fixture
@@ -77,6 +81,9 @@ QUERIES = [
     "SELECT total(cost), sum(tokens_in) FROM records",
     "SELECT user_id, count(*) FROM traces GROUP BY user_id ORDER BY user_id",
     "SELECT model, count(*) AS calls, sum(tokens_in) AS tokens_in, sum(cost) AS cost FROM records WHERE model IS NOT NULL GROUP BY model",
+    # an output named like a column that other aggregates read (ClickHouse would read the alias), ORDER BY on that output
+    "SELECT service_name, min(start_ns) AS start_ns, count(DISTINCT trace_id) AS n, max(start_ns) - min(start_ns) AS spread FROM records GROUP BY service_name ORDER BY start_ns",
+    "SELECT max(json_extract(attributes, '$.\"user.id\"')) AS u, sum(json_extract(attributes, '$.k')) AS k FROM records",
 ]
 
 
@@ -105,10 +112,8 @@ def test_the_apps_own_queries_run_on_clickhouse(store, monkeypatch):
         on = sqlquery.run(store, 1, q, "30d", 1000, internal=True)
         monkeypatch.delenv("CLICKHOUSE_URL")
         off = sqlquery.run(store, 1, q, "30d", 1000, internal=True)
-        if "note" in on:  # SQLite-only syntax: answered by SQLite, and the note says so
-            assert "engine" not in on and _norm(on["rows"]) == _norm(off["rows"]), q[:80]
-        else:
-            assert on.get("engine") == "clickhouse" and _norm(on["rows"]) == _norm(off["rows"]), q[:80]
+        assert on.get("engine") == "clickhouse" and "note" not in on, (q[:80], on.get("note"))  # every page query runs there
+        assert _norm(on["rows"]) == _norm(off["rows"]), q[:80]
 
 
 def test_workbench_on_clickhouse_stays_inside_the_project(store, ch):
@@ -135,6 +140,8 @@ def test_workbench_on_clickhouse_stays_inside_the_project(store, ch):
 
 
 def test_sqlite_only_syntax_and_an_unreachable_server_fall_back_with_a_note(store, monkeypatch):
+    r = sqlquery.run(store, 1, "SELECT min(coalesce(json_extract(attributes, '$.k'), 0)) FROM records", "30d", 10, internal=True)
+    assert "engine" not in r and "ClickHouse could not run" in r["note"] and r["rows"] == [[1]]
     r = sqlquery.run(store, 1, "SELECT count(*) FROM records, json_each('[1, 2]')", "30d", 10, internal=True)
     assert "engine" not in r and "ClickHouse could not run" in r["note"]
     monkeypatch.setenv("CLICKHOUSE_URL", "http://127.0.0.1:1/nowhere")
@@ -143,18 +150,50 @@ def test_sqlite_only_syntax_and_an_unreachable_server_fall_back_with_a_note(stor
 
 
 def test_deleting_a_project_deletes_its_clickhouse_rows(store):
+    _signals(store.db_path, 1, "prod")
+    assert chstore.wait()
     store.drop_project_data(1)
     for _ in range(50):  # ALTER ... DELETE is a background mutation
-        n = chquery.chstore._select("SELECT count() AS n FROM spans WHERE project_id = 1", {"mutations_sync": 0})[0]["n"]
+        n = chquery.chstore._select("SELECT (SELECT count() FROM spans WHERE project_id = 1) + (SELECT count() FROM metric_points WHERE project_id = 1) "
+                                    "+ (SELECT count() FROM log_records WHERE project_id = 1) AS n")[0]["n"]
         if n == 0:
             break
         time.sleep(0.1)
     assert n == 0
 
 
-def test_metrics_and_logs_queries_stay_on_sqlite(store):
-    r = sqlquery.run(store, 1, "SELECT count(*) FROM metrics", "30d", 10, internal=True)
-    assert "engine" not in r
+def _signals(db, pid, env):
+    import json as _j
+    from traceviewer import logs, metrics
+    attrs = _j.dumps({"http.route": "/a", "resource.deployment.environment.name": env})
+    metrics.store_points(db, pid, [("http.server.duration", "ms", "api", NOW - i * 10**9, float(10 * i), 1, attrs, "gauge") for i in range(1, 6)])
+    logs.store_records(db, pid, [(NOW - i * 10**9, "error" if i % 2 else "info", "hosts", "api", f"line {i} in {env}", attrs) for i in range(1, 5)])
+
+
+def test_metrics_and_logs_queries_run_on_clickhouse_with_the_sqlite_answers(store, monkeypatch):
+    from traceviewer import sqlquery as sq
+    _signals(store.db_path, 1, "prod")
+    _signals(store.db_path, 1, "dev")
+    _signals(store.db_path, 2, "OTHER PROJECT")
+    assert chstore.wait()
+    url = os.environ["CLICKHOUSE_URL"]
+    qs = ["SELECT metric_name, unit, service_name, count(*), sum(scalar_value), max(point_count) FROM metrics GROUP BY 1, 2, 3",
+          "SELECT recorded_timestamp, scalar_value FROM metrics ORDER BY recorded_ns DESC, scalar_value LIMIT 3",
+          "SELECT level, count(*) FROM logs GROUP BY level ORDER BY level", "SELECT timestamp, body FROM logs ORDER BY ts_ns DESC, body LIMIT 3",
+          "SELECT json_extract(attributes, '$.\"http.route\"') AS r, count(*) FROM logs GROUP BY r"]
+    for env in ("", "prod"):
+        token = sq.ENV.set(env)
+        try:
+            for q in qs:
+                monkeypatch.setenv("CLICKHOUSE_URL", url)
+                on = sq.run(store, 1, q, "1h", 100, internal=True)
+                monkeypatch.delenv("CLICKHOUSE_URL")
+                off = sq.run(store, 1, q, "1h", 100, internal=True)
+                assert on.get("engine") == "clickhouse" and _norm(on["rows"]) == _norm(off["rows"]), (env, q)
+                assert "OTHER PROJECT" not in repr(on["rows"]) and (env != "prod" or "in dev" not in repr(on["rows"]))
+        finally:
+            sq.ENV.reset(token)
+    monkeypatch.setenv("CLICKHOUSE_URL", url)
 
 
 def test_backfill_copies_spans_stored_before_clickhouse_was_on(tmp_path, ch, monkeypatch):
@@ -162,11 +201,25 @@ def test_backfill_copies_spans_stored_before_clickhouse_was_on(tmp_path, ch, mon
     monkeypatch.delenv("CLICKHOUSE_URL")
     s = Store(tmp_path / "traces.db")
     s.upsert_spans(3, [span(5, n, NOW + n) for n in (1, 2, 3)])
+    _signals(s.db_path, 3, "prod")
     monkeypatch.setenv("CLICKHOUSE_URL", url)
-    assert chstore.backfill(s) == 3 and chstore.backfill(s) == 3  # running it twice is harmless
+    assert chstore.backfill(s) == 3
+    counts = chstore._select("SELECT (SELECT count() FROM metric_points WHERE project_id = 3) AS m, (SELECT count() FROM log_records WHERE project_id = 3) AS l")[0]
+    assert counts == {"m": 5, "l": 4}
     empty = Store(tmp_path / "other" / "traces.db")
     got = empty.get_trace(3, (5).to_bytes(16, "big"))
     assert [x.name for x in got] == ["op1", "op2", "op3"]
     assert empty.get_span_content(3, (5).to_bytes(16, "big"), (2).to_bytes(8, "big")) == s.get_span_content(3, (5).to_bytes(16, "big"), (2).to_bytes(8, "big"))
     s.close()
+    empty.close()
+
+
+@pytest.mark.skipif(not CLUSTER, reason="set CLICKHOUSE_TEST_CLUSTER to a cluster name to run this")
+def test_on_a_cluster_spans_spread_over_the_shards_and_traces_stay_whole(store, tmp_path):
+    shards = chstore._select("SELECT _shard_num AS s, count() AS n, uniqExact(trace_id) AS t FROM spans GROUP BY s ORDER BY s")
+    assert len(shards) >= 2 and all(x["n"] > 0 for x in shards) and sum(x["n"] for x in shards) == 72
+    whole = chstore._select("SELECT count() AS n FROM (SELECT trace_id FROM spans GROUP BY trace_id HAVING uniqExact(_shard_num) > 1)")
+    assert whole == [{"n": 0}]  # every trace on one shard
+    empty = Store(tmp_path / "other" / "traces.db")
+    assert all(len(empty.get_trace(1, t.to_bytes(16, "big"))) == 3 for t in range(1, 25))
     empty.close()

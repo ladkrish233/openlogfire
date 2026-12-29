@@ -1,0 +1,10 @@
+<clickhouse>
+  <remote_servers>
+    <olf>
+      <shard><replica><host>ch1</host><port>9000</port><user>olf</user><password>olftest</password></replica></shard>
+      <shard><replica><host>ch2</host><port>9000</port><user>olf</user><password>olftest</password></replica></shard>
+    </olf>
+  </remote_servers>
+  <zookeeper><node><host>ch1</host><port>9181</port></node></zookeeper>
+  <distributed_ddl><path>/clickhouse/task_queue/ddl</path></distributed_ddl>
+</clickhouse>

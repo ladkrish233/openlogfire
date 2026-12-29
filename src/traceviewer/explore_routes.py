@@ -86,11 +86,12 @@ WINDOW_LABELS = {"1h": "Last hour", "6h": "Last 6 hours", "24h": "Last day", "7d
 # Live) stay on the exact raw path.
 ROLLUP_WINDOWS = {"24h", "7d", "30d", "90d", "all"}
 AGENTS_SQL = """SELECT a.agent AS agent, count(*) AS runs, sum(t.error_count > 0) AS failed, sum(t.cost) AS cost, sum(t.tokens_in) AS tokens_in,
-  sum(t.tokens_out) AS tokens_out, round(avg(t.duration_ms), 1) AS avg_ms, max(t.start_ns) AS last_ns, a.provider AS provider, max(a.model) AS model
-FROM (SELECT trace_id, coalesce(json_extract(attributes, '$."gen_ai.agent.name"'), replace(span_name, 'invoke_agent ', '')) AS agent,
-             (SELECT json_extract(r.attributes, '$."gen_ai.system"') FROM records r WHERE r.trace_id = records.trace_id AND r.kind = 'llm' LIMIT 1) AS provider,
-             (SELECT r.model FROM records r WHERE r.trace_id = records.trace_id AND r.kind = 'llm' AND r.model IS NOT NULL LIMIT 1) AS model
-      FROM records WHERE kind = 'agent' GROUP BY trace_id) a JOIN traces t ON t.trace_id = a.trace_id GROUP BY a.agent, a.provider"""
+  sum(t.tokens_out) AS tokens_out, round(avg(t.duration_ms), 1) AS avg_ms, max(t.start_ns) AS last_ns, l.provider AS provider, max(l.model) AS model
+FROM (SELECT trace_id, coalesce(json_extract(attributes, '$."gen_ai.agent.name"'), replace(span_name, 'invoke_agent ', '')) AS agent
+      FROM records WHERE kind = 'agent' GROUP BY trace_id) a JOIN traces t ON t.trace_id = a.trace_id
+LEFT JOIN (SELECT trace_id, max(json_extract(attributes, '$."gen_ai.system"')) AS provider, max(model) AS model FROM records WHERE kind = 'llm' GROUP BY trace_id) l
+  ON l.trace_id = a.trace_id
+GROUP BY a.agent, l.provider"""
 AGENT_USAGE_SQL = """SELECT coalesce(json_extract(attributes, '$."gen_ai.agent.name"'), replace(span_name, 'invoke_agent ', '')) AS agent,
   cast(start_ns / {bsec}000000000 AS INTEGER) AS b, count(*) AS n FROM records WHERE kind = 'agent' GROUP BY agent, b ORDER BY b"""
 MODELS_SQL = """SELECT model, coalesce(json_extract(attributes, '$."gen_ai.system"'), 'unknown') AS provider, count(*) AS calls, sum(is_exception) AS errors,
@@ -274,12 +275,12 @@ def agent_page(request: Request, name: str, theme: str = "", window: str = "7d",
 ERRORS_SQL = """SELECT coalesce(json_extract(attributes, '$."exception.type"'), json_extract(attributes, '$."error.type"'), 'Error') AS etype,
   substr(coalesce(json_extract(attributes, '$."exception.message"'), json_extract(attributes, '$."error.message"'), span_name), 1, 200) AS message,
   service_name AS service, count(*) AS n, count(DISTINCT trace_id) AS traces, min(start_ns) AS first_ns, max(start_ns) AS last_ns,
-  (SELECT r2.trace_id FROM records r2 WHERE r2.is_exception = 1 AND r2.service_name = records.service_name ORDER BY r2.start_ns DESC LIMIT 1) AS trace_id
+  substr(max(start_ns || trace_id), 20) AS trace_id  -- the group's latest trace: start_ns has 19 digits from 2001 to 2286, so text order is time order
 FROM records WHERE is_exception = 1 GROUP BY etype, message, service_name ORDER BY last_ns DESC"""
 
 
 ROOTS = "FROM records WHERE (parent_span_id IS NULL OR parent_span_id = '')"
-SERVICES_AGG = f"""SELECT service_name AS service, count(*) AS requests, sum(coalesce((SELECT max(c.is_exception) FROM records c WHERE c.trace_id = records.trace_id), 0)) AS errors,
+SERVICES_AGG = f"""SELECT service_name AS service, count(*) AS requests, sum(CASE WHEN trace_id IN (SELECT trace_id FROM records WHERE is_exception = 1) THEN 1 ELSE 0 END) AS errors,
   round(avg(duration_ms), 1) AS avg_ms, max(start_ns) AS last_ns {ROOTS} GROUP BY service_name"""
 SERVICES_SAMPLE = f"SELECT service_name AS service, duration_ms AS d {ROOTS} ORDER BY start_ns DESC"
 EXACT_PCT_MAX = 1000  # up to this many requests (the internal query row cap) Services shows exact p95/p99, not histogram edges

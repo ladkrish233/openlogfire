@@ -20,7 +20,6 @@ rate limit. The data shows up as two views:
 from __future__ import annotations
 
 import contextvars
-import re
 import sqlite3
 import threading
 import time
@@ -197,7 +196,7 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
     lo_ns = None if WINDOWS[window] is None else time.time_ns() - WINDOWS[window] * 10**9
     note = None
     from . import chquery
-    if not explain and chquery.ready() and not re.search(r"\b(metrics|logs)\b", sql, re.I):  # metrics and logs stay in SQLite
+    if not explain and chquery.ready():
         try:
             return chquery.run(project_id, sql, lo_ns, limit, ENV.get(), TIMEOUT_S)
         except chquery.QueryRefused as e:

@@ -39,11 +39,20 @@ The database and table are created on first use.
 | SQL Workbench, dashboards, alerts | SQLite over the kept days | run on ClickHouse over any window; you still write the same SQLite SQL |
 | Opening a trace or a span body | SQLite | SQLite, then ClickHouse once SQLite's retention removed it |
 | Deleting a project | its files go | its ClickHouse rows go too |
-| Metrics and logs queries | SQLite (7 days) | unchanged: still SQLite |
+| Metrics and logs | SQLite (7 days) | also copied; `metrics` and `logs` queries run on ClickHouse over its whole retention |
 
 If ClickHouse is down, spans queue (up to 200 batches, then the oldest are dropped with a warning) and queries fall back
-to SQLite with a note saying so. A query that uses SQLite-only syntax (`json_each`, correlated subqueries inside an
-aggregate) also runs on SQLite, with a note.
+to SQLite with a note saying so. A query that uses SQLite-only syntax (`json_each`, a correlated subquery inside an
+aggregate, `json_extract` nested in an expression inside an aggregate) also runs on SQLite, with a note. Every query the
+app's own pages run works on ClickHouse.
+
+## A cluster
+
+To spread data over several ClickHouse servers, define the cluster in their `remote_servers` config (with ClickHouse
+Keeper for `ON CLUSTER`) and set `CLICKHOUSE_CLUSTER=<name>`. Tables are then created on every node as `<table>_local`,
+with a Distributed table in front: spans are sharded by trace, so one trace stays on one shard (reads stay correct and a
+trace is still one point read); metric points and log records spread evenly. Point `CLICKHOUSE_URL` at any node.
+`tests/clickhouse-cluster/` holds a two-shard example, and CI runs every test on it.
 
 ## Safety
 
@@ -55,16 +64,17 @@ cap. Give the viewer a ClickHouse user that can only use its own database.
 
 ## Table
 
-One `ReplacingMergeTree` table, `spans`, ordered by `(project_id, trace_id, span_id)` (a trace is one point read),
+Three tables: `metric_points` and `log_records` (MergeTree, ordered by project and time), and one `ReplacingMergeTree` table, `spans`, ordered by `(project_id, trace_id, span_id)` (a trace is one point read),
 partitioned by month, with a TTL of `CLICKHOUSE_RETENTION_DAYS`. Attributes, resource and span bodies are ZSTD-compressed
 columns. Copying a span twice is harmless: reads use `FINAL`, which keeps one row per span.
 
 ## Tested
 
 `tests/test_chstore.py` runs against a real ClickHouse 25.8 in CI: copies read back identically (trace and body),
-updates replace rather than add, a dozen Workbench queries give the same rows as SQLite, 12 of the app's 15 built-in queries
-run on ClickHouse with the same answers (the other three fall back to SQLite), 18 escape attempts are refused or stay
-inside the project, an unreachable server falls back, backfill can run twice, and project delete removes the rows.
+updates replace rather than add, 14 Workbench queries and every one of the app's built-in queries give the same rows as
+SQLite, metrics and logs queries give the same rows (with and without an environment picked), 23 escape attempts are refused
+or stay inside the project, an unreachable server falls back, backfill copies spans, metrics and logs, and project delete
+removes all three. The same tests run on a single server and on a two-shard cluster.
 
 ## Measured
 

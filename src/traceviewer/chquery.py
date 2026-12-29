@@ -14,7 +14,7 @@ import time
 
 from . import chstore
 
-ALLOWED = {"records", "traces"}
+ALLOWED = {"records", "traces", "metrics", "logs"}
 DENIED_PREFIXES = ("dict", "joinget", "file", "url", "s3", "remote", "hdfs", "azure", "gcs", "executable", "input", "getsetting", "getmacro",
                    "getserver", "getclient", "mysql", "postgresql", "mongodb", "jdbc", "odbc", "sqlite", "redis", "cluster", "merge", "generaterandom",
                    "zookeeper", "system", "hostname", "fqdn", "currentuser", "currentprofiles", "currentroles", "enabledroles", "defaultroles",
@@ -53,6 +53,28 @@ def _records(project_id: int, lo_ns: int | None, env: str, db: str) -> str:
             "start_ns, end_ns, (end_ns - start_ns) / 1e6 AS duration_ms, name AS span_name, service_name, scope_name, semantic_kind AS kind, "
             "operation_name, model, tokens_in, tokens_out, cost, error AS is_exception, session_id, attributes, resource "
             f"FROM {db}.spans FINAL WHERE {' AND '.join(conds)}")
+
+
+def _env_attrs(env: str) -> str:
+    """Metric points and log records keep resource attributes as "resource.*" keys in attrs."""
+    if not env:
+        return ""
+    e = env.replace("\\", "\\\\").replace("'", "\\'")
+    return (f" AND coalesce(nullIf(JSONExtractString(attrs, 'resource.deployment.environment.name'), ''), "
+            f"JSONExtractString(attrs, 'resource.deployment.environment')) = '{e}'")
+
+
+def _metrics(project_id: int, lo_ns: int | None, env: str, db: str) -> str:
+    lo = f" AND ts_ns >= {int(lo_ns)}" if lo_ns is not None else ""
+    return ("SELECT name AS metric_name, unit, service AS service_name, ts_ns AS recorded_ns, "
+            "formatDateTime(fromUnixTimestamp64Milli(intDiv(ts_ns, 1000000), 'UTC'), '%Y-%m-%dT%H:%i:%SZ') AS recorded_timestamp, "
+            f"value AS scalar_value, count AS point_count, attrs AS attributes FROM {db}.metric_points WHERE project_id = {int(project_id)}{lo}{_env_attrs(env)}")
+
+
+def _logs(project_id: int, lo_ns: int | None, env: str, db: str) -> str:
+    lo = f" AND ts_ns >= {int(lo_ns)}" if lo_ns is not None else ""
+    return ("SELECT ts_ns, formatDateTime(fromUnixTimestamp64Milli(intDiv(ts_ns, 1000000), 'UTC'), '%Y-%m-%dT%H:%i:%SZ') AS timestamp, level, source, "
+            f"service AS service_name, body, attrs AS attributes FROM {db}.log_records WHERE project_id = {int(project_id)}{lo}{_env_attrs(env)}")
 
 
 def _traces(records_sql: str) -> str:
@@ -125,6 +147,34 @@ def _wrap_bare(sel, exp) -> None:
         sel.expressions[i].replace(exp.alias_(wrapped, item.alias_or_name) if isinstance(item, (exp.Alias, exp.Column)) else wrapped)
 
 
+SUFFIX = "__olf"
+
+
+def _outer_selects(tree, exp) -> list:
+    if isinstance(tree, exp.Select):
+        return [tree]
+    if isinstance(tree, (exp.Union, exp.Intersect, exp.Except)):
+        return _outer_selects(tree.this, exp) + _outer_selects(tree.expression, exp)
+    return []
+
+
+def _unshadow(sel, exp) -> None:
+    """ClickHouse lets an output name stand for its expression everywhere in the select, so `max(x) AS trace_id` next to
+    `count(DISTINCT trace_id)` reads the alias; SQLite reads the column. Such names get a suffix (removed again from the
+    result's column names); ORDER BY, which means the output in SQLite, follows."""
+    used = {c.name.lower() for item in sel.expressions for c in item.find_all(exp.Column)}
+    renamed = {}
+    for item in sel.expressions:
+        if isinstance(item, exp.Alias) and item.alias.lower() in used and not (isinstance(item.this, exp.Column) and item.this.name.lower() == item.alias.lower()):
+            renamed[item.alias.lower()] = item.alias + SUFFIX
+            item.set("alias", exp.to_identifier(item.alias + SUFFIX))
+    order = sel.args.get("order")
+    if renamed and order:
+        for c in order.find_all(exp.Column):
+            if not c.table and c.name.lower() in renamed:
+                c.replace(exp.column(renamed[c.name.lower()]))
+
+
 def translate(sql: str, project_id: int, lo_ns: int | None, env: str) -> str:
     import sqlglot
     from sqlglot import exp
@@ -152,8 +202,9 @@ def translate(sql: str, project_id: int, lo_ns: int | None, env: str) -> str:
         n = (f.name if isinstance(f, exp.Anonymous) else f.sql_name()).lower().replace("_", "")
         if n.startswith(DENIED_PREFIXES):
             raise QueryRefused(f"the function {f.name or n} is not allowed here")
-    rec = _records(project_id, lo_ns, env, chstore.query_db()[0])
-    views = {"records": rec, "traces": _traces(rec)}
+    db = chstore.query_db()[0]
+    rec = _records(project_id, lo_ns, env, db)
+    views = {"records": rec, "traces": _traces(rec), "metrics": _metrics(project_id, lo_ns, env, db), "logs": _logs(project_id, lo_ns, env, db)}
 
     def tables(node):
         if isinstance(node, exp.Table) and node.name.lower() in views and node.name.lower() not in ctes:
@@ -171,8 +222,18 @@ def translate(sql: str, project_id: int, lo_ns: int | None, env: str) -> str:
         return node
 
     tree = tree.transform(rewrite)
+    for agg in list(tree.find_all(exp.AggFunc)):  # ClickHouse aggregates refuse Dynamic: numbers for sum/avg, text for the rest
+        numeric = isinstance(agg, (exp.Sum, exp.Avg))
+        for j in list(agg.find_all(exp.Anonymous)):
+            if j.name == "JSONExtract" and j.expressions and j.expressions[-1].sql() == "'Dynamic'":
+                if j.parent is not agg:  # inside another expression the wanted type (number or text) is unknown: let SQLite answer
+                    raise Untranslatable("json_extract inside an expression inside an aggregate")
+                j.replace(exp.Anonymous(this="accurateCastOrNull", expressions=[j.copy(), exp.Literal.string("Float64")]) if numeric
+                          else exp.Cast(this=j.copy(), to=exp.DataType.build("Nullable(String)", dialect="clickhouse")))
     for sel in list(tree.find_all(exp.Select)):  # the user's selects only: the views go in after
         _wrap_bare(sel, exp)
+    for sel in _outer_selects(tree, exp):
+        _unshadow(sel, exp)
     return tree.transform(tables).sql("clickhouse")
 
 
@@ -184,7 +245,7 @@ def run(project_id: int, sql: str, lo_ns: int | None, limit: int, env: str, time
     except chstore.ChError as e:
         raise Untranslatable("ClickHouse is not reachable" if "not reachable" in str(e) else str(e)[:160]) from None
     settings = {"readonly": 1, "max_execution_time": max(1, int(timeout_s)), "max_result_rows": limit + 1, "result_overflow_mode": "break",
-                "max_memory_usage": MAX_MEMORY, "allow_suspicious_types_in_group_by": 1, "allow_suspicious_types_in_order_by": 1, "formatdatetime_f_prints_scale_number_of_digits": 1, "output_format_json_quote_64bit_integers": 0, "output_format_json_quote_denormals": 1}
+                "max_memory_usage": MAX_MEMORY, "allow_suspicious_types_in_group_by": 1, "join_use_nulls": 1, "allow_suspicious_types_in_order_by": 1, "formatdatetime_f_prints_scale_number_of_digits": 1, "output_format_json_quote_64bit_integers": 0, "output_format_json_quote_denormals": 1}
     try:
         out = json.loads(chstore.request(q + " FORMAT JSONCompact", settings={**settings, "database": chstore.query_db()[1]}, timeout=timeout_s + 5))
     except chstore.ChError as e:
@@ -198,7 +259,7 @@ def run(project_id: int, sql: str, lo_ns: int | None, limit: int, env: str, time
         raise QueryRefused(msg.split(" (version")[0][:300]) from None
     if out.get("exception"):  # an error found while streaming arrives in a 200 response
         raise QueryRefused(out["exception"].split(" (version")[0][:300])
-    cols = [c["name"] for c in out.get("meta", [])]
+    cols = [c["name"][:-len(SUFFIX)] if c["name"].endswith(SUFFIX) else c["name"] for c in out.get("meta", [])]
     rows = out.get("data", [])
     return {"columns": cols, "rows": rows[:limit], "truncated": len(rows) > limit, "ms": round((time.monotonic() - t0) * 1000, 1),
             "engine": "clickhouse"}

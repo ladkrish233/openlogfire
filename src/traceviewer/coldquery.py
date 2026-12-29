@@ -46,10 +46,11 @@ def setup() -> None:
     import duckdb
     c = duckdb.connect()
     try:
-        c.execute("INSTALL sqlite")
-        c.execute("LOAD sqlite")
+        c.execute("INSTALL sqlite")  # install only: loading it would put DuckDB's own SQLite into this process (see run)
     finally:
         c.close()
+    if not ready():
+        raise RuntimeError("DuckDB's sqlite extension did not install")
 
 
 # -- SQLite -> DuckDB rewriting on the syntax tree ----------------------------------------------------------------
@@ -144,11 +145,10 @@ def _rewrite(con, node):
         elif name in ("min", "max") and len(args) >= 2:  # SQLite's scalar min/max: NULL if any argument is NULL (greatest/least skip NULLs)
             result = _rename(copy.deepcopy(node), "least" if name == "min" else "greatest")
             result["alias"] = ""
-            for a in args:
-                test = _template(con, "x IS NULL")
-                test["children"] = [copy.deepcopy(a)]
-                guard = _template(con, "if(true, NULL, NULL)")
-                _set_args(guard, [test, _args(guard)[1], result])
+            for a in args:  # CASE WHEN a IS NULL THEN NULL ELSE ... END (same tree shape in DuckDB 1.x and 2.x; if() is not)
+                guard = _template(con, "CASE WHEN x IS NULL THEN NULL ELSE y END")
+                guard["case_checks"][0]["when_expr"]["children"] = [copy.deepcopy(a)]
+                guard["else_expr"] = result
                 result = guard
             return _keep_alias(result, node)
         elif name in ("likely", "unlikely", "likelihood") and args:

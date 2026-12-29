@@ -42,14 +42,20 @@ def ready() -> bool:
         return False
 
 
+# SQLite turns unixepoch seconds into milliseconds through a julian-day double (~2.1e14 ms, 1/32 ms steps), so values
+# near a half millisecond round differently from exact rounding; doing the same float steps gives SQLite's answer.
+_JD_MS = 210866760000000
+_SQLITE_MS = "(toInt64(toFloat64({x}) * 1000.0 + " + f"{_JD_MS}.0 + 0.5) - {_JD_MS})"
+
+
 def _records(project_id: int, lo_ns: int | None, env: str, db: str) -> str:
     conds = [f"project_id = {int(project_id)}"] + ([f"start_ns >= {int(lo_ns)}"] if lo_ns is not None else [])
     if env:
         e = env.replace("\\", "\\\\").replace("'", "\\'")
         conds.append(f"coalesce(nullIf(JSONExtractString(resource, 'deployment.environment.name'), ''), JSONExtractString(resource, 'deployment.environment')) = '{e}'")
     return ("SELECT trace_id, span_id, parent_span_id, "
-            "formatDateTime(fromUnixTimestamp64Milli(intDiv(start_ns + 500000, 1000000), 'UTC'), '%Y-%m-%dT%H:%i:%S.%fZ') AS start_timestamp, "
-            "formatDateTime(fromUnixTimestamp64Milli(intDiv(end_ns + 500000, 1000000), 'UTC'), '%Y-%m-%dT%H:%i:%S.%fZ') AS end_timestamp, "
+            f"formatDateTime(fromUnixTimestamp64Milli({_SQLITE_MS.format(x='start_ns / 1e9')}, 'UTC'), '%Y-%m-%dT%H:%i:%S.%fZ') AS start_timestamp, "
+            f"formatDateTime(fromUnixTimestamp64Milli({_SQLITE_MS.format(x='end_ns / 1e9')}, 'UTC'), '%Y-%m-%dT%H:%i:%S.%fZ') AS end_timestamp, "
             "start_ns, end_ns, (end_ns - start_ns) / 1e6 AS duration_ms, name AS span_name, service_name, scope_name, semantic_kind AS kind, "
             "operation_name, model, tokens_in, tokens_out, cost, error AS is_exception, session_id, attributes, resource "
             f"FROM {db}.spans FINAL WHERE {' AND '.join(conds)}")
@@ -105,8 +111,11 @@ def _time_fn(fn, exp):
     if [m.this for m in mods if isinstance(m, exp.Literal)] != ["unixepoch"] or len(mods) != 1:
         raise Untranslatable(f"{name}() is supported with 'unixepoch' only")
     fmt = re.sub(r"%(.)", lambda m: CH_FORMAT.get(m.group(1), m.group(0)), fmt)
-    ms = exp.Anonymous(this="toInt64", expressions=[exp.Anonymous(this="round", expressions=[exp.Mul(this=exp.Paren(this=value), expression=exp.Literal.number(1000))])])
-    return exp.Anonymous(this="formatDateTime", expressions=[  # whole milliseconds, rounded, as SQLite's julian-day maths gives
+    secs = exp.Anonymous(this="toFloat64", expressions=[exp.Paren(this=value)])
+    jd = exp.Add(this=exp.Add(this=exp.Mul(this=secs, expression=exp.Literal.number("1000.0")), expression=exp.Literal.number(f"{_JD_MS}.0")),
+                 expression=exp.Literal.number("0.5"))
+    ms = exp.Paren(this=exp.Sub(this=exp.Anonymous(this="toInt64", expressions=[jd]), expression=exp.Literal.number(_JD_MS)))
+    return exp.Anonymous(this="formatDateTime", expressions=[  # whole milliseconds the way SQLite rounds them (see _SQLITE_MS)
         exp.Anonymous(this="fromUnixTimestamp64Milli", expressions=[ms, exp.Literal.string("UTC")]), exp.Literal.string(fmt)])
 
 

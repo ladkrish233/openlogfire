@@ -102,6 +102,27 @@ def test_workbench_on_clickhouse_gives_the_sqlite_answers(store, monkeypatch):
         assert _norm(on["rows"]) == _norm(off["rows"]), q
 
 
+def test_milliseconds_round_the_way_sqlite_rounds_them(ch, tmp_path, monkeypatch):
+    # SQLite's julian-day double rounds times near a half millisecond either way; ClickHouse must print the same text
+    base = NOW // 10**6 * 10**6
+    starts = [base + i * 10**6 + o for i, o in enumerate(range(480_000, 520_001, 500))]
+    exact = {time.strftime("%H:%M:%S", time.gmtime(ms // 1000)) + ".%03dZ" % (ms % 1000) for ms in ((x + 500_000) // 10**6 for x in starts)}
+    s = Store(tmp_path / "ms.db")
+    s.upsert_spans(1, [span(1, n + 1, x) for n, x in enumerate(starts)])
+    assert chstore.wait()
+    url = os.environ["CLICKHOUSE_URL"]
+    for q in ("SELECT start_ns, start_timestamp, end_timestamp FROM records",
+              "SELECT start_ns, strftime('%H:%M:%fZ', start_ns / 1e9, 'unixepoch') AS t FROM records"):
+        monkeypatch.setenv("CLICKHOUSE_URL", url)
+        on = sqlquery.run(s, 1, q, "30d", 1000, internal=True)
+        monkeypatch.delenv("CLICKHOUSE_URL")
+        off = sqlquery.run(s, 1, q, "30d", 1000, internal=True)
+        assert on.get("engine") == "clickhouse" and "note" not in on, on.get("note")
+        assert len(off["rows"]) == len(starts) and _norm(on["rows"]) == _norm(off["rows"]), q
+    assert {r[1][-13:] for r in off["rows"]} != exact  # the case is real: plain rounding would print other times
+    s.close()
+
+
 def test_the_apps_own_queries_run_on_clickhouse(store, monkeypatch):
     from traceviewer import explore_routes as er, fleet, issues
     qs = [er.AGENTS_SQL, er.AGENT_USAGE_SQL.format(bsec=3600), er.MODELS_SQL, er.ERRORS_SQL, er.SERVICES_AGG, er.SERVICES_SAMPLE + " LIMIT 50",

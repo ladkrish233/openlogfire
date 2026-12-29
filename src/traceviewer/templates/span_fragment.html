@@ -27,14 +27,14 @@
 <div><dt>Span</dt><dd class="mono" title="{{ span.span_id|hexid }}">{{ span.span_id|short }} <button class="cp" data-copy="{{ span.span_id|hexid }}" aria-label="Copy span id">&#10064;</button></dd></div></dl>
 <details class="sec"><summary>Attributes</summary>{% if attrs %}{{ tree(attrs, false, 1) }}{% else %}<p class="empty">No attributes.</p>{% endif %}</details></div>{% else %}
 {% if not is_agent %}<div class="pills-row">
-  <span class="pill"><i>span_name</i> {{ span.name or "-" }}</span>
-  <span class="pill {{ 'lerr' if span.error else 'linfo' }}"><i>level</i> {{ 'Error' if span.error else 'Info' }}</span>
-  <span class="pill"><i>service_name</i> {{ span.service_name or "-" }}</span>
-  <span class="pill"><i>otel_scope_name</i> {{ span.scope_name or "-" }}</span>
+  <span class="pill" data-col="span_name" data-val="{{ span.name or '' }}"><i>span_name</i> {{ span.name or "-" }}<button type="button" class="chipmenu" aria-label="Filter options" title="Filter options">&#9662;</button></span>
+  <span class="pill {{ 'lerr' if span.error else 'linfo' }}" data-col="is_exception" data-val="{{ 1 if span.error else 0 }}" data-num="1"><svg class="ic lvlic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7.5v3.5M8 5v.01"/></svg><i>level</i> {{ 'Error' if span.error else 'Info' }}<button type="button" class="chipmenu" aria-label="Filter options" title="Filter options">&#9662;</button></span>
+  <span class="pill" data-col="service_name" data-val="{{ span.service_name or '' }}"><i>service_name</i> {{ span.service_name or "-" }}<button type="button" class="chipmenu" aria-label="Filter options" title="Filter options">&#9662;</button></span>
+  <span class="pill" data-col="scope_name" data-val="{{ span.scope_name or '' }}"><i>otel_scope_name</i> {{ span.scope_name or "-" }}<button type="button" class="chipmenu" aria-label="Filter options" title="Filter options">&#9662;</button></span>
   <span class="pill"><i>kind</i> span</span>
   <span class="pill" title="{{ tid }}"><i>trace_id</i> {{ span.trace_id|short }} <button class="cp" data-copy="{{ tid }}" aria-label="Copy trace id">&#10064;</button></span>
   <span class="pill" title="{{ sid }}"><i>span_id</i> {{ span.span_id|short }} <button class="cp" data-copy="{{ sid }}" aria-label="Copy span id">&#10064;</button></span></div>
-<p class="took">Span took {{ dur_ns|dur }} at {{ span.start_ns|took }}</p>{% endif %}
+<p class="took">Span took {{ dur_ns|dur }} at {{ span.start_ns|took }}{% if trace_start_ns is not none %}<br>Trace took {{ trace_dur_ns|dur }} at {{ trace_start_ns|took }}{% endif %}</p>{% endif %}
 {% if stats %}<details class="svc-card" open><summary>Service <b>{{ span.service_name or "-" }}</b></summary>
   {% macro spark(p, cls="") %}{% if p %}<svg class="tspark {{ cls }}" width="100%" height="22" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ p }}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>{% endif %}{% endmacro %}
   <div class="stats"><div><dt>Requests</dt><dd>{{ stats.requests }}</dd>{{ spark(stats.trend.requests) }}</div><div><dt>Error rate</dt><dd>{{ '%.1f'|format(stats.error_rate * 100) }}%</dd>{{ spark(stats.trend.error_rate, "bad") }}</div>
@@ -93,7 +93,8 @@
 {% if span.model %}<div><dt>Model</dt><dd class="mono">{{ span.model }}</dd></div>{% endif %}
 {% if span.tokens_in is not none or span.tokens_out is not none %}<div><dt>Tokens in / out</dt><dd class="mono">{{ span.tokens_in if span.tokens_in is not none else "-" }} / {{ span.tokens_out if span.tokens_out is not none else "-" }}</dd></div>{% endif %}
 {% if span.cost is not none %}<div><dt>Cost</dt><dd class="mono">{{ span.cost|usd }}</dd></div>{% endif %}</dl>{% endif %}
-{% set shown = args_full if is_agent else args %}{% if shown %}<h2>Arguments</h2><div class="seg" role="group"><button data-view="py" aria-pressed="true">Python</button><button data-view="js" aria-pressed="false">JSON</button></div>
+{% if http %}<h2>HTTP Request Attributes</h2><p class="httpline mono"><b>{{ http.method }}</b> <span>{{ http.path }}</span>{% if http.status is not none %} <span class="hst{{ ' h4' if http.status|string|first == '4' }}{{ ' h5' if http.status|string|first == '5' }}">&rarr; {{ http.status }}</span>{% endif %}</p>{% endif %}
+{% set shown = (args_full if is_agent else args) if show_args else none %}{% if shown %}<h2>Arguments</h2><div class="seg" role="group"><button data-view="py" aria-pressed="true">Python</button><button data-view="js" aria-pressed="false">JSON</button></div>
 <div class="view" data-viewpane="py">{{ tree(shown, true, 1) }}</div><div class="view" data-viewpane="js" hidden>{{ tree(shown, false, 1) }}</div>{% endif %}
 <details class="sec" open><summary>Attributes</summary>{% set at = full_attrs if is_agent else attrs %}{% if at %}{{ tree(at, false, 1) }}{% else %}<p class="empty">No attributes.</p>{% endif %}</details>
 </div>

@@ -1146,14 +1146,14 @@ class Store:
         s = self.get_trace_summary(project_id, trace_id)
         return coldstore.days_between(s.start_ns, s.end_ns) if s is not None else []
 
-    def service_spans(self, project_id: int, service: str | None, limit: int = 5000) -> list[Span]:
+    def service_spans(self, project_id: int, service: str | None, limit: int = 5000, agent_only: bool = True) -> list[Span]:
         """Newest agent spans of one service (stats window); newest shards first, stops at ``limit``."""
         out: list[Span] = []
         for m in self.months(project_id):
             conn = POOL.reader(self.path_of(project_id, m))
             if conn is None:
                 continue
-            rows = conn.execute(f"SELECT {_SPAN_COLUMNS} FROM spans WHERE service_name IS ? AND {_agent_sql('spans')} "
+            rows = conn.execute(f"SELECT {_SPAN_COLUMNS} FROM spans WHERE service_name IS ? AND {_agent_sql('spans') if agent_only else '1'} "
                                 "ORDER BY start_ns DESC LIMIT ?", (service, limit - len(out))).fetchall()
             out += [_span_from_row(r) for r in rows]
             if len(out) >= limit:

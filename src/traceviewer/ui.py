@@ -486,10 +486,31 @@ def _sub(s) -> str | None:
     return None
 
 
+_HTTP_NAME = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) ")
+
+
+def _http(attrs: dict) -> dict | None:
+    """Method, path and status of an HTTP span (old and new semantic-convention names), as Logfire's HTTP block shows them."""
+    method = attrs.get("http.request.method") or attrs.get("http.method")
+    if not method:
+        return None
+    path = attrs.get("url.path") or attrs.get("http.target") or attrs.get("http.route") or attrs.get("url.full") or attrs.get("http.url") or ""
+    status = attrs.get("http.response.status_code") or attrs.get("http.status_code")
+    return {"method": method, "path": path, "status": status}
+
+
 def _label(s) -> str:
-    """Row text: a tool span reads as the bare tool name, not `execute_tool <name>`."""
+    """Row text: a tool span reads as the bare tool name, not `execute_tool <name>`; an HTTP span shows its status, as in
+    Logfire ("POST /api/offer → 200")."""
     n = s.name or "(unnamed)"
-    return n.removeprefix("execute_tool ") if s.operation_name == "execute_tool" or s.semantic_kind == "tool" else n
+    if s.operation_name == "execute_tool" or s.semantic_kind == "tool":
+        return n.removeprefix("execute_tool ")
+    if _HTTP_NAME.match(n) and s.attributes and "status_code" in s.attributes:
+        a = _loads(s.attributes)
+        h = _http(a) if isinstance(a, dict) else None
+        if h and h["status"] is not None:
+            return f"{n} \u2192 {h['status']}"
+    return n
 
 
 def _visible(spans, show_all: bool):
@@ -684,10 +705,16 @@ def _span_ctx(trace_id: str, span_id: str, store: Store, scope: Scope, standalon
         "exc": exc if any(exc.values()) else None, "dur_ns": _dur(span), "is_agent": is_agent,
         "offset_ns": max(0, (span.start_ns or 0) - min((s.start_ns or 0) for s in spans)),  # time since the trace began
         "raw": flat_record(span, attrs, resource), "span_url": f"{scope.base}/traces/{trace_id}/spans/{span_id}", "scope": scope, "base": scope.base, "tq": scope.tq,
-        "message": attrs.get("logfire.msg") or span.name}
-    stats = service_stats(store.service_spans(pid, span.service_name))
-    ctx["stats"] = stats if stats["requests"] and (is_agent or is_agent_span(span)) else None
-    trace = store.get_trace(pid, tid)
+        "message": attrs.get("logfire.msg") or span.name, "http": _http(attrs),
+        # Logfire shows "Arguments" only for spans that carry function arguments (Logfire SDK spans, agent runs); plain
+        # OpenTelemetry spans such as HTTP requests show their attributes once
+        "show_args": is_agent or "logfire.msg_template" in attrs or "logfire.json_schema" in attrs,
+        "trace_dur_ns": max((s.end_ns or 0) for s in spans) - min((s.start_ns or 0) for s in spans) if spans else 0,
+        "trace_start_ns": min((s.start_ns or 0) for s in spans) if spans else None}
+    agent_like = is_agent or is_agent_span(span)
+    stats = service_stats(store.service_spans(pid, span.service_name, agent_only=agent_like), agent_only=agent_like)  # a card for every span, as Logfire
+    ctx["stats"] = stats if stats["requests"] else None
+    trace = spans
     if is_agent:
         ctx.update(_agent_ctx(span, attrs, cj, trace))
     elif is_agent_span(span) and not is_noise(span, False) and (span.operation_name == "execute_tool" or span.semantic_kind == "tool"):

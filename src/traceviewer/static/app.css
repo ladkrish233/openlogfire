@@ -1165,3 +1165,9 @@ html[data-theme=dark] .dangerbox{background:rgba(229,32,43,.12);border-color:rgb
 .varsform .varrow>button{justify-self:start}@media (max-width:820px){.varsform .varrow{grid-template-columns:1fr}}
 .opamptable .odot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--faint);margin-right:6px;vertical-align:1px}.opamptable .odot.ok{background:#1a9e55}
 .opamptable details pre{max-height:320px;overflow:auto;text-align:left;font-size:11px}.opampsetup{padding:12px 14px}
+.httpline{display:flex;gap:10px;align-items:baseline;font-size:13px;margin:4px 0 14px}.httpline .hst{color:var(--muted)}.httpline .hst.h4{color:#d97706}.httpline .hst.h5{color:#d4202a}
+.pills-row .pill .chipmenu{border:0;background:none;padding:0 0 0 4px;margin-left:2px;color:var(--muted);cursor:pointer;font-size:10px;line-height:1}
+.pills-row .pill .lvlic{width:11px;height:11px;margin-right:3px;vertical-align:-1px}
+.chipmenu-list{display:grid;min-width:180px;padding:4px;background:var(--surface);border:1px solid var(--bd);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12)}
+.chipmenu-list button{all:unset;padding:6px 10px;border-radius:5px;font-size:12.5px;cursor:pointer}.chipmenu-list button:hover,.chipmenu-list button:focus{background:var(--hover)}
+.chipmenu-list{width:auto;right:auto;max-width:240px}

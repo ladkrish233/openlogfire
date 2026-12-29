@@ -132,11 +132,17 @@ def _pct(sorted_vals: list[int], q: float) -> int:
     return sorted_vals[min(len(sorted_vals) - 1, int(len(sorted_vals) * q))] if sorted_vals else 0
 
 
-def service_stats(spans: list) -> dict:
-    """Agent-only requests, error rate, p50/p95 latency and a per-operation table (invoke_agent/chat/execute_tool)."""
+def service_stats(spans: list, agent_only: bool = True) -> dict:
+    """Requests, error rate, p50/p95 latency and a per-operation table. Agent services count agent work
+    (invoke_agent/chat/execute_tool); any other service (as Logfire's card does) counts its top-level spans as requests and
+    lists every operation except ASGI send/receive plumbing."""
     def dur(s):
         return (s.end_ns - s.start_ns) if s.end_ns is not None and s.start_ns is not None else 0
-    spans = [s for s in spans if is_agent_span(s) and not is_noise(s, False)]
+    if agent_only:
+        spans = [s for s in spans if is_agent_span(s) and not is_noise(s, False)]
+    else:
+        spans = [s for s in spans if not _PLUMBING.search(s.name or "")]
+        roots = [s for s in spans if not s.parent_span_id]
     by: dict[str, list] = {}
     for s in spans:
         by.setdefault(s.name or "(unnamed)", []).append(s)
@@ -149,11 +155,12 @@ def service_stats(spans: list) -> dict:
                     "latest_error": max(errs, key=lambda s: s.start_ns or 0).span_id.hex() if errs else None,
                     "latest_error_trace": max(errs, key=lambda s: s.start_ns or 0).trace_id.hex() if errs else None})
     ops.sort(key=lambda o: -o["count"])
-    d = sorted(map(dur, spans))
-    n = len(spans)
-    e = sum(bool(s.error) for s in spans)
+    counted = spans if agent_only else roots
+    d = sorted(map(dur, counted))
+    n = len(counted)
+    e = sum(bool(s.error) for s in counted)
     return {"requests": n, "errors": e, "error_rate": e / n if n else 0.0,
-            "p50_ns": _pct(d, 0.5), "p95_ns": _pct(d, 0.95), "ops": ops, "trend": _trend(spans, dur)}
+            "p50_ns": _pct(d, 0.5), "p95_ns": _pct(d, 0.95), "ops": ops, "trend": _trend(counted, dur)}
 
 
 def _poly(vals: list[float], w: int = 100, h: int = 22) -> str:

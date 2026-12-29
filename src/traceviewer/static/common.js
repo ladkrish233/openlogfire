@@ -365,3 +365,30 @@ document.addEventListener("submit", function (e) {
   side.addEventListener("click", function (e) { if (e.target.closest("a")) keep(); });
   addEventListener("pagehide", keep);
 })();
+
+// Attribute chips in the span panel (Logfire's ▾): filter Live to this value, exclude it, or copy it.
+(function () {
+  var open = null;
+  function close() { if (open) { open.remove(); open = null; } }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest(".chipmenu");
+    if (!b) { if (open && !e.target.closest(".chipmenu-list")) close(); return; }
+    e.preventDefault(); e.stopPropagation();
+    if (open) { close(); return; }
+    var chip = b.closest("[data-col]"), col = chip.getAttribute("data-col"), val = chip.getAttribute("data-val");
+    var lit = chip.hasAttribute("data-num") ? val : "'" + val.replace(/'/g, "''") + "'";
+    var base = location.pathname.split("/traces/")[0].replace(/\/$/, "") + "/";
+    var win = new URLSearchParams(location.search).get("window");
+    var go = function (cond) { location.href = base + "?all=1&sql=" + encodeURIComponent(cond) + (win ? "&window=" + encodeURIComponent(win) : ""); };
+    var m = document.createElement("div"); m.className = "menu chipmenu-list"; m.setAttribute("role", "menu");
+    [["Filter to this value", function () { go(col + " = " + lit); }], ["Exclude this value", function () { go(col + " != " + lit); }],
+     ["Copy value", function () { if (navigator.clipboard) navigator.clipboard.writeText(val); close(); }]].forEach(function (it) {
+      var x = document.createElement("button"); x.type = "button"; x.setAttribute("role", "menuitem"); x.textContent = it[0];
+      x.addEventListener("click", it[1]); m.appendChild(x);
+    });
+    var r = b.getBoundingClientRect();
+    m.style.position = "fixed"; m.style.top = (r.bottom + 4) + "px"; m.style.left = Math.max(8, r.right - 180) + "px"; m.style.zIndex = 60;
+    document.body.appendChild(m); open = m; m.querySelector("button").focus();
+  });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
+})();

@@ -387,12 +387,15 @@ def create_app(config: Config | None = None, store: Store | None = None,
         # The sidebar's Environment picker; token clients (API, MCP) send no cookie and see every environment.
         from . import sqlquery
         from urllib.parse import unquote
+        from . import timefmt
         env = unquote(request.cookies.get("olf_env", ""))[:100]
         tok = sqlquery.ENV.set(env if env.isprintable() else "")
+        ttok = timefmt.TZ.set(timefmt.valid(unquote(request.cookies.get("olf_tz", ""))))  # times shown in the viewer's zone, as Logfire does
         try:
             return await call_next(request)
         finally:
             sqlquery.ENV.reset(tok)
+            timefmt.TZ.reset(ttok)
 
     @app.middleware("http")
     async def _nonce_cookie(request: Request, call_next):

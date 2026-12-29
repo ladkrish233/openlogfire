@@ -23,6 +23,7 @@ dependencies = [
     "uvicorn",
     "jinja2",
     "opentelemetry-proto",
+    "tzdata; sys_platform == 'win32'",  # Windows Python has no time-zone database: needed to show times in the viewer's zone
 ]
 
 [project.optional-dependencies]

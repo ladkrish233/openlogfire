@@ -296,9 +296,12 @@ document.addEventListener("submit", function (e) {
       var y = !!on[a.getAttribute("href")]; a.classList.toggle("on", y); if (y) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
   }
-  function swap(url, push, page) {
+  function swap(url, push, page, restore) {
     var box = document.querySelector(".content"); if (!box || document.getElementById("frame")) { location.href = url; return; }
     var y = window.scrollY, sy = box.scrollTop;
+    if (push) {  // remember where this page was scrolled, so Back returns there (as a full page load would)
+      try { history.replaceState(Object.assign({}, history.state || {}, { olfTab: 1, y: y, sy: sy }), "", location.href); } catch (e) { /* state too big */ }
+    }
     document.body.classList.add("olf-loading");
     fetch(url, { credentials: "same-origin" }).then(function (r) {
       if (!r.ok || r.redirected || (r.headers.get("content-type") || "").indexOf("text/html") < 0) throw 0;
@@ -312,7 +315,14 @@ document.addEventListener("submit", function (e) {
       box.querySelectorAll("script[src]").forEach(function (old) {  // innerHTML does not run scripts: re-add them
         var s = document.createElement("script"); s.src = old.src; old.replaceWith(s);
       });
-      if (page) { syncSide(doc); window.scrollTo(0, 0); box.scrollTop = 0; document.body.classList.remove("nav-open"); }
+      if (page) {
+        syncSide(doc); window.scrollTo(0, restore ? restore.y || 0 : 0); box.scrollTop = restore ? restore.sy || 0 : 0; document.body.classList.remove("nav-open");
+        if (restore && restore.y) {  // images (logos) load after the swap and grow the page: re-apply until the user scrolls
+          var target = restore.y, moved = false, stop = function () { moved = true; };
+          ["wheel", "touchstart", "keydown", "mousedown"].forEach(function (ev) { addEventListener(ev, stop, { once: true, passive: true }); });
+          [60, 200, 500, 1000].forEach(function (t) { setTimeout(function () { if (!moved && Math.abs(window.scrollY - target) > 2) window.scrollTo(0, target); }, t); });
+        }
+      }
       else { window.scrollTo(0, y); box.scrollTop = sy; }
       document.body.classList.remove("olf-loading");
     }).catch(function () { location.href = url; });
@@ -343,7 +353,7 @@ document.addEventListener("submit", function (e) {
     e.preventDefault();
     swap(u.href, true);
   });
-  addEventListener("popstate", function (e) { if (e.state && e.state.olfTab) swap(location.href, false, e.state.page); });
+  addEventListener("popstate", function (e) { if (e.state && e.state.olfTab) swap(location.href, false, e.state.page, { y: e.state.y, sy: e.state.sy }); });
   if (!history.state) history.replaceState({ olfTab: 1, page: true }, "", location.href);
 })();
 

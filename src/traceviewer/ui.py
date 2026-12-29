@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import dashboard, datasets, identity
+from . import dashboard, datasets, identity, timefmt
 from .agentrun import _val, agent_name, conversation, flat_record, is_agent_span, is_noise, pair_tool_call, service_stats, usage
 from .api import _hex, get_store
 from .auth import Scope, current_user, get_auth, need, read_form, ui_scope
@@ -121,13 +121,13 @@ def _human(ns: int | None) -> str:
 
 
 def _when(ns: int | None) -> str:
-    return "-" if ns is None else datetime.fromtimestamp(ns / 1e9, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return "-" if ns is None else timefmt.strf(ns / 1e9, "%Y-%m-%d %H:%M:%S")
 
 
 def _clock(ns: int | None, ms: bool = False) -> str:
     if ns is None:
         return "-"
-    t = datetime.fromtimestamp(ns / 1e9, timezone.utc)
+    t = timefmt.at(ns / 1e9)
     return t.strftime("%H:%M:%S") + (f".{t.microsecond // 1000:03d}" if ms else "")
 
 
@@ -141,10 +141,10 @@ templates.env.filters["usd"] = _usd
 templates.env.filters["ms"] = _ms
 templates.env.filters["dur"] = _human
 def _agohead(ns) -> str:
-    """Heading above each day's traces, as Logfire writes it ("December 12th, 2026"); UTC like the row clocks."""
+    """Heading above each day's traces, as Logfire writes it ("December 12th, 2026"), in the viewer's time zone."""
     if not ns:
         return ""
-    t = datetime.fromtimestamp(ns / 1e9, timezone.utc)
+    t = timefmt.at(ns / 1e9)
     suf = "th" if 10 <= t.day % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(t.day % 10, "th")
     return f"{t:%B} {t.day}{suf}, {t.year}"
 
@@ -152,7 +152,7 @@ def _agohead(ns) -> str:
 templates.env.filters["agohead"] = _agohead
 templates.env.filters["when"] = _when
 templates.env.filters["clock"] = _clock
-templates.env.filters["took"] = lambda ns: "-" if ns is None else datetime.fromtimestamp(ns / 1e9, timezone.utc).strftime("%b %d %H:%M:%S %p")
+templates.env.filters["took"] = lambda ns: "-" if ns is None else timefmt.strf(ns / 1e9, "%b %d %I:%M:%S %p")  # Logfire's "Dec 12 11:03:29 AM"
 templates.env.filters["short"] = lambda b: "\u2026" + b.hex()[-6:]
 templates.env.filters["hexid"] = lambda b: b.hex()
 templates.env.filters["hue"] = lambda name: zlib.crc32((name or "?").encode()) % 360  # stable colour per service

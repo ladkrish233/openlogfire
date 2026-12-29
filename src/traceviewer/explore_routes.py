@@ -12,6 +12,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup, escape
 
+from . import timefmt
+
 from . import agents_detail, alerts as alerts_mod, dashboards, issues as issues_mod, dockerwatch, logs as logs_mod, metrics, rollup, sqlai, sqlquery
 from .integrations_catalog import BY_KEY, CATALOG, TAGS, alert_rules, collector_config, dashboards as int_dashboards
 from .gateway import GatewayError
@@ -344,7 +346,7 @@ def _chart(points: list[tuple[int, float]], kind: str, w: int = 960, h: int = 19
             cx += 18 + 6.2 * len(n)
     fmt = "%H:%M" if span <= 86400 else "%b %d %H:%M" if span < 3 * 86400 else "%b %d"
     ticks = "".join(f'<text x="{x(lo_t + span * i / 7):.1f}" y="{h - 3}" class="gt" text-anchor="{"start" if i == 0 else "end" if i == 7 else "middle"}">'
-                    f'{time.strftime(fmt, time.gmtime(lo_t + span * i / 7))}</text>' for i in range(8))  # UTC, like the row clocks
+                    f'{timefmt.strf(lo_t + span * i / 7, fmt)}</text>' for i in range(8))  # the viewer's time zone, like the row clocks
     return Markup(f'<svg viewBox="0 0 {w} {h}" class="actsvg" role="img" aria-label="{kind} over time">{leg}{grid}{"".join(body)}{ticks}</svg>')
 
 
@@ -686,7 +688,7 @@ def logs_page(request: Request, theme: str = "", window: str = "5m", source: str
     end_s = f["end"] or now
     ctx.update(attr_keys=["service", "source"] + sorted(keys, key=lambda k: (-keys[k], k))[:60], hist=_log_hist_svg(hist, span_s), cols_csv=",".join(picked),
                back_end=end_s - span_s, fwd_end=0 if end_s + span_s >= now else end_s + span_s, span_label=_dur_label(span_s),
-               end_label="Now" if not f["end"] else time.strftime("%b %d %H:%M", time.gmtime(end_s)))
+               end_label="Now" if not f["end"] else timefmt.strf(end_s, "%b %d %H:%M"))
     return templates.TemplateResponse(request, "logs.html", ctx)
 
 
@@ -720,7 +722,7 @@ def _log_hist_svg(hist: list[dict], span_s: int, w: int = 1200, h: int = 34) -> 
         if not (b["error"] or b["warn"] or b["other"]):
             parts.append(f'<rect class="hb-z" x="{i * bw + 1:.1f}" y="{h - 1.5}" width="{max(bw - 2, 1):.1f}" height="1.5"/>')
     fmt = "%H:%M:%S" if span_s <= 3600 else "%H:%M" if span_s <= 86400 else "%b %d"
-    labels = "".join(f'<span>{time.strftime(fmt, time.gmtime(hist[min(len(hist) - 1, j * (len(hist) - 1) // 4)]["t"] / 1e9))}</span>' for j in range(5)) if hist else ""
+    labels = "".join(f'<span>{timefmt.strf(hist[min(len(hist) - 1, j * (len(hist) - 1) // 4)]["t"] / 1e9, fmt)}</span>' for j in range(5)) if hist else ""
     return Markup(f'<svg class="loghist" viewBox="0 0 {w} {h}" preserveAspectRatio="none" aria-hidden="true">{"".join(parts)}</svg><div class="loghistax">{labels}</div>')
 
 

@@ -2,7 +2,7 @@
    so favorites, What's new, log columns, Playground settings and the theme follow the user like in Logfire. */
 (function () {
   var el = document.getElementById("olf-prefs"); if (!el || !window.localStorage) return;
-  var KEYS = ["olf.favs", "olf.news.read", "olf.news.hide", "olf.logcols", "olf.pg.settings", "olf.pgstyle", "olf.theme", "olf.side", "olf.live.saved"];
+  var KEYS = ["olf.favs", "olf.news.read", "olf.news.hide", "olf.logcols", "olf.pg.settings", "olf.pgstyle", "olf.theme", "olf.side", "olf.live.saved", "olf.tz"];
   var server; try { server = JSON.parse(el.textContent) || {}; } catch (e) { return; }
   var proto = Storage.prototype, set = proto.setItem, rm = proto.removeItem;
   function push(k, v) {
@@ -40,5 +40,27 @@
       });
     });
     mark();
+  });
+})();
+
+/* Time zone, as Logfire shows times: the browser's own zone, or UTC if picked in the profile menu (olf.tz = "utc"). The server
+   formats times with the olf_tz cookie; when the zone changes, reload once so this page is shown in it too. */
+(function () {
+  var mode = "local"; try { mode = localStorage.getItem("olf.tz") || "local"; } catch (e) { /* default */ }
+  var zone = "UTC";
+  if (mode !== "utc") { try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (e) { zone = "UTC"; } }
+  var m = document.cookie.match(/(?:^|; )olf_tz=([^;]*)/), had = m ? decodeURIComponent(m[1]) : null;
+  window.olfTimeZone = zone;
+  if (had !== zone) {
+    document.cookie = "olf_tz=" + encodeURIComponent(zone) + "; path=/; max-age=31536000; samesite=lax";
+    var key = "olf.tz.reloaded";
+    try { if (sessionStorage.getItem(key) !== zone) { sessionStorage.setItem(key, zone); location.reload(); } } catch (e) { /* shown next page */ }
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    var buttons = document.querySelectorAll("[data-set-tz]");
+    buttons.forEach(function (b) {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-set-tz") === mode));
+      b.addEventListener("click", function () { try { localStorage.setItem("olf.tz", b.getAttribute("data-set-tz")); } catch (e) { return; } location.reload(); });
+    });
   });
 })();

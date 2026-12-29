@@ -13,7 +13,10 @@
 
   function rows() { return tree().querySelectorAll(".row"); }
   var pad = function (n, w) { return String(n).padStart(w || 2, "0"); };
-  var hms = function (ms) { var d = new Date(ms); return pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + ":" + pad(d.getUTCSeconds()); };
+  // Times in the viewer's zone (theme.js: the browser's, or UTC if picked), like the server-rendered rows
+  var TZF = (function () { try { return new Intl.DateTimeFormat("en-GB", { timeZone: window.olfTimeZone || "UTC", hourCycle: "h23", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }); } catch (e) { return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", hourCycle: "h23", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }); } })();
+  var tparts = function (ms) { var o = {}; TZF.formatToParts(new Date(ms)).forEach(function (p) { o[p.type] = p.value; }); return o; };
+  var hms = function (ms) { var p = tparts(ms); return p.hour + ":" + p.minute + ":" + p.second; };
 
   // Group-level filters (range, service, errors); row-level: search, collapse, noise.
   function layout() {
@@ -46,7 +49,7 @@
     nodata(shown, cut, now);
   }
   var LABELS = { 300: "5 minutes", 900: "15 minutes", 1800: "30 minutes", 3600: "hour", 21600: "6 hours", 86400: "24 hours", 604800: "7 days", 2592000: "30 days" };
-  function clock(ms) { return new Date(ms).toTimeString().slice(0, 8); }
+  function clock(ms) { return hms(ms); }
   // Logfire's empty state: say which window is empty and offer the next wider ones.
   function nodata(shown, cut, now) {
     var box = $("nodata"); if (!box) return;
@@ -111,7 +114,7 @@
     }
     svgEl.innerHTML = out; $("hist-max").textContent = max;
     var hm = function (ms) { return hms(ms).slice(0, 5); };
-    var day = function (ms) { var d = new Date(ms); return MON[d.getUTCMonth()] + " " + pad(d.getUTCDate()); };
+    var day = function (ms) { var p = tparts(ms); return p.month + " " + p.day; };
     var edge = function (ms) { return span > 2 * 864e5 ? day(ms) + ", " + hm(ms) : hm(ms); };
     var step = STEPS.filter(function (st) { return span / st <= 7; })[0] || STEPS[STEPS.length - 1];
     var ax = '<span style="left:0">' + edge(lo) + '</span><span style="left:100%;transform:translateX(-100%)">' + edge(hi) + "</span>";
@@ -297,11 +300,23 @@
     frame.classList.add("animating");
     frame.toggleAttribute("data-open", o);
     setTimeout(function () { frame.classList.remove("animating"); }, 250);
-    if (!o) { selected = null; layout(); }
+    if (!o) { selected = null; layout(); saveView(); }
   }
+  // This tab's view, as Logfire keeps it: expanded rows, the selected span and where the list was scrolled survive a reload
+  // or coming back to Live. Per tab (sessionStorage), so two tabs do not fight.
+  var VK = SK + ":view", viewHost = views.closest(".center"), viewTimer = 0, keepScroll = false, keepTop = null;
+  ["wheel", "touchstart", "keydown"].forEach(function (ev) { addEventListener(ev, function () { keepScroll = false; }, { passive: true }); });
+  function saveView() {
+    try {
+      var keep = {}, n = 0;
+      Object.keys(open).forEach(function (k) { if (n < 500) { keep[k] = open[k]; n++; } });
+      sessionStorage.setItem(VK, JSON.stringify({ open: keep, sel: selected, top: viewHost ? viewHost.scrollTop : 0 }));
+    } catch (e) { /* storage may be blocked */ }
+  }
+  if (viewHost) viewHost.addEventListener("scroll", function () { clearTimeout(viewTimer); viewTimer = setTimeout(saveView, 200); }, { passive: true });
   function load(id, url) {
     var my = ++token;
-    selected = id; layout();
+    selected = id; layout(); saveView();
     pane.innerHTML = '<div class="empty">Loading...</div>';
     setOpen(true);
     fetch(url).then(function (r) { if (!r.ok) throw 0; return r.text(); })
@@ -311,7 +326,7 @@
   function show(row) { var a = row.querySelector("a.spanlink"); if (a) load(row.dataset.id, a.dataset.fragment); }
   views.addEventListener("click", function (e) {
     var tg = e.target.closest("button.box");
-    if (tg) { var id = tg.closest(".row").dataset.id; open[id] = tg.getAttribute("aria-expanded") !== "true"; layout(); return; }
+    if (tg) { var id = tg.closest(".row").dataset.id; open[id] = tg.getAttribute("aria-expanded") !== "true"; layout(); saveView(); return; }
     var row = e.target.closest(".row");
     if (!row || !row.querySelector("a.spanlink") || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // keep open-in-new-tab working
     e.preventDefault(); show(row);
@@ -377,7 +392,8 @@
       if (!nt || nt.innerHTML === cur.innerHTML) return;
       var atEnd = host.scrollHeight - host.scrollTop - host.clientHeight < 40;
       cur.innerHTML = nt.innerHTML; layout();
-      if (atEnd) host.scrollTop = host.scrollHeight;
+      if (atEnd && !keepScroll) host.scrollTop = host.scrollHeight;
+      else if (keepScroll && keepTop !== null) host.scrollTop = keepTop;  // a restored view stays where it was put back
       if (older) setTimeout(loadOlder, 0);
     }).catch(function () {}).then(function () { busy = false; });
   }
@@ -445,6 +461,27 @@
   });
   drawSaved();
   if (tree().hasAttribute("data-poll")) setInterval(function () { if (live && !document.hidden) refresh(); }, 3000);
+  try {  // put this tab's view back, unless the link asks for something specific. The list may be filled by the first refresh,
+    // so wait (up to 5 s) for the selected row before reopening it and restoring the scroll.
+    var vstate = JSON.parse(sessionStorage.getItem(VK) || "null");  // not "view": that name holds the timeline extent
+    if (vstate && !/[?&]sql=/.test(location.search)) {
+      Object.keys(vstate.open || {}).forEach(function (k) { open[k] = vstate.open[k]; });
+      var vsel = vstate.sel ? String(vstate.sel).replace(/[^0-9a-f]/gi, "") : "";
+      var finish = function () {
+        layout();
+        var back = vsel && tree().querySelector('.row[data-id="' + vsel + '"]');
+        if (vsel && !back) return false;
+        if (back) show(back);
+        if (viewHost && typeof vstate.top === "number") { viewHost.scrollTop = vstate.top; keepScroll = true; keepTop = vstate.top; }
+        return true;
+      };
+      if (!finish()) {
+        var mo = new MutationObserver(function () { if (finish()) mo.disconnect(); });
+        mo.observe(views, { childList: true, subtree: true });
+        setTimeout(function () { mo.disconnect(); }, 5000);
+      }
+    }
+  } catch (e) { /* ignore a bad saved value */ }
 })();
 /* tenancy: copy buttons, confirm-before-submit forms, hide the first-run help once rows exist */
 (function () {

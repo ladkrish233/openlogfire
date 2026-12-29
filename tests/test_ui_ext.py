@@ -911,3 +911,32 @@ def test_live_badges_and_diamonds_follow_logfire_levels(srv):
         return row.split('class="box')[1].split('"')[0].strip()
     assert box("s1-1") == "" and box("s2-1") == "notice" and box("s3-1") == "err fatal" and box("s4-1") == "warn"
     assert 'class="k k-other debug"' in page and 'class="k k-other notice"' in page
+
+
+def test_times_are_shown_in_the_viewers_time_zone(srv):
+    """As Logfire: the browser's zone (cookie olf_tz from theme.js), UTC by default or when picked; storage stays UTC."""
+    import calendar
+    from traceviewer.models import Span
+    ns = calendar.timegm((2026, 12, 12, 23, 30, 0)) * 10**9  # 23:30 UTC = 05:00 the next day in India
+    srv.store.upsert_spans(srv.pid, [Span(trace_id=b"\x07" * 16, span_id=b"\x07" * 8, name="tz-span", start_ns=ns, end_ns=ns + 10**9, service_name="svc",
+                                          attributes="{}", resource="{}", received_at=1)])
+    base = "/o/acme/p/app"
+    utc = srv.v.get(f"{base}/", params={"all": 1, "window": "all"}).text
+    srv.v.cookies.set("olf_tz", "Asia/Kolkata")
+    ist = srv.v.get(f"{base}/", params={"all": 1, "window": "all"}).text
+    assert "23:30:00" in utc and "December 12th, 2026" in utc
+    assert "05:00:00" in ist and "December 13th, 2026" in ist and "23:30:00" not in ist
+    srv.v.cookies.set("olf_tz", "Not/AZone")  # anything unknown falls back to UTC
+    assert "23:30:00" in srv.v.get(f"{base}/", params={"all": 1, "window": "all"}).text
+    srv.v.cookies.delete("olf_tz")
+
+
+def test_legacy_zone_names_browsers_send_still_work():
+    from traceviewer import timefmt
+    assert timefmt.valid("Asia/Calcutta") == "Asia/Calcutta" and timefmt.strf(0, "%H:%M") == "00:00"
+    tok = timefmt.TZ.set("Asia/Calcutta")
+    try:
+        assert timefmt.strf(0, "%H:%M") == "05:30"  # what Chrome reports in India
+    finally:
+        timefmt.TZ.reset(tok)
+    assert timefmt.valid("../../etc/passwd") == "UTC" and timefmt.valid("") == "UTC"

@@ -80,7 +80,8 @@ def build(store, project_id: int, rng: str = "24h", now: float | None = None) ->
             d["errors"] += p["errors"]
     done = sum(series[t]["traces"] for t in series)
     tin, tout = sum(p["tokens_in"] for p in series.values()), sum(p["tokens_out"] for p in series.values())
-    fmt = lambda s: datetime.fromtimestamp(s, timezone.utc).strftime("%b %d %H:%M" if step == 3600 else "%b %d")  # noqa: E731
+    from . import timefmt
+    fmt = lambda s: timefmt.strf(s, "%b %d %H:%M" if step == 3600 else "%b %d")  # noqa: E731
     return {
         "range": rng, "label": label, "ranges": [(k, v[2]) for k, v in RANGES.items()], "W": W, "H": H,
         "tiles": {"traces": done, "errors": sum(errors), "tokens": tin + tout, "cost": sum(p["cost"] for p in series.values()),

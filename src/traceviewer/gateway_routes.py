@@ -89,7 +89,8 @@ async def check_now(request: Request, store: Store = Depends(get_store), scope: 
 
 
 def _when(ts) -> str:
-    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    from . import timefmt
+    return timefmt.strf(ts, "%Y-%m-%d %H:%M %Z")
 
 
 templates.env.filters["utc"] = _when

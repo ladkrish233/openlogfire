@@ -1183,3 +1183,4 @@ html[data-theme=dark] .dangerbox{background:rgba(229,32,43,.12);border-color:rgb
 .tree .row .box.trace{background:#9aa0a6}.tree .row .box.debug{background:#6b7c93}.tree .row .box.notice{background:#0f9d9a}.tree .row .box.err.fatal{background:#8a1424}
 .k.trace{fill:#9aa0a6;stroke:#9aa0a6}.k.debug{fill:#6b7c93;stroke:#6b7c93}.k.notice{fill:#0f9d9a;stroke:#0f9d9a}.k.err.fatal{fill:#8a1424;stroke:#8a1424}
 .k.trace.k-llm,.k.debug.k-llm,.k.notice.k-llm{fill:none}
+.tzseg button{width:auto;padding:0 10px;font:500 12px var(--font)}.tzseg button[aria-pressed=true]{background:var(--hover)}

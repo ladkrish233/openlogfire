@@ -67,7 +67,7 @@
     t.appendChild(tb); box.appendChild(t);
     if (!res.rows.length) box.appendChild(el("p", "muted", "No rows."));
     if (res.note) box.insertBefore(el("p", "toastnote qnote", res.note), box.firstChild);  // e.g. older days in cold storage left out
-    stat.textContent = res.rows.length + " row" + (res.rows.length === 1 ? "" : "s") + (res.truncated ? " (more available: raise the limit or add LIMIT)" : "") + " in " + res.ms + " ms" + (res.engine === "duckdb" ? " (includes " + res.cold_days + " day" + (res.cold_days === 1 ? "" : "s") + " in cold storage)" : "");
+    stat.textContent = res.rows.length + " row" + (res.rows.length === 1 ? "" : "s") + (res.truncated ? " (more available: raise the limit or add LIMIT)" : "") + " in " + res.ms + " ms" + (res.engine === "duckdb" ? " (includes " + res.cold_days + " day" + (res.cold_days === 1 ? "" : "s") + " in cold storage)" : res.engine === "clickhouse" ? " on ClickHouse" : "");
     csv.hidden = !res.rows.length;
   }
   function downloadCsv(res) {

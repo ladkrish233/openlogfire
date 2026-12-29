@@ -20,6 +20,7 @@ rate limit. The data shows up as two views:
 from __future__ import annotations
 
 import contextvars
+import re
 import sqlite3
 import threading
 import time
@@ -195,6 +196,14 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
         _rate(project_id)
     lo_ns = None if WINDOWS[window] is None else time.time_ns() - WINDOWS[window] * 10**9
     note = None
+    from . import chquery
+    if not explain and chquery.ready() and not re.search(r"\b(metrics|logs)\b", sql, re.I):  # metrics and logs stay in SQLite
+        try:
+            return chquery.run(project_id, sql, lo_ns, limit, ENV.get(), TIMEOUT_S)
+        except chquery.QueryRefused as e:
+            raise QueryError(str(e)) from None
+        except chquery.Untranslatable as e:
+            note = f"ClickHouse could not run this query ({e}); these results come from SQLite, which may keep fewer days"
     from . import coldstore
     if not explain and coldstore.has_cold(store, project_id):
         reach = [d for d in coldstore.cold_days(store, project_id) if lo_ns is None or coldstore._day_lo(d) + coldstore.DAY_NS > lo_ns]

@@ -627,27 +627,62 @@ def _spark(vals: list[float], w: int = 140, h: int = 28) -> str:
     return " ".join(f"{i * w / (len(vals) - 1):.1f},{h - 2 - (v - lo) / span * (h - 4):.1f}" for i, v in enumerate(vals))
 
 
+NAMESPACES = {  # Logfire's namespace cards: what each OpenTelemetry metric group covers
+    "http": "Web client and server traffic, latency, and payload sizes.", "process": "Processor, memory, and runtime health for running processes.",
+    "system": "Host CPU, memory, disk, network and filesystem usage.", "db": "Database client operations and connection pools.",
+    "rpc": "Remote procedure calls: duration, sizes and counts.", "gen_ai": "Model token usage and operation duration.",
+    "k8s": "Kubernetes nodes, pods and containers.", "container": "Container CPU, memory, network and I/O.",
+    "jvm": "Java virtual machine memory, threads and garbage collection.", "messaging": "Message publish and consume operations.",
+    "faas": "Function invocations, duration and errors.", "otelcol": "The OpenTelemetry Collector's own health.",
+    "postgresql": "PostgreSQL connections, rows and locks.", "redis": "Redis clients, memory and commands.", "nginx": "NGINX connections and requests."}
+MTYPES = {"gauge": "Gauge", "sum": "Sum", "histogram": "Histogram", "exponential_histogram": "Histogram"}
+
+
+def _interval(s: int) -> str:
+    return f"{s // 3600} hr" if s >= 3600 and s % 3600 == 0 else f"{s // 60} min" if s >= 60 and s % 60 == 0 else f"{max(s, 1)} sec"
+
+
 @router.get("/metrics", response_class=HTMLResponse)
-def metrics_page(request: Request, theme: str = "", window: str = "24h", q: str = "", metric: str = "", agg: str = "avg", group: str = "",
+def metrics_page(request: Request, theme: str = "", window: str = "1h", q: str = "", metric: str = "", agg: str = "avg", ns: str = "",
                  store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     window = _win(window)
     secs_ = WINDOW_SECS.get(window) or metrics.RETENTION_DAYS * 86400
-    since = int((time.time() - secs_) * 1e9)
-    explore = None
-    if metric:  # Logfire's metrics explorer: one metric charted, combined, grouped and filtered
+    now = time.time()
+    since = int((now - secs_) * 1e9)
+    rows = metrics.summary(store, scope.project_id, int((now - metrics.RETENTION_DAYS * 86400) * 1e9))  # every known metric stays findable
+    ctx = {"theme": _theme(theme), "window": window, "q": q, "ns": ns[:100], "window_labels": WINDOW_LABELS, "aggs": metrics.AGGS, "explore": None, "mtypes": MTYPES}
+    if metric:  # one metric: an overall chart and one breakdown chart per attribute, as Logfire's metric page
         filters = [tuple(f.split("=", 1)) for f in request.query_params.getlist("f") if "=" in f][:5]
-        explore = metrics.explore(store, scope.project_id, metric[:200], since, time.time_ns(), agg, group[:200], filters)
-        explore.update(name=metric, agg=agg if agg in metrics.AGGS else "avg", group=group, filters=filters,
-                       chart=_chart([], "latency", span_s=secs_, multi=explore["series"]) if explore["series"] else Markup(""))
+        e = metrics.explore(store, scope.project_id, metric[:200], since, time.time_ns(), agg, "", filters, buckets=120)
+        mt = next((r["mtype"] for r in rows if r["name"] == metric and r["mtype"]), "")
+        e.update(name=metric, agg=agg if agg in metrics.AGGS else "avg", filters=filters, mtype=MTYPES.get(mt, "Metric"), interval=_interval(e["interval_s"]),
+                 ns=metric.split(".", 1)[0] if "." in metric else "", leaf=metric.split(".", 1)[1] if "." in metric else metric,
+                 chart=_chart([], "latency", span_s=secs_, multi=e["series"]) if e["series"] else Markup(""),
+                 charts={k: (b["n"], _chart([], "latency", span_s=secs_, multi=b["series"], h=150)) for k, b in e["breakdowns"].items()})
+        ctx["explore"] = e
+        return templates.TemplateResponse(request, "metrics.html", ctx)
     needle = q.strip().lower()[:100]
-    rows = [r for r in metrics.summary(store, scope.project_id, since) if not needle or needle in r["name"].lower()]
-    cache: dict[str, str] = {}
+    if needle or ctx["ns"]:  # a search or one namespace: the table of matching metrics
+        rows = [r for r in rows if (not needle or needle in r["name"].lower()) and (not ctx["ns"] or r["name"].split(".", 1)[0] == ctx["ns"])]
+        cache: dict[str, str] = {}
+        for r in rows:
+            if r["name"] not in cache:
+                cache[r["name"]] = _spark(metrics.series(store, scope.project_id, r["name"], since))
+            r["spark"] = cache[r["name"]]
+        ctx["rows"] = rows
+        return templates.TemplateResponse(request, "metrics.html", ctx)
+    hour = int((now - 3600) * 1e9)
+    recent, spaces = {}, {}
     for r in rows:
-        if r["name"] not in cache:
-            cache[r["name"]] = _spark(metrics.series(store, scope.project_id, r["name"], since))
-        r["spark"] = cache[r["name"]]
-    return templates.TemplateResponse(request, "metrics.html", {"theme": _theme(theme), "rows": rows, "window": window, "q": q, "window_labels": WINDOW_LABELS,
-                                                                "explore": explore, "aggs": metrics.AGGS})
+        if r["last_ns"] >= hour:
+            recent.setdefault(r["name"], MTYPES.get(r["mtype"], "Metric"))
+        sp = spaces.setdefault(r["name"].split(".", 1)[0], {"names": set(), "last_ns": 0})
+        sp["names"].add(r["name"])
+        sp["last_ns"] = max(sp["last_ns"], r["last_ns"])
+    ctx.update(known=bool(rows), recent=sorted(recent.items())[:12],
+               spaces=[{"name": k, "n": len(v["names"]), "active": v["last_ns"] >= hour, "last_ns": v["last_ns"], "about": NAMESPACES.get(k, "")}
+                       for k, v in sorted(spaces.items())])
+    return templates.TemplateResponse(request, "metrics.html", ctx)
 
 
 LOG_WINDOWS = {"5m": 300, "15m": 900, "1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400}

@@ -75,4 +75,4 @@ service:
 
 One node, one writer: measured to about 7,000 spans/s sustained and 5M spans (21 GB) per project with
 millisecond list latency on a desktop CPU (`docs/perf/results.md`). Beyond tens of millions of spans or
-many writers, use a ClickHouse-backed tool.
+many writers, add the optional ClickHouse tier (`docs/clickhouse.md`): it keeps a full copy and answers the heavy queries.

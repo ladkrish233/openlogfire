@@ -29,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 cold = ["duckdb>=1.1", "pyarrow>=15"]  # cold tier: days older than OPENLOGFIRE_HOT_DAYS in Parquet (OPENLOGFIRE_COLD=1)
+clickhouse = ["sqlglot>=30,<32"]  # optional ClickHouse tier (CLICKHOUSE_URL): translates SQLite SQL for it; the server itself is separate
 fastapi = ["opentelemetry-instrumentation-fastapi"]
 starlette = ["opentelemetry-instrumentation-starlette"]
 flask = ["opentelemetry-instrumentation-flask"]

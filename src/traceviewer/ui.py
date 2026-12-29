@@ -731,9 +731,11 @@ def _span_ctx(trace_id: str, span_id: str, store: Store, scope: Scope, standalon
         "show_args": is_agent or "logfire.msg_template" in attrs or "logfire.json_schema" in attrs,
         "trace_dur_ns": max((s.end_ns or 0) for s in spans) - min((s.start_ns or 0) for s in spans) if spans else 0,
         "trace_start_ns": min((s.start_ns or 0) for s in spans) if spans else None}
+    n = _level(span)
+    ctx.update(level_num=n, level_name="Fatal" if n >= 21 else "Error" if n >= 17 else "Warning" if n >= 13 else "Notice" if n >= 10 else "Info" if n >= 9 else "Debug" if n >= 5 else "Trace")
     agent_like = is_agent or is_agent_span(span)
     stats = service_stats(store.service_spans(pid, span.service_name, agent_only=agent_like), agent_only=agent_like)  # a card for every span, as Logfire
-    ctx["stats"] = stats if stats["requests"] else None
+    ctx["stats"] = stats if stats["requests"] or span.semantic_kind == "log" else None  # Logfire keeps the card on a log: "No operations"
     trace = spans
     if is_agent:
         ctx.update(_agent_ctx(span, attrs, cj, trace))

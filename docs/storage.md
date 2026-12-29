@@ -98,8 +98,9 @@ you delete it (`--delete-backup` removes it after verification).
 `traceviewer/spanstore.py` defines the span-storage surface as a `typing.Protocol`:
 `write_batch`, `get_trace`, `get_trace_summary`, `list_traces`, `list_sessions`, `get_session`,
 `get_span_content`, `metrics`, `cleanup`, plus `list_users`, `tool_metrics`, `add_score` / `list_scores` / `delete_score` /
-`score_summary` (the Postgres/ClickHouse notes below apply: scores and tags are rows keyed by trace id). `Store` is the only implementation. No other backend is
-implemented; this is how one would map.
+`score_summary` (the Postgres/ClickHouse notes below apply: scores and tags are rows keyed by trace id). `Store` is the only implementation.
+ClickHouse is supported as an optional second tier next to it (`docs/clickhouse.md`: a full copy for heavy queries and long
+retention), not as a replacement; the table below is how a full replacement would map.
 
 | method | Postgres | ClickHouse |
 |---|---|---|

@@ -35,7 +35,7 @@ RESOURCE_KEYS = ("deployment.environment.name", "deployment.environment", "host.
 
 
 def points(req) -> list[tuple]:
-    """(name, unit, service, ts_ns, value, count, attrs_json) for every data point. Host and Kubernetes names from the resource ride along as ``resource.*`` attributes."""
+    """(name, unit, service, ts_ns, value, count, attrs_json, type) for every data point. Host and Kubernetes names from the resource ride along as ``resource.*`` attributes."""
     out: list[tuple] = []
     for rm in req.resource_metrics:
         service = next((kv.value.string_value for kv in rm.resource.attributes if kv.key == "service.name"), "")
@@ -45,11 +45,11 @@ def points(req) -> list[tuple]:
                 kind = m.WhichOneof("data")
                 if kind in ("gauge", "sum"):
                     for p in getattr(m, kind).data_points:
-                        out.append((m.name, m.unit, service, p.time_unix_nano, _num(p), 1, json.dumps({**_attrs(p.attributes), **res})))
+                        out.append((m.name, m.unit, service, p.time_unix_nano, _num(p), 1, json.dumps({**_attrs(p.attributes), **res}), kind))
                 elif kind in ("histogram", "exponential_histogram"):
                     for p in getattr(m, kind).data_points:
                         if p.count:
-                            out.append((m.name, m.unit, service, p.time_unix_nano, p.sum / p.count, int(p.count), json.dumps({**_attrs(p.attributes), **res})))
+                            out.append((m.name, m.unit, service, p.time_unix_nano, p.sum / p.count, int(p.count), json.dumps({**_attrs(p.attributes), **res}), "histogram"))
                 if len(out) >= MAX_POINTS_PER_REQUEST:
                     return out
     return out
@@ -59,8 +59,8 @@ def store_points(db_path: str, project_id: int, rows: list[tuple], now: float | 
     now = now if now is not None else time.time()
     c = sqlite3.connect(db_path, timeout=10)
     try:
-        c.executemany("INSERT INTO metric_points (project_id, name, unit, service, ts_ns, value, count, attrs) VALUES (?,?,?,?,?,?,?,?)",
-                      [(project_id, *r) for r in rows])
+        c.executemany("INSERT INTO metric_points (project_id, name, unit, service, ts_ns, value, count, attrs, mtype) VALUES (?,?,?,?,?,?,?,?,?)",
+                      [(project_id, *r[:8], *("",) * (8 - len(r[:8]))) for r in rows])  # rows without a type (older callers) store ''
         c.execute("DELETE FROM metric_points WHERE project_id = ? AND ts_ns < ?", (project_id, int((now - RETENTION_DAYS * 86400) * 1e9)))
         c.commit()
     finally:
@@ -75,11 +75,11 @@ def summary(store, project_id: int, since_ns: int) -> list[dict]:
     ec2, _ = env_attrs_clause("m2.attrs")
     with store.catalog() as c:
         rows = c.execute(
-            f"""SELECT name, unit, service, count(*), min(value), max(value), max(ts_ns),
+            f"""SELECT name, unit, service, count(*), min(value), max(value), max(ts_ns), max(mtype),
                (SELECT value FROM metric_points m2 WHERE m2.project_id = m.project_id AND m2.name = m.name AND m2.service = m.service{ec2}
                 ORDER BY ts_ns DESC LIMIT 1)
                FROM metric_points m WHERE project_id = ? AND ts_ns >= ?{ec} GROUP BY name, service ORDER BY name, service""", (*ea, project_id, since_ns, *ea)).fetchall()
-    return [dict(zip(("name", "unit", "service", "n", "lo", "hi", "last_ns", "latest"), r)) for r in rows]
+    return [dict(zip(("name", "unit", "service", "n", "lo", "hi", "last_ns", "mtype", "latest"), r)) for r in rows]
 
 
 def series(store, project_id: int, name: str, since_ns: int, buckets: int = 60) -> list[float]:
@@ -155,6 +155,7 @@ def k8s(store, project_id: int, since_ns: int) -> list[dict]:
 
 
 AGGS = {"avg": "Average", "sum": "Sum", "min": "Min", "max": "Max", "last": "Last", "count": "Count"}
+MAX_BREAKDOWNS = 12  # breakdown charts on one metric page
 EXPLORE_MAX_POINTS = 200_000  # points read for one chart; older ones past this are left out
 
 
@@ -173,6 +174,7 @@ def explore(store, project_id: int, name: str, since_ns: int, until_ns: int, agg
     width = max((until_ns - since_ns) // buckets, 1)
     keys: dict[str, dict[str, int]] = {}
     groups: dict[str, dict[int, list]] = {}
+    by_attr: dict[str, dict[str, dict[int, list]]] = {}  # Logfire's breakdowns: attribute -> value -> bucket -> points
     sizes: dict[str, int] = {}
     unit = ""
     for ts, value, count, attrs, service, u in reversed(rows):  # oldest first, so "last" is the newest value
@@ -188,8 +190,10 @@ def explore(store, project_id: int, name: str, since_ns: int, until_ns: int, agg
         if filters and any(a.get(k) != v for k, v in filters):
             continue
         label = a.get(group, "(none)") if group else name
-        b = groups.setdefault(label, {}).setdefault((ts - since_ns) // width, [])
-        b.append((value, count or 1))
+        i = (ts - since_ns) // width
+        groups.setdefault(label, {}).setdefault(i, []).append((value, count or 1))
+        for k, v in a.items():
+            by_attr.setdefault(k, {}).setdefault(v, {}).setdefault(i, []).append((value, count or 1))
         sizes[label] = sizes.get(label, 0) + 1
 
     def combine(vals: list) -> float:
@@ -208,4 +212,13 @@ def explore(store, project_id: int, name: str, since_ns: int, until_ns: int, agg
     keep = sorted(sizes, key=lambda k: -sizes[k])[:top]
     series = {lab: [((since_ns + i * width) // 10**9, combine(v)) for i, v in sorted(groups[lab].items())] for lab in keep}
     values = {k: [v for v, _ in sorted(seen.items(), key=lambda x: -x[1])[:20]] for k, seen in keys.items()}
-    return {"series": series, "attr_keys": sorted(keys), "attr_values": values, "unit": unit, "points": len(rows)}
+    breakdowns, single = {}, []
+    for k in sorted(by_attr):
+        vals = by_attr[k]
+        if len(vals) < 2:
+            single.append(k)  # one value only: nothing to break down by
+        elif len(breakdowns) < MAX_BREAKDOWNS:
+            busiest = sorted(vals, key=lambda v: -sum(len(b) for b in vals[v].values()))[:top]
+            breakdowns[k] = {"n": len(vals), "series": {v: [((since_ns + i * width) // 10**9, combine(p)) for i, p in sorted(vals[v].items())] for v in busiest}}
+    return {"series": series, "attr_keys": sorted(keys), "attr_values": values, "unit": unit, "points": len(rows),
+            "breakdowns": breakdowns, "single": single, "interval_s": width // 10**9}

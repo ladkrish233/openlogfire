@@ -166,7 +166,8 @@
     var i = e.target;
     if (!i.getAttribute || !i.getAttribute("data-filter")) return;
     var needle = i.value.toLowerCase(), body = document.querySelector(i.getAttribute("data-filter"));
-    if (body) Array.prototype.forEach.call(body.rows, function (r) { r.hidden = !!needle && r.textContent.toLowerCase().indexOf(needle) < 0; });
+    var items = body ? body.rows : document.querySelectorAll(i.getAttribute("data-filter"));  // a table body's rows, or every matching card
+    Array.prototype.forEach.call(items || [], function (r) { r.hidden = !!needle && r.textContent.toLowerCase().indexOf(needle) < 0; });
   });
   // <select data-age="#rows"> hides rows whose data-ts (epoch seconds) is older than the chosen number of seconds ("0" = all time).
   document.addEventListener("change", function (e) {

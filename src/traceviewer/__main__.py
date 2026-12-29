@@ -32,6 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     cr.add_argument("--project", type=int, help="only this project id")
     cr.add_argument("--day", help="only this day, YYYY-MM-DD")
     subparsers.add_parser("cold-setup", help="one-time download of DuckDB's sqlite extension so SQL queries can include cold days")
+    subparsers.add_parser("clickhouse-backfill", help="copy the spans already stored to ClickHouse (CLICKHOUSE_URL); new spans are copied as they arrive")
     return parser
 
 
@@ -154,6 +155,15 @@ def main(argv: Sequence[str] | None = None, *, server=None) -> int:
                 print(f"{len(todo)} day(s), {sum(n for *_, n in todo)} spans would move (days older than {coldstore.hot_days()}); nothing changed")
                 return 0
             print(f"moved {coldstore.compact(store, max_days=10_000)} spans to Parquet (days older than {coldstore.hot_days()})")
+        return 0
+
+    if args.command == "clickhouse-backfill":
+        from . import chstore
+        if not chstore.enabled():
+            print("set CLICKHOUSE_URL first, for example http://openlogfire:secret@clickhouse:8123/openlogfire")
+            return 1
+        with Store(config.db_path) as store:
+            print(f"copied {chstore.backfill(store)} spans to ClickHouse")
         return 0
 
     if args.command == "cold-restore":

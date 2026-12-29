@@ -141,7 +141,7 @@ def service_stats(spans: list, agent_only: bool = True) -> dict:
     if agent_only:
         spans = [s for s in spans if is_agent_span(s) and not is_noise(s, False)]
     else:
-        spans = [s for s in spans if not _PLUMBING.search(s.name or "")]
+        spans = [s for s in spans if not _PLUMBING.search(s.name or "") and s.semantic_kind != "log"]  # logs are not requests (Logfire's card agrees)
         roots = [s for s in spans if not s.parent_span_id]
     by: dict[str, list] = {}
     for s in spans:

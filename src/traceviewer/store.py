@@ -22,7 +22,7 @@ import zlib
 from collections import OrderedDict
 from pathlib import Path
 
-from . import coldstore, identity, rollup
+from . import chstore, coldstore, identity, rollup
 from .agentrun import AGENT_KINDS, AGENT_OPS
 from .models import SessionSummary, Span, TraceFilter, TraceSummary
 from .normalizer import resolve_sessions
@@ -550,7 +550,8 @@ CREATE TABLE IF NOT EXISTS metric_points (
     ts_ns INTEGER NOT NULL,
     value REAL NOT NULL,
     count INTEGER NOT NULL DEFAULT 1,
-    attrs TEXT NOT NULL DEFAULT '{}'
+    attrs TEXT NOT NULL DEFAULT '{}',
+    mtype TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS metric_points_by_name ON metric_points (project_id, name, ts_ns);
 CREATE TABLE IF NOT EXISTS trace_shares (
@@ -891,6 +892,11 @@ class Store:
                     self._reg.execute("ALTER TABLE tokens ADD COLUMN expires_at INTEGER")
                 except sqlite3.OperationalError:  # another opener added it first
                     pass
+            if "mtype" not in {r[1] for r in self._reg.execute("PRAGMA table_info(metric_points)")}:
+                try:
+                    self._reg.execute("ALTER TABLE metric_points ADD COLUMN mtype TEXT NOT NULL DEFAULT ''")  # gauge / sum / histogram
+                except sqlite3.OperationalError:  # another opener added it first
+                    pass
             if "kind" not in {r[1] for r in self._reg.execute("PRAGMA table_info(webhooks)")}:
                 try:
                     self._reg.execute("ALTER TABLE webhooks ADD COLUMN kind TEXT NOT NULL DEFAULT 'webhook'")
@@ -1050,6 +1056,7 @@ class Store:
             return 0
         for month, group in self._route(project_id, spans).items():
             self._write_shard(project_id, month, group, resolve)
+        chstore.mirror(project_id, spans)  # no-op unless CLICKHOUSE_URL is set; never blocks
         return len(spans)
 
     def _write_shard(self, project_id: int, month: str, spans: list[Span], resolve: bool) -> None:
@@ -1145,6 +1152,11 @@ class Store:
                 if r["span_id"] not in have:
                     have.add(r["span_id"])
                     out.append(_span_from_row(r))
+        if not out and chstore.enabled():  # past SQLite's retention: ClickHouse keeps traces longer
+            try:
+                out = chstore.get_trace(project_id, trace_id)
+            except chstore.ChError as e:
+                logger.warning("ClickHouse trace read failed: %s", e)
         return sorted(out, key=lambda s: (s.start_ns if s.start_ns is not None else -1, s.span_id))
 
     def _cold_days_of(self, project_id: int, trace_id: bytes) -> list[str]:
@@ -1172,7 +1184,16 @@ class Store:
             if r:
                 return r[0]
         if coldstore.has_cold(self, project_id):
-            return coldstore.content_row(self, project_id, trace_id, span_id, self._cold_days_of(project_id, trace_id), col)
+            r = coldstore.content_row(self, project_id, trace_id, span_id, self._cold_days_of(project_id, trace_id), col)
+            if r is not None:
+                return r
+        if chstore.enabled():
+            try:
+                text = chstore.get_content(project_id, trace_id, span_id)
+            except chstore.ChError as e:
+                logger.warning("ClickHouse body read failed: %s", e)
+                return None
+            return text if col == "content" or text is None else len(text.encode("utf-8"))
         return None
 
     def get_span_content(self, project_id: int, trace_id: bytes, span_id: bytes) -> str | None:
@@ -1610,6 +1631,11 @@ class Store:
             POOL.drop(p["path"])
         shutil.rmtree(self.spans_dir / str(int(project_id)), ignore_errors=True)
         shutil.rmtree(coldstore.root(self) / str(int(project_id)), ignore_errors=True)
+        if chstore.enabled():
+            try:
+                chstore.drop_project(project_id)
+            except chstore.ChError as e:  # the project is gone here either way; say so loudly
+                logger.error("could not delete project %s from ClickHouse, remove it by hand: %s", project_id, e)
         with self.catalog() as c:
             c.execute("DELETE FROM cold_days WHERE project_id = ?", (int(project_id),))
         with self.catalog() as c:

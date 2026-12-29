@@ -237,10 +237,12 @@ def test_metrics_are_stored_and_shown(srv):
     hp = h.histogram.data_points.add(); hp.count = 4; hp.sum = 2.0; hp.time_unix_nano = int(__import__("time").time() * 1e9)
     from traceviewer import metrics
     rows = metrics.points(metrics.decode(req.SerializeToString(), False))
-    assert len(rows) == 4 and rows[3][4] == 0.5
+    assert len(rows) == 4 and rows[3][4] == 0.5 and rows[0][7] == "gauge" and rows[3][7] == "histogram"
     assert metrics.store_points(srv.db, srv.pid, rows) == 4
-    page = srv.v.get("/o/acme/p/app/metrics").text
-    assert "cpu.load" in page and "req.latency" in page and "<polyline" in page and "shop" in page
+    page = srv.v.get("/o/acme/p/app/metrics").text  # Logfire's landing: recently active metrics with their type, then namespaces
+    assert "Recently active" in page and "cpu.load" in page and "req.latency" in page and "histogram" in page and "Browse by namespace" in page
+    table = srv.v.get("/o/acme/p/app/metrics", params={"ns": "cpu"}).text  # a namespace: its metrics as a table
+    assert "cpu.load" in table and "req.latency" not in table and "<polyline" in table and "shop" in table
     assert "cpu.load" not in srv.v.get("/o/acme/p/app/metrics?q=zzz").text
 
 
@@ -807,7 +809,9 @@ def test_metrics_explorer_charts_groups_and_filters(srv):
     assert [v for _, v in e["series"]["http.server.duration"]] == [20.0]
     page = srv.v.get("/o/acme/p/app/metrics", params={"metric": "http.server.duration", "group": "http.route", "agg": "sum", "f": "http.route=/b"}).text
     assert 'class="tcard mexp"' in page and "http.route = /b" in page and "<svg" in page
-    assert 'metric=http.server.duration"' in srv.v.get("/o/acme/p/app/metrics").text  # rows open the explorer
+    assert 'metric=http.server.duration"' in srv.v.get("/o/acme/p/app/metrics").text  # cards open the metric
+    page = srv.v.get("/o/acme/p/app/metrics", params={"metric": "http.server.duration"}).text  # Logfire's breakdowns
+    assert "Overall" in page and 'data-key="http.route"' in page and "2 values" in page and "Not available for breakdown" in page and 'data-key="service.name"' not in page
 
 
 def test_logfire_sdk_reads_managed_variables(srv):
@@ -1049,3 +1053,30 @@ def test_override_patterns_that_backtrack_are_refused(srv):
         with pytest.raises(variables.VariableError):
             variables.set_overrides(srv.store, srv.pid, "p", [{"conditions": [{"attribute": "e", "op": "matches", "value": bad}], "version": 1}])
     assert variables.set_overrides(srv.store, srv.pid, "p", [{"conditions": [{"attribute": "e", "op": "matches", "value": "[a-z]+@corp\\.com"}], "version": 1}])
+
+
+def test_otlp_logs_show_in_live_as_log_records(srv):
+    """As in Logfire: each log record is a record of kind 'log' (Live, traces, SQL); one logged inside a span is its child."""
+    import time
+    _, tok = srv.acc.create_token(srv.pid, "write")
+    now = time.time_ns()
+    tid, sid = "ab" * 16, "cd" * 8
+    span = {"resourceSpans": [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "shop"}}]}, "scopeSpans": [{"spans": [
+        {"traceId": tid, "spanId": sid, "name": "POST /checkout", "kind": 2, "startTimeUnixNano": str(now - 10**9), "endTimeUnixNano": str(now)}]}]}]}
+    logs = {"resourceLogs": [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "shop"}}]}, "scopeLogs": [{"logRecords": [
+        {"timeUnixNano": str(now - 5 * 10**8), "severityNumber": 13, "body": {"stringValue": "retrying charge"}, "traceId": tid, "spanId": sid},
+        {"timeUnixNano": str(now), "severityText": "ERROR", "body": {"stringValue": "payment timed out"}}]}]}]}
+    h = {"authorization": f"Bearer {tok}"}
+    assert srv.client().post("/v1/traces", json=span, headers=h).status_code == 200
+    assert srv.client().post("/v1/logs", json=logs, headers=h).status_code == 200
+    srv.app.state.ingest.flush()
+    trace = srv.store.get_trace(srv.pid, bytes.fromhex(tid))
+    child = next(s for s in trace if s.name == "retrying charge")
+    assert child.parent_span_id == bytes.fromhex(sid) and child.semantic_kind == "log" and child.start_ns == child.end_ns
+    r = srv.a.get(f"/o/acme/p/app/traces/{tid}/spans/{child.span_id.hex()}/fragment").text
+    assert "<i>kind</i> log" in r and "Log recorded" in r and "<i>level</i> Warning" in r and 'class="banner"' not in r
+    from traceviewer import sqlquery
+    rows = sqlquery.run(srv.store, srv.pid, "SELECT kind, is_exception FROM records WHERE span_name = 'payment timed out'", "1h", 10, internal=True)["rows"]
+    assert [list(r) for r in rows] == [["log", 0]]  # the error-level log is not an exception, as in Logfire
+    from traceviewer.agentrun import service_stats
+    assert service_stats(srv.store.service_spans(srv.pid, "shop", agent_only=False), agent_only=False)["requests"] == 1  # logs are not requests

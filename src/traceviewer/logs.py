@@ -10,11 +10,13 @@ import time
 
 from google.protobuf import json_format
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
 RETENTION_DAYS = 7
 MAX_RECORDS_PER_REQUEST = 5000
 SOURCES = ("kubernetes", "docker", "hosts")
 LEVELS = ("debug", "info", "warn", "error")
+_NUM = {"debug": 5, "info": 9, "warn": 13, "error": 17}  # OTel severity numbers
 _ERR = re.compile(r"\b(error|err|fatal|critical|panic|exception|traceback)\b", re.I)
 _WARN = re.compile(r"\b(warn|warning)\b", re.I)
 _DEBUG = re.compile(r"\b(debug|trace)\b", re.I)
@@ -39,7 +41,10 @@ def level_of_number(n: int, text: str = "") -> str:
 def decode(body: bytes, is_json: bool) -> ExportLogsServiceRequest:
     req = ExportLogsServiceRequest()
     if is_json:
-        json_format.Parse(body, req, ignore_unknown_fields=True)
+        from .ingest import _hex_ids_to_b64
+        doc = json.loads(body)
+        _hex_ids_to_b64(doc)  # OTLP/JSON ids are hex: a log's traceId must land in the same trace as its spans
+        json_format.ParseDict(doc, req, ignore_unknown_fields=True)
     else:
         req.ParseFromString(body)
     return req
@@ -69,6 +74,40 @@ def records(req) -> list[tuple]:
                 out.append((ts, level, source, service or str(flat.get("host.name", "")), text[:20000], json.dumps({**{f"resource.{k}": v for k, v in flat.items()}, **attrs})))
                 if len(out) >= MAX_RECORDS_PER_REQUEST:
                     return out
+    return out
+
+
+def as_spans(req) -> ExportTraceServiceRequest:
+    """Each log record as a zero-length span marked as a log (as the Logfire SDK sends its own logs), so logs show in Live,
+    in traces and in SQL like Logfire's records. A record logged inside a span becomes that span's child; one with no
+    trace gets a trace of its own."""
+    import os
+    out = ExportTraceServiceRequest()
+    n = 0
+    for rl in req.resource_logs:
+        rs = out.resource_spans.add()
+        rs.resource.CopyFrom(rl.resource)
+        for sl in rl.scope_logs:
+            ss = rs.scope_spans.add()
+            ss.scope.CopyFrom(sl.scope)
+            for r in sl.log_records:
+                if n >= MAX_RECORDS_PER_REQUEST:
+                    return out
+                n += 1
+                text = _body(r.body)
+                ts = r.time_unix_nano or r.observed_time_unix_nano or time.time_ns()
+                sp = ss.spans.add(trace_id=r.trace_id if len(r.trace_id) == 16 and any(r.trace_id) else os.urandom(16), span_id=os.urandom(8),
+                                  name=(text or r.event_name or "log")[:500], start_time_unix_nano=ts, end_time_unix_nano=ts)
+                if len(r.span_id) == 8 and any(r.span_id):
+                    sp.parent_span_id = r.span_id
+                sp.attributes.extend(r.attributes)
+                st = r.severity_text.lower()
+                level = r.severity_number or _NUM[st if st in LEVELS else level_of_text(text)]  # same rule as records()
+                for k, v in (("logfire.span_type", "log"), ("logfire.msg", text[:20000])):
+                    a = sp.attributes.add(key=k)
+                    a.value.string_value = v
+                a = sp.attributes.add(key="logfire.level_num")
+                a.value.int_value = level  # an error-level log is coloured as an error but is not an exception (as in Logfire)
     return out
 
 

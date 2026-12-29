@@ -94,7 +94,9 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
                 if keep == "metrics":
                     await run_in_threadpool(metrics.store_points, ingest.db_path, project_id, metrics.points(metrics.decode(data, is_json)))
                 else:
-                    await run_in_threadpool(logs_mod.store_records, ingest.db_path, project_id, logs_mod.records(logs_mod.decode(data, is_json)))
+                    req = logs_mod.decode(data, is_json)
+                    await run_in_threadpool(logs_mod.store_records, ingest.db_path, project_id, logs_mod.records(req))
+                    await run_in_threadpool(ingest.submit, logs_mod.as_spans(req), project_id)  # logs in Live, as in Logfire
             except Exception:  # a bad payload must never break an app's export loop
                 logger.warning("could not store %s", keep, exc_info=True)
         if request.headers.get("content-type", "").startswith("application/json"):

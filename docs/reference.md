@@ -354,6 +354,12 @@ Beyond that, the span-storage surface is one small interface (`traceviewer/spans
 batch, get a trace, list traces, sessions, content, metrics, retention. Another backend (Postgres, ClickHouse)
 implements it; [docs/storage.md](storage.md) says how each method maps. Nothing else in the app touches storage.
 
+**ClickHouse (optional, when one machine is outgrown).** With `pip install "openlogfire[clickhouse]"` and
+`CLICKHOUSE_URL=http://user:pass@host:8123/database`, every stored span is also copied to ClickHouse in the background;
+SQL Workbench, dashboard and alert queries run there over any window (still written in SQLite SQL, translated and sandboxed
+to the project), and traces past SQLite's retention open from it (`CLICKHOUSE_RETENTION_DAYS`, default 365).
+`openlogfire clickhouse-backfill` copies existing spans once. Details: [docs/clickhouse.md](clickhouse.md).
+
 **Cold storage (optional, for large data).** With `pip install "openlogfire[cold]"` and `OPENLOGFIRE_COLD=1`, spans and message
 bodies of days older than `OPENLOGFIRE_HOT_DAYS` (default 7) move each hour from the SQLite shards into one Parquet folder per day
 under `cold/<project>/`, read back with DuckDB. Lists, summaries, metrics and scores stay in SQLite, so pages are unchanged; opening

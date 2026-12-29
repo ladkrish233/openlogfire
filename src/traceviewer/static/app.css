@@ -344,6 +344,7 @@ body.auth .page{display:flex;flex-direction:column;align-items:center;justify-co
 #panel .thumbs{padding:0 14px;margin:0 0 8px}#panel .thumbs .muted{font-size:12px;display:flex;align-items:center;gap:8px}
 #panel .pills-row .pill{background:var(--surface);border:1px solid var(--bd);border-radius:6px}
 #panel .pills-row .pill.linfo{background:rgba(59,130,246,.12);border-color:rgba(59,130,246,.4);color:var(--accent)}
+#panel .pills-row .pill.lwarn{background:rgba(234,88,12,.1);border-color:rgba(234,88,12,.4);color:#ea580c}
 #panel .pills-row .pill.lerr{background:rgba(220,38,38,.1);border-color:rgba(220,38,38,.4);color:#dc2626}
 #panel .tabs{background:none;border-top:0;border-bottom:1px solid var(--bd);padding:0 14px;gap:18px}
 #panel .tabs button{height:30px;padding:0;font-size:12px;border-bottom:2px solid transparent}
@@ -1156,6 +1157,15 @@ html[data-theme=dark] .dangerbox{background:rgba(229,32,43,.12);border-color:rgb
 .mexp{padding:12px 14px;margin-bottom:12px}.mexphead{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.mexptitle{display:flex;align-items:baseline;gap:6px;font-size:14px}
 .mexphead select{max-width:220px}.mexpfilters{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}.mexpfilters a{color:var(--text)}.mexpnone{padding:24px 0;text-align:center}
 .mexp .actpane{margin-top:8px}
+.mwin{display:flex;gap:6px;margin-left:8px}.mpanel{padding:16px 20px}.mcrumb{font-size:12px;color:var(--muted);margin:0 0 12px}.mcrumb a{color:var(--muted)}.mcrumb span:last-child{color:var(--text)}
+.mexptitle{flex-wrap:wrap}.mexptitle h2{flex-basis:100%;margin:2px 0 0;font-size:17px}.pill.mtype{font-size:11px}.mstack{display:flex;flex-direction:column;gap:3px;font-size:13px}
+.agentspage .selgrp.mstack{height:auto;padding:0;border:0;background:none;color:var(--text);font-weight:500}.agentspage .selgrp.mstack select{border:1px solid var(--bd,#e2e2e2)!important;border-radius:6px;min-width:110px}
+.mchart{border:1px solid var(--bd,#e2e2e2);border-radius:8px;padding:12px 14px;margin:12px 0 0;background:var(--surface,#fff)}.mchead{display:flex;flex-direction:column;gap:3px;font-size:13px}.mchead .pill{align-self:flex-start}
+.msec{font-size:14px;margin:22px 0 2px}.mlabel{display:block;font-size:13px;font-weight:600;margin:0 0 6px}.mbreak[hidden]{display:none}
+.mcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin-top:10px}
+.mcard{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--bd,#e2e2e2);border-radius:8px;background:var(--surface,#fff);color:var(--text);text-decoration:none;font-size:13px}
+.mcard:hover{border-color:var(--accent)}.mcard>span:not(.grow){display:flex;flex-direction:column;gap:2px;min-width:0}.mcard b{overflow:hidden;text-overflow:ellipsis}
+.mcard.ns{flex-direction:column;align-items:flex-start;gap:6px}.mcardtop{display:flex!important;flex-direction:row!important;width:100%}.mcard.mini{justify-content:space-between}
 /* Dashboard editor: a six-column grid; panels are a third, half or full width and move by dragging their header */
 .panels{grid-template-columns:repeat(6,minmax(0,1fr))}.panelcard.size-s{grid-column:span 2}.panelcard.size-m{grid-column:span 3}.panelcard.size-l{grid-column:span 6}
 .panelcard header[draggable=true]{cursor:grab}.panelcard.dragging{opacity:.45}.panelcard.dropat{outline:2px dashed var(--accent);outline-offset:2px}

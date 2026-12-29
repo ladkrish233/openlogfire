@@ -52,6 +52,8 @@ _HTTP_KEYS = ("http.method", "http.request.method", "http.route", "url.path")
 
 
 def _kind(attrs: dict[str, Any], name: str) -> str:
+    if attrs.get("logfire.span_type") == "log":  # Logfire SDK logs and OTLP log records: kind 'log' in SQL, as in Logfire
+        return "log"
     op = attrs.get("gen_ai.operation.name")
     if isinstance(op, str) and op in _OPS:  # non-hashable attrs (lists/dicts) must not raise
         return _OPS[op]

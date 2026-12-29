@@ -100,6 +100,31 @@ def handle(db_path: str, project_id: int, body: bytes, render_policy) -> bytes:
     return reply.SerializeToString()
 
 
+def ws_unframe(data: bytes) -> bytes:
+    """OpAMP over WebSocket prefixes each protobuf message with a varint header (0 today); strip it."""
+    i = 0
+    while i < len(data) and data[i] & 0x80:
+        i += 1
+    if i >= len(data):
+        raise ValueError("bad OpAMP WebSocket header")
+    return data[i + 1:]
+
+
+def ws_frame(msg: bytes) -> bytes:
+    return b"\x00" + msg
+
+
+def poke(uid: bytes) -> bytes:
+    """A minimal AgentToServer for an agent on an open WebSocket: lets the server push a changed policy right away."""
+    AgentToServer, _ = _classes()
+    return AgentToServer(instance_uid=uid).SerializeToString()
+
+
+def has_remote_config(reply: bytes) -> bool:
+    _, ServerToAgent = _classes()
+    return ServerToAgent.FromString(reply).HasField("remote_config")
+
+
 def agents(store, project_id: int, now: float | None = None) -> list[dict]:
     now = now or time.time()
     with store.catalog() as c:

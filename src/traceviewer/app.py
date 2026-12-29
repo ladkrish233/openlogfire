@@ -11,7 +11,7 @@ import queue
 import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.concurrency import run_in_threadpool
 from google.protobuf import json_format
@@ -59,6 +59,7 @@ def _admins_only(scope: Scope = Depends(resolve_scope)) -> None:
 
 
 SSE_CHECK_S = 2.0  # how often the variable-updates stream looks for changes
+OPAMP_PUSH_S = 2.0  # how often a quiet OpAMP WebSocket is checked for a changed policy to push
 
 
 def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
@@ -248,6 +249,79 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
                 elif ticks % 10 == 0:
                     yield ": keepalive\n\n"
         return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    async def _opamp(request: Request) -> Response:
+        """OpAMP over HTTP for Collectors run by the OpAMP Supervisor: status in, the assigned Fleet policy out."""
+        from .api import get_store_for
+        from . import opamp
+        try:
+            project_id = await run_in_threadpool(auth.ingest_project, request.headers)
+        except Conflict as e:
+            return Response(str(e), status_code=400)
+        if project_id is None:
+            return Response("missing, invalid or revoked write token", status_code=401, headers={"WWW-Authenticate": 'Bearer realm="openlogfire"'})
+        body = await request.body()
+        if len(body) > opamp.MAX_BODY:
+            return Response("request too large", status_code=413)
+        store, endpoint = get_store_for(request.app), str(request.base_url).rstrip("/")
+
+        def render(policy_id: int):
+            pol = fleet_policies.get(store, project_id, policy_id)
+            return fleet_policies.render(pol, endpoint) if pol else None
+        try:
+            out = await run_in_threadpool(opamp.handle, ingest.db_path, project_id, body, render)
+        except Exception:  # a malformed message must not crash the endpoint
+            logger.warning("bad OpAMP message", exc_info=True)
+            return Response("could not read the OpAMP message", status_code=400)
+        return Response(out, media_type="application/x-protobuf")
+
+    router.add_api_route("/v1/opamp", _opamp, methods=["POST"])
+
+    @router.websocket("/v1/opamp")
+    async def _opamp_ws(ws: WebSocket) -> None:
+        """OpAMP over WebSocket: the same exchange as HTTP, and while the Collector stays connected the server pushes a
+        changed policy within two seconds instead of waiting for its next message."""
+        import asyncio
+        from .api import get_store_for
+        from . import opamp
+        try:
+            project_id = await run_in_threadpool(auth.ingest_project, ws.headers)
+        except Conflict:
+            project_id = None
+        if project_id is None:
+            await ws.close(code=1008)  # policy violation: missing or bad write token
+            return
+        await ws.accept()
+        store, endpoint = get_store_for(ws.app), "http://" + (ws.headers.get("host") or "127.0.0.1")
+
+        def render(policy_id: int):
+            pol = fleet_policies.get(store, project_id, policy_id)
+            return fleet_policies.render(pol, endpoint) if pol else None
+        uid = None
+        try:
+            while True:
+                try:
+                    data = await asyncio.wait_for(ws.receive_bytes(), timeout=OPAMP_PUSH_S)
+                except asyncio.TimeoutError:
+                    if uid:  # a quiet agent: push its policy if it changed
+                        out = await run_in_threadpool(opamp.handle, ingest.db_path, project_id, opamp.poke(uid), render)
+                        if opamp.has_remote_config(out):
+                            await ws.send_bytes(opamp.ws_frame(out))
+                    continue
+                if len(data) > opamp.MAX_BODY:
+                    await ws.close(code=1009)
+                    return
+                try:
+                    body = opamp.ws_unframe(data)
+                    uid = uid or opamp._classes()[0].FromString(body).instance_uid or None
+                    out = await run_in_threadpool(opamp.handle, ingest.db_path, project_id, body, render)
+                except Exception:
+                    logger.warning("bad OpAMP WebSocket message", exc_info=True)
+                    await ws.close(code=1003)
+                    return
+                await ws.send_bytes(opamp.ws_frame(out))
+        except WebSocketDisconnect:
+            return
 
     router.add_api_route("/v1/variable-updates/", _sdk_variable_updates, methods=["GET"])
     router.add_api_route("/v1/variable-updates", _sdk_variable_updates, methods=["GET"])

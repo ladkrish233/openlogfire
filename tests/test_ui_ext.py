@@ -1015,3 +1015,27 @@ def test_variable_override_rules(srv):
     assert "Overrides" in page and "<code>plan</code> equals <code>enterprise</code>" in page
     assert form(srv, srv.m, "/o/acme/p/app/variables/limit/overrides", action="remove", index="0").status_code == 303
     assert len(variables.get(srv.store, srv.pid, "limit")["overrides"] and __import__("json").loads(variables.get(srv.store, srv.pid, "limit")["overrides"])) == 1
+
+
+def test_opamp_over_websocket_pushes_a_changed_policy(srv, monkeypatch):
+    """The WebSocket transport: framed messages both ways; with the agent connected and quiet, an assigned policy is pushed."""
+    from starlette.websockets import WebSocketDisconnect
+    from traceviewer import app as app_mod, fleet_policies as fp, opamp
+    monkeypatch.setattr(app_mod, "OPAMP_PUSH_S", 0.05)
+    A, S = opamp._classes()
+    _, write = srv.acc.create_token(srv.pid, "write")
+    c = srv.client()
+    with pytest.raises(WebSocketDisconnect):  # no token: refused
+        with c.websocket_connect("/v1/opamp") as ws:
+            ws.receive_bytes()
+    with c.websocket_connect("/v1/opamp", headers={"Authorization": f"Bearer {write}"}) as ws:
+        hello = A(instance_uid=b"\x05" * 16, capabilities=0x7)
+        kv = hello.agent_description.identifying_attributes.add(); kv.key = "service.name"; kv.value.string_value = "ws-collector"
+        ws.send_bytes(opamp.ws_frame(hello.SerializeToString()))
+        first = S.FromString(opamp.ws_unframe(ws.receive_bytes()))
+        assert first.instance_uid == b"\x05" * 16 and not first.HasField("remote_config")
+        agent = next(a for a in opamp.agents(srv.store, srv.pid) if a["name"] == "ws-collector")
+        pol = fp.create(srv.store, srv.pid, "ws-policy", "host", components=fp.template_components("host"))
+        opamp.assign(srv.store, srv.pid, agent["id"], pol["id"])
+        pushed = S.FromString(opamp.ws_unframe(ws.receive_bytes()))  # sent without the agent asking
+        assert "openlogfire Fleet policy: ws-policy" in pushed.remote_config.config.config_map[""].body.decode()

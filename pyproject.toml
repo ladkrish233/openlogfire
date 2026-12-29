@@ -23,6 +23,7 @@ dependencies = [
     "uvicorn",
     "jinja2",
     "opentelemetry-proto",
+    "websockets",  # Fleet: OpAMP over WebSocket (Collectors run by the OpAMP Supervisor)
     "tzdata; sys_platform == 'win32'",  # Windows Python has no time-zone database: needed to show times in the viewer's zone
 ]
 

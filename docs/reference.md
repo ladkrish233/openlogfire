@@ -462,7 +462,9 @@ library.
   [OpAMP Supervisor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/cmd/opampsupervisor) with
   `server.endpoint: <viewer>/v1/opamp` (Fleet > Collectors shows a ready `supervisor.yaml`). The Collector appears with its health and
   running config; pick a policy for it and it is pushed and applied, again whenever the policy changes, and a config the Collector
-  rejects shows as Failed with its error. Proven with Supervisor and Collector 0.166.0.
+  rejects shows as Failed with its error. Both OpAMP transports work: `http://…/v1/opamp` (the Collector checks in every 30 s)
+and `ws://…/v1/opamp`, where a changed policy is pushed at once (applied in about 7 s, including the Collector's restart).
+Proven with Supervisor and Collector 0.166.0.
 - **CI without stored keys:** Settings > Security & access > Trust policies, then exchange the job's OIDC token at
   `POST /v1/token/exchange` (the page shows a GitHub Actions snippet).
 

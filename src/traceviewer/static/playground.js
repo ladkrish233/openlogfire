@@ -99,6 +99,7 @@
   });
   function json(id, what) { var v = $(id).value.trim(); if (!v) return null; try { return JSON.parse(v); } catch (e) { throw new Error(what + " must be valid JSON"); } }
   function send() {
+    if ($("send").disabled) return;  // Ctrl+Enter goes through here too: no model, a viewer, or a request already running
     var text = $("msg").value.trim(), resend = !text && history.length && history[history.length - 1].role === "user";
     if (!text && !resend) return; show("");
     var body;

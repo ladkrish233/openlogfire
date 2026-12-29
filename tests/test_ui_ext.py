@@ -940,3 +940,11 @@ def test_legacy_zone_names_browsers_send_still_work():
     finally:
         timefmt.TZ.reset(tok)
     assert timefmt.valid("../../etc/passwd") == "UTC" and timefmt.valid("") == "UTC"
+
+
+def test_playground_says_why_it_cannot_send(srv):
+    page = srv.a.get("/o/acme/p/app/playground").text  # no Gateway model yet
+    assert 'class="pgnote"' in page and "add one on the Gateway page" in page and 'id="send" type="button" disabled' in page
+    assert "Viewers can read the Playground" in srv.v.get("/o/acme/p/app/playground").text
+    js = srv.client().get("/static/playground.js").text
+    assert 'if ($("send").disabled) return;' in js  # Ctrl+Enter cannot get around the disabled button

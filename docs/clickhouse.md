@@ -65,3 +65,10 @@ columns. Copying a span twice is harmless: reads use `FINAL`, which keeps one ro
 updates replace rather than add, a dozen Workbench queries give the same rows as SQLite, 12 of the app's 15 built-in queries
 run on ClickHouse with the same answers (the other three fall back to SQLite), 18 escape attempts are refused or stay
 inside the project, an unreachable server falls back, backfill can run twice, and project delete removes the rows.
+
+## Measured
+
+`bench/clickhouse_bench.py 2000000` against ClickHouse 25.8 in Docker on the same i5-14400 desktop (2M spans, 8 per trace,
+over 30 days): 112,000 spans/s inserted; trace open p50 4.5 ms / p95 7.8 ms; span body p50 6.6 ms; Workbench over 30 days:
+count 68 ms, group by service 42 ms, text search in attributes 31 ms, per day 34 ms, traces per user 101 ms. (On disk it
+took 33 MiB, but the benchmark's bodies repeat; real bodies compress less.)

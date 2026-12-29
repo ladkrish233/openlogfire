@@ -1179,3 +1179,7 @@ html[data-theme=dark] .dangerbox{background:rgba(229,32,43,.12);border-color:rgb
 .srow .k{width:10px;height:10px;flex:none;fill:#2563eb}.srow .k.err{fill:#d4202a}.srow .sname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sharepanel{overflow:auto;padding:0 4px;position:static;border-left:0}
 @media (max-width:820px){.sharemain{grid-template-columns:1fr;height:auto}.sharetree{max-height:40vh;border-right:0;border-bottom:1px solid var(--bd)}}
+/* Logfire's level colours on row badges and diamonds: trace and debug grey, info blue, notice teal, warn orange, error red, fatal dark red */
+.tree .row .box.trace{background:#9aa0a6}.tree .row .box.debug{background:#6b7c93}.tree .row .box.notice{background:#0f9d9a}.tree .row .box.err.fatal{background:#8a1424}
+.k.trace{fill:#9aa0a6;stroke:#9aa0a6}.k.debug{fill:#6b7c93;stroke:#6b7c93}.k.notice{fill:#0f9d9a;stroke:#0f9d9a}.k.err.fatal{fill:#8a1424;stroke:#8a1424}
+.k.trace.k-llm,.k.debug.k-llm,.k.notice.k-llm{fill:none}

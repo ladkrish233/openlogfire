@@ -894,3 +894,20 @@ def test_opamp_registers_collectors_and_pushes_their_policy(srv):
     assert form(srv, srv.v, f"/o/acme/p/app/fleet/opamp/{a['id']}/policy", policy="").status_code == 403
     assert form(srv, srv.a, f"/o/acme/p/app/fleet/opamp/{a['id']}/policy", policy="").status_code == 303
     assert opamp.agents(srv.store, srv.pid)[0]["policy_id"] is None
+
+
+def test_live_badges_and_diamonds_follow_logfire_levels(srv):
+    """Row diamonds take the span's level (logfire.level_num, else error/4xx/info); a parent's badge takes the highest level below it."""
+    from traceviewer.models import Span
+    def sp(t, n, level=None, parent=None, **kw):
+        attrs = '{"logfire.level_num": %d}' % level if level is not None else kw.pop("attributes", "{}")
+        return Span(trace_id=t.to_bytes(16, "big"), span_id=n.to_bytes(8, "big"), parent_span_id=parent.to_bytes(8, "big") if parent else None,
+                    name=f"s{t}-{n}", kind=1, start_ns=10**9 + n, end_ns=2 * 10**9 + n, status=0, service_name="svc", attributes=attrs, resource="{}", received_at=1, **kw)
+    srv.store.upsert_spans(srv.pid, [sp(1, 1), sp(1, 2, 5, 1), sp(2, 1), sp(2, 2, 10, 1), sp(3, 1), sp(3, 2, 21, 1), sp(4, 1),
+                                     sp(4, 2, None, 1, attributes='{"http.status_code": 404}')])
+    page = srv.v.get("/o/acme/p/app/", params={"all": 1}).text
+    def box(name):  # the badge on the row of the trace's root span
+        row = page.split(f">{name}<")[0].rsplit('class="row', 1)[1]
+        return row.split('class="box')[1].split('"')[0].strip()
+    assert box("s1-1") == "" and box("s2-1") == "notice" and box("s3-1") == "err fatal" and box("s4-1") == "warn"
+    assert 'class="k k-other debug"' in page and 'class="k k-other notice"' in page

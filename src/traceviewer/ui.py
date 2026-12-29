@@ -568,7 +568,7 @@ def _rows(spans, show_all: bool = False) -> tuple[list[dict], int]:
             en = (s.end_ns if s.end_ns is not None else t0 + st) - t0
             g = pg + (i < len(items) - 1,) if depth else ()  # tree guides: does the line continue below?
             rows.append(dict(span=s, synthetic=s.span_id == _run_id(s.trace_id), depth=depth, sub=_sub(s), label=_label(s), dur=_dur(s), has_kids=s.span_id in kids,
-                             parent=parent, left=100 * st / total, guides=g, descendants=0, err_desc=0, warn=_is_4xx(s), warn_desc=0,
+                             parent=parent, left=100 * st / total, guides=g, descendants=0, err_desc=0, warn=_is_4xx(s), warn_desc=0, lvl=_level(s), lvl_desc=0,
                              tok_in=0, tok_out=0, noise=is_noise(s, s.span_id not in kids),
                              width=max(100 * (en - st) / total, 0.5)))
             walk(kids.get(s.span_id, []), s.span_id, depth + 1, g)
@@ -586,10 +586,30 @@ def _rows(spans, show_all: bool = False) -> tuple[list[dict], int]:
             p["tok_in"] += r["tok_in"] + (r["span"].tokens_in or 0)
             p["tok_out"] += r["tok_out"] + (r["span"].tokens_out or 0)
             p["warn_desc"] += r["warn_desc"] + bool(r["warn"])
+            p["lvl_desc"] = max(p["lvl_desc"], r["lvl_desc"], r["lvl"])
     return rows, total
 
 
 _STATUS_4XX = re.compile(r'"(?:http\.response\.status_code|http\.status_code)"\s*:\s*"?4\d\d\b')
+
+
+_LEVEL_NUM = re.compile(r'"logfire\.level_num"\s*:\s*"?(\d+)')
+
+
+def _level(s) -> int:
+    """Logfire's level number for a span: logfire.level_num when the SDK sent one, else error 17, HTTP 4xx (warn) 13, info 9."""
+    m = _LEVEL_NUM.search(s.attributes or "") if s.attributes and "level_num" in s.attributes else None
+    if m:
+        return int(m.group(1))
+    return 17 if s.error else 13 if _is_4xx(s) else 9
+
+
+def _lvlcls(n: int) -> str:
+    """CSS for a level, as Logfire colours them: trace, debug, info (plain), notice, warn, error, fatal."""
+    return " err fatal" if n >= 21 else " err" if n >= 17 else " warn" if n >= 13 else " notice" if n >= 10 else "" if n >= 9 else " debug" if n >= 5 else " trace"
+
+
+templates.env.filters["lvlcls"] = _lvlcls
 
 
 def _is_4xx(s) -> bool:

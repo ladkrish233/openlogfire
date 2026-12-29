@@ -244,11 +244,12 @@ def trace_list(request: Request, theme: str = "", all: int = 1, sql: str = "", n
     facets = _facets(request)
     n = max(LIVE_TRACES, min(n, LIVE_MAX))  # "Load more" raises it in steps of LIVE_TRACES
     sql, sql_error = sql.strip()[:2000], None
+    sql_window = window if window in LIVE_RANGES else "24h"  # the filter searches the range picked above the list
     if sql:
         from . import sqlquery
 
         try:
-            r = sqlquery.run(store, scope.project_id, f"SELECT trace_id, max(start_ns) AS m FROM records WHERE (\n{sql}\n) GROUP BY trace_id ORDER BY m DESC", "24h", n, internal=True)
+            r = sqlquery.run(store, scope.project_id, f"SELECT trace_id, max(start_ns) AS m FROM records WHERE (\n{sql}\n) GROUP BY trace_id ORDER BY m DESC", sql_window, n, internal=True)
             ids = [bytes.fromhex(row[0]) for row in r["rows"]]
         except sqlquery.QueryError as e:
             ids, sql_error = [], str(e)
@@ -267,7 +268,8 @@ def trace_list(request: Request, theme: str = "", all: int = 1, sql: str = "", n
         flash = m.group(1) if m else None
     resp = templates.TemplateResponse(request, "live.html", {
         "groups": groups, "more": more, "shown_n": n, "services": _services(groups), "agents": _agents(store, scope.project_id), "envs": _envs(groups), "theme": _theme(theme), "embed": False, "range": LIVE_RANGES.get(window) or ("86400" if sql else "3600"), "poll": True,
-        "title": "Live", "expand": False, "show_all": bool(all), "facets": request.query_params, "first_run": first_run, "flash_token": flash, "sql": sql, "sql_error": sql_error,
+        "title": "Live", "expand": False, "show_all": bool(all), "facets": request.query_params, "first_run": first_run, "flash_token": flash, "sql": sql, "sql_error": sql_error, "sql_window": {"1h": "last hour", "6h": "last 6 hours", "24h": "last 24 hours", "7d": "last 7 days",
+                                                                       "30d": "last 30 days", "all": "all time"}[sql_window],
         "endpoint": f"{request.url.scheme}://{request.url.hostname}:{get_auth(request).config.otlp_port}"})
     if flash:
         resp.delete_cookie("olf_flash", path="/")

@@ -15,7 +15,7 @@
   <button type="button" id="live" class="livepill" aria-pressed="true" title="Pause or resume live updates"><i class="livedot"></i><span id="live-t">Live</span></button></span>
 
 </div>
-{% if sql_error %}<div class="note err sqlnote" role="alert">{{ sql_error }}</div>{% endif %}{% if sql and not sql_error %}<div class="sqlnote muted small">Showing traces with a span where <code>{{ sql }}</code> (last 24 hours). <a href="{{ base }}/{{ tq }}">Clear filter</a></div>{% endif %}
+{% if sql_error %}<div class="note err sqlnote" role="alert">{{ sql_error }}</div>{% endif %}{% if sql and not sql_error %}<div class="sqlnote muted small">Showing traces with a span where <code>{{ sql }}</code> ({{ sql_window }}). <a href="{{ base }}/{{ tq }}">Clear filter</a></div>{% endif %}
 <div class="histrow"><button type="button" class="tlshift" id="t-back" title="Shift timeline back" aria-label="Shift timeline back"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg></button>
 <div class="hist" id="hist"><div class="brush" id="brush" hidden></div><span class="hist-now" id="hist-now">Now</span><svg id="hist-svg" viewBox="0 0 1000 56" preserveAspectRatio="none" role="img" aria-label="Spans over time"></svg>
   <div class="hist-y"><span id="hist-max">0</span><span>0</span></div><div class="hist-x" id="hist-x"></div></div>

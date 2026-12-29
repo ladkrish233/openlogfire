@@ -699,12 +699,7 @@ LOG_LABELS = {"5m": "Last 5 minutes", "15m": "Last 15 minutes", "1h": "Last hour
 def logs_page(request: Request, theme: str = "", window: str = "5m", source: str = "all", level: str = "", q: str = "", frag: int = 0, end: int = 0,
               cols: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     f = _log_filters(window, source, level, q, end)
-    extra, docker_note = [], ""
-    if role_at_least(scope.role, "admin") and f["source"] in ("all", "docker") and not f["end"]:
-        try:
-            extra = dockerwatch.container_logs(LOG_WINDOWS[f["window"]])
-        except dockerwatch.DockerError:
-            docker_note = "Docker is not reachable from here, so container output is not shown."
+    extra, docker_note = _docker_lines(scope, f)
     rows = logs_mod.query(store, scope.project_id, f["source"], f["level"], f["q"], f["since"], 500, extra, f["until"])
     picked = [c for c in dict.fromkeys(x.strip() for x in cols.split(",")) if c and len(c) <= 120][:12] if cols else list(LOG_DEFAULT_COLS)
     extra_cols = [c for c in picked if c not in ("time", "message")]
@@ -734,6 +729,17 @@ def logs_page(request: Request, theme: str = "", window: str = "5m", source: str
 
 
 LOG_DEFAULT_COLS = ("time", "message")
+
+
+def _docker_lines(scope: Scope, f: dict) -> tuple[list[dict], str]:
+    """Live container output shown with the stored logs (admins, the All/Docker sources, up to now): the page and Summarize
+    must see the same rows."""
+    if not (role_at_least(scope.role, "admin") and f["source"] in ("all", "docker") and not f["end"]):
+        return [], ""
+    try:
+        return dockerwatch.container_logs(LOG_WINDOWS[f["window"]]), ""
+    except dockerwatch.DockerError:
+        return [], "Docker is not reachable from here, so container output is not shown."
 
 
 def _log_filters(window: str, source: str, level: str, q: str, end: int) -> dict:
@@ -777,7 +783,8 @@ async def api_logs_summarize(request: Request, scope: Scope = Depends(resolve_sc
     except (TypeError, ValueError):
         end = 0
     f = _log_filters(str(b.get("window") or "5m"), str(b.get("source") or "all"), str(b.get("level") or ""), str(b.get("q") or ""), end)
-    rows = logs_mod.query(store, scope.project_id, f["source"], f["level"], f["q"], f["since"], 300, None, f["until"])
+    extra, _ = await run_in_threadpool(_docker_lines, scope, f)
+    rows = await run_in_threadpool(logs_mod.query, store, scope.project_id, f["source"], f["level"], f["q"], f["since"], 300, extra, f["until"])
     if not rows:
         raise HTTPException(404, "no logs in this range to summarize")
     try:

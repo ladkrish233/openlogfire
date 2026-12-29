@@ -248,6 +248,11 @@ def test_live_filters_traces_with_an_sql_condition(srv):
     assert a.get(base, params={"sql": "span_name LIKE 'chat%' AND model = 'gpt-4o'"}).text.count('<section class="grp"') == 3
     assert a.get(base, params={"sql": "span_name = 'nothing matches'"}).text.count('<section class="grp"') == 0
     assert "theirs" not in a.get(base, params={"sql": "1 = 1"}).text  # another project's data is not reachable
+    srv.store.upsert_spans(srv.pid, [sp(1, trace=600, name="old failure", error=True, now=time.time_ns() - 3 * 3600 * 10**9)])  # 3 hours ago
+    last_hour = a.get(base, params={"sql": "span_name = 'old failure'", "window": "1h"}).text
+    assert last_hour.count('<section class="grp"') == 0 and "(last hour)" in last_hour  # the filter searches the range that is picked
+    day = a.get(base, params={"sql": "span_name = 'old failure'", "window": "24h"}).text
+    assert day.count('<section class="grp"') == 1 and "(last 24 hours)" in day
 
 
 def test_live_sql_errors_are_shown_not_raised_and_input_is_escaped(srv):
@@ -419,6 +424,21 @@ def test_agent_detail_tabs_icon_optimizer_and_annotation_export(srv):
     assert csv_.status_code == 200 and csv_.text.startswith("trace_id,verdict") and "attachment" in csv_.headers["content-disposition"]
     honey = a.get("/o/acme/p/app/agents", params={"view": "honeycomb", "color": "cost"}).text
     assert "Agent Honeycomb" in honey and 'class="hex' in honey and "$0.00" in honey and "OpenAI" in honey
+
+
+def test_logs_summary_covers_the_live_container_lines_the_page_shows(srv, monkeypatch):
+    """Summarize must read the rows on screen, live Docker output included (it is shown but never stored)."""
+    import time as _t
+    from traceviewer import dockerwatch, explore_routes, sqlai
+    line = {"ts_ns": _t.time_ns() - 10**9, "level": "error", "source": "docker", "service": "web", "body": "container web crashed: OOM", "attrs": {}}
+    monkeypatch.setattr(dockerwatch, "container_logs", lambda secs: [dict(line)])
+    seen = {}
+    monkeypatch.setattr(sqlai, "default_model", lambda gw, pid: "m1")
+    monkeypatch.setattr(sqlai, "_complete", lambda gw, pid, model, msgs, n: seen.setdefault("prompt", msgs[-1]["content"]) and "- web ran out of memory")
+    a = srv.login("a@x.io")
+    tok = csrf_of(a.get("/account").text)
+    r = a.post("/o/acme/p/app/api/logs/summarize", json={"window": "1h"}, headers={"x-csrf-token": tok})
+    assert r.status_code == 200 and r.json()["count"] == 1 and "container web crashed" in seen["prompt"]
 
 
 def test_logs_page_columns_timeline_shift_and_ai_summary(srv):

@@ -59,6 +59,7 @@ def _admins_only(scope: Scope = Depends(resolve_scope)) -> None:
 
 
 SSE_CHECK_S = 2.0  # how often the variable-updates stream looks for changes
+SSE_MAX_S = 600.0  # a stream ends after this; the SDK reconnects (proxies cut long streams anyway, and a lost disconnect cannot pin it)
 OPAMP_PUSH_S = 2.0  # how often a quiet OpAMP WebSocket is checked for a changed policy to push
 
 
@@ -238,8 +239,8 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
         async def events():
             _, last = await run_in_threadpool(_vars_payload, store, project_id)
             yield ": connected\n\n"
-            ticks = 0
-            while not await request.is_disconnected():
+            ticks, until = 0, asyncio.get_running_loop().time() + SSE_MAX_S
+            while asyncio.get_running_loop().time() < until and not await request.is_disconnected():
                 await asyncio.sleep(SSE_CHECK_S)
                 ticks += 1
                 _, now = await run_in_threadpool(_vars_payload, store, project_id)

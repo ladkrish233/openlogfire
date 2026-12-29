@@ -973,17 +973,15 @@ def test_logfire_sdk_gets_live_variable_updates(srv, monkeypatch):
     import threading
     from traceviewer import app as app_mod, variables
     monkeypatch.setattr(app_mod, "SSE_CHECK_S", 0.05)
+    monkeypatch.setattr(app_mod, "SSE_MAX_S", 1.0)  # the stream ends by itself (some test clients never report the disconnect)
     variables.create(srv.store, srv.pid, "flag", "boolean", False)
     _, read = srv.acc.create_token(srv.pid, "read")
     c = srv.client()
     assert c.get("/v1/variable-updates/").status_code == 401
-    with c.stream("GET", "/v1/variable-updates/", headers={"Authorization": f"bearer {read}"}) as r:
-        assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
-        lines = r.iter_lines()
-        assert next(lines).startswith(": connected")
-        threading.Timer(0.2, lambda: variables.add_version(srv.store, srv.pid, "flag", True)).start()
-        got = next(x for x in lines if x.startswith("data:"))
-        assert '"updated"' in got
+    threading.Timer(0.3, lambda: variables.add_version(srv.store, srv.pid, "flag", True)).start()  # changes while the stream is open
+    r = c.get("/v1/variable-updates/", headers={"Authorization": f"bearer {read}"})  # read to the end (the stream stops after SSE_MAX_S)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    assert r.text.startswith(": connected") and 'data: {"event": "updated"}' in r.text
 
 
 def test_variable_override_rules(srv):

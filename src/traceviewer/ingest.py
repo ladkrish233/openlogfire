@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
 import queue
 import threading
 import time
@@ -143,12 +144,46 @@ def to_spans(
     return spans, rejected
 
 
+MAX_QUEUED_SPANS = int(os.environ.get("INGEST_MAX_QUEUED_SPANS", "250000"))  # per project: a safety net against runaway memory, not hit by normal bursts
+TRIM_AFTER_SPANS = 20000  # once the queue drains after this many spans, hand freed memory back to the system
+
+
+def _malloc_trim() -> None:
+    """Return freed heap to the OS (glibc). A burst parks many spans in the queue; without this the process keeps the
+    peak size after it drains. No-op where glibc is not available."""
+    global _TRIM
+    if _TRIM is None:
+        try:
+            import ctypes
+            _TRIM = ctypes.CDLL("libc.so.6").malloc_trim
+        except Exception:
+            _TRIM = False
+    if _TRIM:
+        try:
+            _TRIM(0)
+        except Exception:
+            pass
+
+
+_TRIM = None
+
+
 class _Lane:
-    """One project's bounded queue and its writer thread."""
+    """One project's bounded queue (by batches and by spans) and its writer thread."""
 
     def __init__(self, size: int):
         self.q: queue.Queue[list[Span] | None] = queue.Queue(maxsize=size)
         self.thread: threading.Thread | None = None
+        self.spans = 0          # spans waiting in the queue
+        self.since_trim = 0     # spans written since memory was last handed back
+        self.lock = threading.Lock()
+
+    def put(self, spans: list[Span]) -> None:
+        with self.lock:
+            if self.spans and self.spans + len(spans) > MAX_QUEUED_SPANS:
+                raise queue.Full
+            self.q.put_nowait(spans)
+            self.spans += len(spans)
 
 
 class Ingestor:
@@ -212,8 +247,16 @@ class Ingestor:
             except Exception:
                 logger.exception("ingest: dropped batch of %d spans (project %s)", len(batch), project_id)
             finally:
+                with lane.lock:
+                    lane.spans = max(0, lane.spans - n)
+                    lane.since_trim += n
+                    drained = lane.spans == 0
                 for _ in range(taken):
                     lane.q.task_done()
+            batch = None
+            if drained and lane.since_trim >= TRIM_AFTER_SPANS:
+                lane.since_trim = 0
+                _malloc_trim()
             if stop_after:
                 return
 
@@ -225,14 +268,14 @@ class Ingestor:
         """Enqueue for one project; returns rejected-span count. Raises queue.Full on that project's backpressure."""
         spans, rejected = to_spans(req, time.time_ns() // 1_000_000, self._normalize)
         if spans:
-            self._lane(project_id).q.put_nowait(spans)
+            self._lane(project_id).put(spans)
         return rejected
 
     def submit_spans(self, spans: list[Span], project_id: int, normalize: bool = True) -> None:
         """Enqueue spans built in-process (the gateway). ``normalize=False``: already normalized, only packed.
         Raises queue.Full on that project's backpressure."""
         out = [pack_span(self._normalize(s, None) if normalize else s) for s in spans]
-        self._lane(project_id).q.put_nowait(out)
+        self._lane(project_id).put(out)
 
     def flush(self) -> None:
         for lane in list(self._lanes.values()):

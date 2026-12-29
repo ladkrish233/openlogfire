@@ -5,20 +5,22 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     OTLP_LISTEN_ADDR=0.0.0.0:4318 \
     UI_LISTEN_ADDR=0.0.0.0:8080 \
-    DB_PATH=/data/traces.db
+    DB_PATH=/data/traces.db \
+    MALLOC_ARENA_MAX=2
 
 WORKDIR /app
 
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Install the package, then drop the build copy of the source (it now lives in site-packages). The user and /data are made
+# without a recursive chown, which would copy every file into another layer.
 COPY pyproject.toml ./
 COPY src ./src
-RUN pip install --no-cache-dir --no-deps .
-
-RUN useradd --create-home --uid 10001 appuser \
-    && mkdir -p /data \
-    && chown -R appuser:appuser /app /data
+RUN pip install --no-cache-dir --no-deps . \
+    && rm -rf /app/src /app/pyproject.toml /app/requirements.txt \
+    && useradd --create-home --uid 10001 appuser \
+    && mkdir -p /data && chown appuser:appuser /data /app
 
 USER appuser
 

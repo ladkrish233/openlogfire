@@ -948,3 +948,39 @@ def test_playground_says_why_it_cannot_send(srv):
     assert "Viewers can read the Playground" in srv.v.get("/o/acme/p/app/playground").text
     js = srv.client().get("/static/playground.js").text
     assert 'if ($("send").disabled) return;' in js  # Ctrl+Enter cannot get around the disabled button
+
+
+def test_ingest_queue_is_bounded_by_spans_too(tmp_path, monkeypatch):
+    """A burst cannot park more than INGEST_MAX_QUEUED_SPANS spans in memory: the sender gets queue.Full (HTTP 429)."""
+    import queue as _q
+    from traceviewer import ingest
+    from traceviewer.models import Span
+    monkeypatch.setattr(ingest, "MAX_QUEUED_SPANS", 10)
+    lane = ingest._Lane(1000)  # no writer thread: nothing drains
+    mk = lambda n: [Span(trace_id=b"\x01" * 16, span_id=i.to_bytes(8, "big"), name="s", start_ns=1, end_ns=2) for i in range(n)]
+    lane.put(mk(6))
+    with pytest.raises(_q.Full):
+        lane.put(mk(6))
+    lane.put(mk(4))
+    assert lane.spans == 10
+    big = ingest._Lane(1000)
+    big.put(mk(50))  # one oversized batch on an empty queue is still accepted (it is a single request)
+    assert big.spans == 50
+
+
+def test_logfire_sdk_gets_live_variable_updates(srv, monkeypatch):
+    """/v1/variable-updates/ streams an "updated" event as soon as a variable changes (the SDK then refetches at once)."""
+    import threading
+    from traceviewer import app as app_mod, variables
+    monkeypatch.setattr(app_mod, "SSE_CHECK_S", 0.05)
+    variables.create(srv.store, srv.pid, "flag", "boolean", False)
+    _, read = srv.acc.create_token(srv.pid, "read")
+    c = srv.client()
+    assert c.get("/v1/variable-updates/").status_code == 401
+    with c.stream("GET", "/v1/variable-updates/", headers={"Authorization": f"bearer {read}"}) as r:
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+        lines = r.iter_lines()
+        assert next(lines).startswith(": connected")
+        threading.Timer(0.2, lambda: variables.add_version(srv.store, srv.pid, "flag", True)).start()
+        got = next(x for x in lines if x.startswith("data:"))
+        assert '"updated"' in got

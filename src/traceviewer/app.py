@@ -58,6 +58,9 @@ def _admins_only(scope: Scope = Depends(resolve_scope)) -> None:
     need(scope, "admin")
 
 
+SSE_CHECK_S = 2.0  # how often the variable-updates stream looks for changes
+
+
 def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
     router = APIRouter()
 
@@ -192,50 +195,62 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
 
     router.add_api_route("/v1/fleet/config/{token}", _fleet_config, methods=["GET"])
 
-    async def _sdk_variables(request: Request) -> Response:
-        """Managed variables for the Logfire SDK: logfire.var(...) polls GET /v1/variables/ with its token. ETag + 304 like Logfire."""
+    def _vars_payload(store, project_id: int) -> tuple[str, str]:
         import hashlib as _h
         import json as _j
-        from .api import get_store_for
         from . import variables as _vars
+        body = _j.dumps(_vars.sdk_config(store, project_id), separators=(",", ":"), sort_keys=True)
+        return body, '"' + _h.sha256(body.encode()).hexdigest()[:32] + '"'
+
+    async def _sdk_reader(request: Request):
         try:
             project_id = await run_in_threadpool(auth.reader_project, request.headers)
         except Conflict as e:
-            return Response(str(e), status_code=400)
+            return None, Response(str(e), status_code=400)
         if project_id is None:
-            return Response("missing, invalid or revoked token", status_code=401, headers={"WWW-Authenticate": 'Bearer realm="openlogfire"'})
-        body = _j.dumps(await run_in_threadpool(_vars.sdk_config, get_store_for(request.app), project_id), separators=(",", ":"), sort_keys=True)
-        etag = '"' + _h.sha256(body.encode()).hexdigest()[:32] + '"'
+            return None, Response("missing, invalid or revoked token", status_code=401, headers={"WWW-Authenticate": 'Bearer realm="openlogfire"'})
+        return project_id, None
+
+    async def _sdk_variables(request: Request) -> Response:
+        """Managed variables for the Logfire SDK: logfire.var(...) polls GET /v1/variables/ with its token. ETag + 304 like Logfire."""
+        from .api import get_store_for
+        project_id, err = await _sdk_reader(request)
+        if err is not None:
+            return err
+        body, etag = await run_in_threadpool(_vars_payload, get_store_for(request.app), project_id)
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers={"ETag": etag})
         return Response(body, media_type="application/json", headers={"ETag": etag, "Cache-Control": "no-store"})
 
-    async def _opamp(request: Request) -> Response:
-        """OpAMP over HTTP for Collectors run by the OpAMP Supervisor: status in, the assigned Fleet policy out."""
+    async def _sdk_variable_updates(request: Request) -> Response:
+        """Live updates for the Logfire SDK (server-sent events at /v1/variable-updates/): an "updated" event the moment a
+        variable changes, so logfire.var picks it up at once instead of on its next minute poll. Changes made anywhere (the
+        page, the API, the command line) are seen: the stream compares the project's variables every two seconds."""
+        import asyncio
+        from fastapi.responses import StreamingResponse
         from .api import get_store_for
-        from . import opamp
-        try:
-            project_id = await run_in_threadpool(auth.ingest_project, request.headers)
-        except Conflict as e:
-            return Response(str(e), status_code=400)
-        if project_id is None:
-            return Response("missing, invalid or revoked write token", status_code=401, headers={"WWW-Authenticate": 'Bearer realm="openlogfire"'})
-        body = await request.body()
-        if len(body) > opamp.MAX_BODY:
-            return Response("request too large", status_code=413)
-        store, endpoint = get_store_for(request.app), str(request.base_url).rstrip("/")
+        project_id, err = await _sdk_reader(request)
+        if err is not None:
+            return err
+        store = get_store_for(request.app)
 
-        def render(policy_id: int):
-            pol = fleet_policies.get(store, project_id, policy_id)
-            return fleet_policies.render(pol, endpoint) if pol else None
-        try:
-            out = await run_in_threadpool(opamp.handle, ingest.db_path, project_id, body, render)
-        except Exception:  # a malformed message must not crash the endpoint
-            logger.warning("bad OpAMP message", exc_info=True)
-            return Response("could not read the OpAMP message", status_code=400)
-        return Response(out, media_type="application/x-protobuf")
+        async def events():
+            _, last = await run_in_threadpool(_vars_payload, store, project_id)
+            yield ": connected\n\n"
+            ticks = 0
+            while not await request.is_disconnected():
+                await asyncio.sleep(SSE_CHECK_S)
+                ticks += 1
+                _, now = await run_in_threadpool(_vars_payload, store, project_id)
+                if now != last:
+                    last = now
+                    yield 'data: {"event": "updated"}\n\n'
+                elif ticks % 10 == 0:
+                    yield ": keepalive\n\n"
+        return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
-    router.add_api_route("/v1/opamp", _opamp, methods=["POST"])
+    router.add_api_route("/v1/variable-updates/", _sdk_variable_updates, methods=["GET"])
+    router.add_api_route("/v1/variable-updates", _sdk_variable_updates, methods=["GET"])
     router.add_api_route("/v1/variables/", _sdk_variables, methods=["GET"])
     router.add_api_route("/v1/variables", _sdk_variables, methods=["GET"])
     async def _logs(request: Request) -> Response:

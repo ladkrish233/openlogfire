@@ -26,14 +26,15 @@ _ONCE: dict[str, dict] = {}
 
 
 def ready() -> bool:
-    """The sqlite extension is installed (``traceviewer cold-setup``); loading never downloads anything."""
+    """The sqlite extension is installed (``traceviewer cold-setup``). Checked without loading it: the server process must
+    never carry DuckDB's own copy of SQLite (see ``run``)."""
     if not coldstore.available():
         return False
     import duckdb
     c = duckdb.connect()
     try:
-        c.execute("SET autoinstall_known_extensions = false; SET autoload_known_extensions = false; LOAD sqlite")
-        return True
+        r = c.execute("SELECT installed FROM duckdb_extensions() WHERE extension_name = 'sqlite_scanner'").fetchone()
+        return bool(r and r[0])
     except duckdb.Error:
         return False
     finally:
@@ -110,6 +111,22 @@ def _strf(con, fmt: str, ts: dict) -> dict:
     return node
 
 
+class Untranslatable(Exception):
+    """DuckDB could not run this SQLite query; the caller falls back to SQLite over the days still in SQLite."""
+
+
+def _keep_alias(new: dict, old: dict) -> dict:
+    new["alias"] = old.get("alias", "")
+    return new
+
+
+def _rename(node: dict, name: str) -> dict:
+    node["function_name"] = name
+    if isinstance(node.get("qualified_name"), dict):
+        node["qualified_name"]["path"] = [name]
+    return node
+
+
 def _rewrite(con, node):
     if isinstance(node, list):
         return [_rewrite(con, x) for x in node]
@@ -122,12 +139,42 @@ def _rewrite(con, node):
         if name in ("~~", "!~~"):  # SQLite LIKE ignores ASCII case
             node["function_name"] = name + "*"
             node.get("qualified_name", {})["path"] = [name + "*"]
+        elif name == "iif" and len(args) == 3:
+            _rename(node, "if")
+        elif name in ("min", "max") and len(args) >= 2:  # SQLite's scalar min/max: NULL if any argument is NULL (greatest/least skip NULLs)
+            result = _rename(copy.deepcopy(node), "least" if name == "min" else "greatest")
+            result["alias"] = ""
+            for a in args:
+                test = _template(con, "x IS NULL")
+                test["children"] = [copy.deepcopy(a)]
+                guard = _template(con, "if(true, NULL, NULL)")
+                _set_args(guard, [test, _args(guard)[1], result])
+                result = guard
+            return _keep_alias(result, node)
+        elif name in ("likely", "unlikely", "likelihood") and args:
+            return _keep_alias(args[0], node)
+        elif name == "total" and len(args) == 1:  # SQLite total(): a float sum that is 0.0, not NULL, for no rows
+            new = _template(con, "coalesce(sum(NULL), 0.0)")
+            _set_args(_args(new)[0], args)
+            return _keep_alias(new, node)
+        elif name == "typeof" and len(args) == 1:
+            _rename(node, "sqlite_typeof")
+        elif name == "json_type" and len(args) in (1, 2):  # SQLite names the types in lower case
+            new = _template(con, "lower(NULL)")
+            inner = copy.deepcopy(node)
+            inner["alias"] = ""
+            _set_args(new, [inner])
+            return _keep_alias(new, node)
         elif name == "json_extract" and len(args) == 2:
             node["function_name"] = "json_extract_string"
             node.get("qualified_name", {})["path"] = ["json_extract_string"]
         elif name in ("strftime", "datetime", "date", "time"):
             fmt, rest = (_const(args[0]), args[1:]) if name == "strftime" and args else ({"datetime": "%Y-%m-%d %H:%M:%S", "date": "%Y-%m-%d", "time": "%H:%M:%S"}.get(name), args)
             mods = [_const(a) for a in rest[1:]]
+            if fmt is not None and rest and _const(rest[0]) == "now" and not mods:  # strftime(fmt, 'now'): the current UTC time
+                new = _template(con, "strftime(current_timestamp, 'x')")
+                _set_text(_args(new)[1], fmt.replace("%f", "%S.%g"))
+                return _keep_alias(new, node)
             if fmt is not None and rest and "unixepoch" in mods:
                 new = _strf(con, fmt, rest[0])
                 new["alias"] = node.get("alias", "")  # keep `AS day` so GROUP BY day still finds it
@@ -197,6 +244,11 @@ def _bare_columns(con, node):
     return node
 
 
+# Scalar functions that reveal the server (settings hold file paths, variables, environment) rather than the project's data.
+DENIED_FUNCTIONS = {"current_setting", "getvariable", "getenv", "set_variable", "current_database", "current_schema", "current_schemas",
+                    "current_catalog", "version", "platform", "pragma_version", "duckdb_api", "user_agent", "read_text", "read_blob"}
+
+
 def _check(node, ctes: set[str]) -> None:
     if isinstance(node, list):
         for x in node:
@@ -205,6 +257,8 @@ def _check(node, ctes: set[str]) -> None:
     if not isinstance(node, dict):
         return
     t = node.get("type")
+    if node.get("class") == "FUNCTION" and str(node.get("function_name", "")).lower() in DENIED_FUNCTIONS:
+        raise coldstore_query_error(f"{node['function_name']}() is not available in queries")
     if t == "TABLE_FUNCTION":
         raise coldstore_query_error("table functions are not allowed: only SELECT over the records, traces, metrics and logs tables")
     if t == "BASE_TABLE":
@@ -258,10 +312,83 @@ SPAN_SELECT = ("lower(hex(trace_id)) AS trace_id, lower(hex(span_id)) AS span_id
 ENV_DUCK = "coalesce(json_extract_string(resource, '$.\"deployment.environment.name\"'), json_extract_string(resource, '$.\"deployment.environment\"'))"
 
 
-def run(store, project_id: int, sql: str, lo_ns: int | None, limit: int, env: str, timeout_s: float, cell, load_metrics, load_logs) -> dict:
-    import duckdb
+MAX_CELL = 20_000
+
+
+def _cell(v):
+    import datetime as _dt
+    import decimal
+    if isinstance(v, (bytes, bytearray)):
+        return v.hex()
+    if isinstance(v, decimal.Decimal):
+        return float(v)
+    if isinstance(v, (_dt.datetime, _dt.date, _dt.time)):
+        return v.isoformat()
+    if isinstance(v, _dt.timedelta):
+        return v.total_seconds()
+    if isinstance(v, (list, tuple, dict)):
+        v = json.dumps(v, default=str)
+    if isinstance(v, str) and len(v) > MAX_CELL:
+        return v[:MAX_CELL] + "\u2026"
+    return v
+
+
+def run(store, project_id: int, sql: str, lo_ns: int | None, limit: int, env: str, timeout_s: float, metric_rows, log_rows) -> dict:
+    """Run one cold-reaching query in a separate process. DuckDB's sqlite extension carries its own copy of SQLite, and two
+    SQLite libraries opening the same file in one process defeat each other's locks (SQLite warns this can corrupt the
+    database; a benchmark crashed exactly so). In a child process each library is alone and SQLite's cross-process
+    locking applies, as it does for any second reader. The child is killed if it outlives the time limit."""
+    import subprocess
+    import sys
+    import tempfile
     from .sqlquery import QueryError
     t0 = time.monotonic()
+    months = [m for m in store.months(project_id) if lo_ns is None or m >= coldstore.day_of(max(lo_ns, 0))[:7]]
+    shards = [store.path_of(project_id, m) for m in months]
+    days = sorted(d for d in coldstore.cold_days(store, project_id) if lo_ns is None or coldstore._day_lo(d) + coldstore.DAY_NS > lo_ns)
+    parquet = [f for d in days for f in coldstore._files(store, project_id, d, "spans")]
+    with tempfile.TemporaryDirectory(prefix="olf-cold-") as tmp:
+        side = {}
+        for name, cols, fn in (("metrics", ["name", "unit", "service", "ts", "value", "count", "attrs"], metric_rows),
+                               ("logs", ["ts", "level", "source", "service", "body", "attrs"], log_rows)):
+            if name in sql.lower():  # catalog rows travel as a Parquet file: the child opens no SQLite file but the shards
+                import pyarrow as pa
+                import pyarrow.parquet as pq
+                rows = fn()
+                data = list(zip(*rows)) if rows else [[] for _ in cols]
+                types = {"ts": pa.int64(), "value": pa.float64(), "count": pa.int64()}
+                pq.write_table(pa.table({c: pa.array(list(data[i]), types.get(c, pa.string())) for i, c in enumerate(cols)}), f"{tmp}/{name}.parquet")
+                side[name] = f"{tmp}/{name}.parquet"
+        job = {"shards": shards, "parquet": parquet, "lo_ns": lo_ns, "env": env, "sql": sql, "limit": limit, "timeout_s": timeout_s, "side": side}
+        try:
+            p = subprocess.run([sys.executable, "-m", "traceviewer.coldquery"], input=json.dumps(job), capture_output=True, text=True,
+                               timeout=timeout_s + 15, env={**__import__("os").environ, "PYTHONPATH": _pythonpath()})
+        except subprocess.TimeoutExpired:
+            raise QueryError(f"the query took longer than {timeout_s:g} s and was stopped; narrow the time window or add a WHERE") from None
+    try:
+        out = json.loads(p.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise QueryError(f"the cold-storage query process failed ({(p.stderr or '').strip().splitlines()[-1:] or p.returncode})"[:300]) from None
+    if not out.get("ok"):
+        kind, msg = out.get("kind"), out.get("error", "query failed")
+        if kind == "untranslatable":
+            raise Untranslatable(msg)
+        raise QueryError(msg, 409 if kind == "setup" else 400)
+    return {"columns": out["columns"], "rows": out["rows"], "truncated": out["truncated"], "ms": round((time.monotonic() - t0) * 1000, 1),
+            "shards": len(shards), "cold_days": len(days), "engine": "duckdb"}
+
+
+def _pythonpath() -> str:
+    import os
+    here = str(__import__("pathlib").Path(__file__).resolve().parent.parent)  # so the child finds this traceviewer, installed or not
+    return os.pathsep.join([here] + [x for x in os.environ.get("PYTHONPATH", "").split(os.pathsep) if x])
+
+
+def _worker(job: dict) -> dict:
+    """The child side: DuckDB over the shards (sqlite extension) and Parquet days, sandboxed, then the translated query."""
+    import duckdb
+    lo_ns, env, sql, limit, timeout_s = job["lo_ns"], job["env"], job["sql"], job["limit"], job["timeout_s"]
+    shards, parquet = job["shards"], job["parquet"]
     con = duckdb.connect()
     timer = threading.Timer(timeout_s, con.interrupt)
     try:
@@ -269,11 +396,7 @@ def run(store, project_id: int, sql: str, lo_ns: int | None, limit: int, env: st
         try:
             con.execute("LOAD sqlite")
         except duckdb.Error:
-            raise QueryError("older days of this project are in cold storage; run `traceviewer cold-setup` once so queries can include them", 409) from None
-        months = [m for m in store.months(project_id) if lo_ns is None or m >= coldstore.day_of(max(lo_ns, 0))[:7]]
-        shards = [store.path_of(project_id, m) for m in months]
-        days = sorted(d for d in coldstore.cold_days(store, project_id) if lo_ns is None or coldstore._day_lo(d) + coldstore.DAY_NS > lo_ns)
-        parquet = [f for d in days for f in coldstore._files(store, project_id, d, "spans")]
+            return {"ok": False, "kind": "setup", "error": "older days of this project are in cold storage; run `traceviewer cold-setup` once so queries can include them"}
         conds = [f"start_ns >= {int(lo_ns)}"] if lo_ns is not None else []
         if env:
             conds.append(f"{ENV_DUCK} = '{env.replace(chr(39), chr(39) * 2)}'")
@@ -287,31 +410,45 @@ def run(store, project_id: int, sql: str, lo_ns: int | None, limit: int, env: st
         con.execute(f"CREATE VIEW records AS {' UNION ALL '.join(parts) or empty_r}")
         tconds = [f"start_ns >= {int(lo_ns)}"] if lo_ns is not None else []
         if env:
-            tconds.append(f"lower(hex(trace_id)) IN (SELECT trace_id FROM records)")
+            tconds.append("lower(hex(trace_id)) IN (SELECT trace_id FROM records)")
         twhere = (" WHERE " + " AND ".join(tconds)) if tconds else ""
         tparts = [f"SELECT lower(hex(trace_id)) AS trace_id, root_name, service_name, session_id, user_id, start_ns, end_ns, (end_ns - start_ns) / 1e6 AS duration_ms, "
                   f"span_count, error_count, tokens_in, tokens_out, cost, is_agent FROM sqlite_scan({_q(p)}, 'trace_summary'){twhere}" for p in shards]
         con.execute("CREATE VIEW traces AS " + (" UNION ALL ".join(tparts) or "SELECT NULL AS trace_id, NULL AS root_name, NULL AS service_name, NULL AS session_id, "
                     "NULL AS user_id, NULL AS start_ns, NULL AS end_ns, NULL AS duration_ms, NULL AS span_count, NULL AS error_count, NULL AS tokens_in, "
                     "NULL AS tokens_out, NULL AS cost, NULL AS is_agent WHERE false"))
-        if "metrics" in sql.lower():
-            load_metrics(con)
-        if "logs" in sql.lower():
-            load_logs(con)
+        ts = "strftime(make_timestamp(ts // 1000), '%Y-%m-%dT%H:%M:%SZ')"
+        if "metrics" in job["side"]:
+            con.execute(f"CREATE TABLE metrics AS SELECT name AS metric_name, unit, service AS service_name, ts AS recorded_ns, {ts} AS recorded_timestamp, "
+                        f"value AS scalar_value, count AS point_count, attrs AS attributes FROM read_parquet({_q(job['side']['metrics'])})")
+        if "logs" in job["side"]:
+            con.execute(f"CREATE TABLE logs AS SELECT ts AS ts_ns, {ts} AS timestamp, level, source, service AS service_name, body, attrs AS attributes "
+                        f"FROM read_parquet({_q(job['side']['logs'])})")
         allowed = [p + s for p in shards for s in ("", "-wal", "-shm")] + parquet
         con.execute("SET allowed_paths = [" + ", ".join(_q(p) for p in allowed) + "]")
-        con.execute("SET TimeZone = 'UTC'; SET integer_division = true; SET default_null_order = 'nulls_first_on_asc_last_on_desc'; SET enable_external_access = false; SET lock_configuration = true")
-        query = translate(con, sql)
-        timer.start()
-        cur = con.execute(query)
-        cols = [d[0] for d in cur.description or []]
-        rows = [[cell(v) for v in r] for r in cur.fetchmany(limit + 1)]
-    except duckdb.InterruptException:
-        raise QueryError(f"the query took longer than {timeout_s:g} s and was stopped; narrow the time window or add a WHERE") from None
-    except duckdb.Error as e:
-        raise QueryError(str(e).split("\n")[0][:300]) from None
+        con.execute("CREATE MACRO sqlite_typeof(x) AS CASE WHEN x IS NULL THEN 'null' WHEN typeof(x) IN ('TINYINT', 'SMALLINT', 'INTEGER', 'BIGINT', 'HUGEINT', "
+                    "'UTINYINT', 'USMALLINT', 'UINTEGER', 'UBIGINT', 'BOOLEAN') THEN 'integer' WHEN typeof(x) IN ('DOUBLE', 'FLOAT') OR typeof(x) LIKE 'DECIMAL%' "
+                    "THEN 'real' WHEN typeof(x) = 'BLOB' THEN 'blob' ELSE 'text' END")
+        con.execute("SET TimeZone = 'UTC'; SET integer_division = true; SET default_null_order = 'nulls_first_on_asc_last_on_desc'; "
+                    "SET enable_external_access = false; SET lock_configuration = true")
+        try:
+            query = translate(con, sql)
+            timer.start()
+            cur = con.execute(query)
+            cols = [d[0] for d in cur.description or []]
+            rows = [[_cell(v) for v in r] for r in cur.fetchmany(limit + 1)]
+        except duckdb.InterruptException:
+            return {"ok": False, "kind": "timeout", "error": f"the query took longer than {timeout_s:g} s and was stopped; narrow the time window or add a WHERE"}
+        except Exception as e:  # SQLite-only syntax, or something refused here: the parent lets SQLite (its own sandbox) answer for the hot days
+            return {"ok": False, "kind": "untranslatable", "error": str(e).split("\n")[0][:200]}
+        return {"ok": True, "columns": cols, "rows": rows[:limit], "truncated": len(rows) > limit}
+    except Exception as e:
+        return {"ok": False, "kind": "error", "error": str(e).split("\n")[0][:300]}
     finally:
         timer.cancel()
         con.close()
-    return {"columns": cols, "rows": rows[:limit], "truncated": len(rows) > limit, "ms": round((time.monotonic() - t0) * 1000, 1),
-            "shards": len(shards), "cold_days": len(days), "engine": "duckdb"}
+
+
+if __name__ == "__main__":
+    import sys
+    print(json.dumps(_worker(json.loads(sys.stdin.read())), default=str))

@@ -26,7 +26,11 @@ def build_parser() -> argparse.ArgumentParser:
     mig = subparsers.add_parser("migrate-storage", help="move a single-file database onto per-project monthly partitions")
     mig.add_argument("--delete-backup", action="store_true", help="remove the backup once counts are verified")
     subparsers.add_parser("rebuild-rollups", help="recompute the hourly rollup tables from span data")
-    subparsers.add_parser("cold-compact", help="move days older than OPENLOGFIRE_HOT_DAYS to Parquet now (needs the [cold] extra)")
+    cc = subparsers.add_parser("cold-compact", help="move days older than OPENLOGFIRE_HOT_DAYS to Parquet now (needs the [cold] extra)")
+    cc.add_argument("--dry-run", action="store_true", help="only list the days and span counts that would move")
+    cr = subparsers.add_parser("cold-restore", help="move cold days back from Parquet into SQLite (the rollback)")
+    cr.add_argument("--project", type=int, help="only this project id")
+    cr.add_argument("--day", help="only this day, YYYY-MM-DD")
     subparsers.add_parser("cold-setup", help="one-time download of DuckDB's sqlite extension so SQL queries can include cold days")
     return parser
 
@@ -143,7 +147,22 @@ def main(argv: Sequence[str] | None = None, *, server=None) -> int:
             print('the cold tier needs DuckDB and PyArrow: pip install "openlogfire[cold]"')
             return 1
         with Store(config.db_path) as store:
+            if args.dry_run:
+                todo = coldstore.plan(store)
+                for pid, day, n in todo:
+                    print(f"project {pid}  {day}  {n} spans")
+                print(f"{len(todo)} day(s), {sum(n for *_, n in todo)} spans would move (days older than {coldstore.hot_days()}); nothing changed")
+                return 0
             print(f"moved {coldstore.compact(store, max_days=10_000)} spans to Parquet (days older than {coldstore.hot_days()})")
+        return 0
+
+    if args.command == "cold-restore":
+        from . import coldstore
+        if not coldstore.available():
+            print('restoring needs DuckDB and PyArrow: pip install "openlogfire[cold]"')
+            return 1
+        with Store(config.db_path) as store:
+            print(f"restored {coldstore.restore(store, args.project, args.day)} spans into SQLite")
         return 0
 
     return 1

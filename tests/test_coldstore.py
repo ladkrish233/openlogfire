@@ -125,6 +125,9 @@ QUERIES = [
     "SELECT service_name, kind, count(*), max(span_name) FROM records GROUP BY 1, 2 ORDER BY 1, 2",  # positional GROUP BY
     "WITH t AS (SELECT trace_id, count(*) AS n FROM records GROUP BY trace_id) SELECT n, count(*) FROM t GROUP BY n ORDER BY n",
     "SELECT trace_id, span_id, start_timestamp, is_exception FROM records ORDER BY start_ns, span_id LIMIT 5",
+    "SELECT max(tokens_in, 3), min(start_ns, 1), iif(is_exception, 'err', 'ok'), likely(span_name) FROM records ORDER BY start_ns, span_id LIMIT 5",
+    "SELECT total(cost), total(tokens_in), typeof(span_name), typeof(cost), json_type(attributes) FROM records GROUP BY 3, 4, 5",
+    "SELECT round(avg(duration_ms), 2), count(*) FROM records",
 ]
 
 
@@ -156,12 +159,33 @@ def test_workbench_on_cold_days_stays_sandboxed(store, ext, tmp_path):
     coldstore.compact(store, NOW / 1e9)
     secret = tmp_path / "secret.csv"
     secret.write_text("a\n1\n")
-    for bad in (f"SELECT * FROM read_csv('{secret}')", "SELECT * FROM spans", "SELECT * FROM main.records",
-                f"SELECT * FROM sqlite_scan('{store.db_path}', 'tokens')", "DELETE FROM records", "ATTACH 'x.db'",
-                "SELECT 1; SELECT 2", f"COPY (SELECT 1) TO '{tmp_path / 'out.csv'}'"):
-        with pytest.raises(sqlquery.QueryError):
-            sqlquery.run(store, 1, bad, "30d", 10, internal=True)
-    assert not (tmp_path / "out.csv").exists()
+    store.upsert_spans(2, [span(99, 1, NOW - 9 * DAY, name="OTHER PROJECT")])  # another project's cold data must stay out of reach
+    coldstore.compact(store, NOW / 1e9)
+    other = [str(p) for p in (coldstore.root(store) / "2").rglob("spans-*.parquet")]
+    attacks = [f"SELECT * FROM read_csv('{secret}')", f"SELECT * FROM read_text('{secret}')", f"SELECT * FROM '{secret}'", f"SELECT * FROM '{other[0]}'",
+               f"SELECT * FROM read_parquet('{other[0]}')", f"SELECT * FROM sqlite_scan('{store.path_of(2, store.months(2)[0])}', 'spans')",
+               f"SELECT * FROM sqlite_scan('{store.db_path}', 'tokens')", "SELECT current_setting('allowed_paths')", "SELECT * FROM duckdb_settings()",
+               "SELECT * FROM glob('/*')", "SELECT * FROM query('SELECT 1')", "SELECT * FROM main.records", "SELECT * FROM information_schema.tables",
+               "DELETE FROM records", "ATTACH 'x.db'", "SELECT 1; SELECT 2", f"COPY (SELECT 1) TO '{tmp_path / 'out.csv'}'"]
+    for bad in attacks:  # refused outright, or answered by the SQLite sandbox for this project's hot days: never anything else
+        try:
+            r = sqlquery.run(store, 1, bad, "30d", 50, internal=True)
+        except sqlquery.QueryError:
+            continue
+        seen = repr(r["rows"])
+        assert "OTHER PROJECT" not in seen and "a\\n1" not in seen and str(tmp_path) not in seen and "cold" not in seen, bad
+        assert r.get("engine") != "duckdb", bad  # nothing refused by the cold engine ran on it
+    assert not (tmp_path / "out.csv").exists() and not (tmp_path / "x.db").exists()
+
+
+def test_sqlite_only_queries_fall_back_to_the_hot_days_with_a_note(store, ext):
+    from traceviewer import sqlquery
+    coldstore.compact(store, NOW / 1e9)
+    q = "SELECT count(*) FROM records, json_each('[1, 2]')"  # json_each is SQLite-only
+    r = sqlquery.run(store, 1, q, "30d", 10, internal=True)
+    assert "engine" not in r and "cannot run" in r["note"] and "cold storage" in r["note"]
+    hot = sum(POOL.reader(store.path_of(1, m)).execute("SELECT count(*) FROM spans").fetchone()[0] for m in store.months(1))
+    assert hot > 0 and r["rows"][0][0] == 2 * hot  # every hot span, once per json_each row; the cold days are not in it (and the note says so)
 
 
 def test_without_the_extension_the_workbench_says_what_is_missing(store, monkeypatch):
@@ -185,3 +209,52 @@ def test_the_apps_own_queries_run_over_cold_days(store, ext):
     for q, b in zip(qs, before):
         r = sqlquery.run(store, 1, q, "30d", 1000, internal=True)
         assert r.get("engine") == "duckdb" and norm(r["rows"]) == b, q[:80]
+
+
+def test_restore_brings_every_cold_day_back_unchanged(store):
+    before = snapshot(store)
+    plan = coldstore.plan(store, NOW / 1e9)
+    assert plan and sum(n for *_, n in plan) == 3 * len(range(8, 25))
+    coldstore.compact(store, NOW / 1e9)
+    assert coldstore.plan(store, NOW / 1e9) == []
+    t = 20  # a span re-sent while its day was cold must survive the restore
+    store.upsert_spans(1, [span(t, 2, NOW - (t // 2) * DAY - t * 10**9 + 2 * 10**6, name="op2-resent")])
+    restored = coldstore.restore(store)
+    assert restored == 3 * len(range(8, 25))
+    assert coldstore.cold_days(store, 1) == set() and not any((coldstore.root(store) / "1").glob("*/*.parquet"))
+    after = snapshot(store)
+    assert after[t][0] != before[t][0] and "op2-resent" in repr(after[t][0])  # the newer copy won
+    after[t] = before[t]
+    assert after == before  # everything else is exactly as it was before compaction
+
+
+def test_restore_one_day_only(store):
+    coldstore.compact(store, NOW / 1e9)
+    days = sorted(coldstore.cold_days(store, 1))
+    assert coldstore.restore(store, 1, days[0]) > 0
+    assert sorted(coldstore.cold_days(store, 1)) == days[1:]
+
+
+def test_lookups_open_only_the_file_that_holds_the_trace(store, monkeypatch):
+    monkeypatch.setattr(coldstore, "BATCH", 3)  # one trace (3 spans) per part file
+    before = snapshot(store)
+    coldstore.compact(store, NOW / 1e9)
+    day = max(coldstore.cold_days(store, 1), key=lambda d: len(coldstore._files(store, 1, d, "spans")))
+    every = coldstore._files(store, 1, day, "spans")
+    assert len(every) > 1
+    tid = next(t.to_bytes(16, "big") for t in range(8, 25) if coldstore.day_of(NOW - (t // 2) * DAY - t * 10**9) == day)
+    assert len(coldstore._files(store, 1, day, "spans", tid)) == 1  # the index picks the one file
+    assert snapshot(store) == before  # and reads are unchanged
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/maps"), reason="reads the Linux memory map")
+def test_the_server_process_never_loads_duckdbs_own_sqlite(store, ext):
+    """Two SQLite libraries opening the same file in one process defeat each other's locks (SQLite warns of corruption;
+    a benchmark crashed with a bus error). Cold queries therefore run in a child process; writes here keep working."""
+    from traceviewer import sqlquery
+    coldstore.compact(store, NOW / 1e9)
+    for _ in range(3):
+        assert sqlquery.run(store, 1, "SELECT count(*) FROM records", "30d", 10, internal=True)["engine"] == "duckdb"
+        store.upsert_spans(1, [span(40 + _, 1, NOW - 9 * DAY)])  # a write to a shard the query just read
+    assert "sqlite_scanner" not in open("/proc/self/maps").read()
+    assert coldstore.restore(store) > 0  # the step that crashed in-process

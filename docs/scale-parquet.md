@@ -32,6 +32,18 @@ data is everything that reads raw spans: the SQL Workbench, the Live list over l
 large shard, shard file size (4.6 GB per million spans after zlib) and backup size. Logfire keeps spans as Parquet
 files and queries them with a columnar engine; the closest thing that fits one container is DuckDB over Parquet.
 
+## Built and measured (2026-12-29)
+
+The hybrid tier is built (coldstore.py, coldquery.py). `bench/parquet_spike.py` at 100M spans: trace open p95 15.7 ms,
+7-day group-by 49 ms, text search 211 ms, 736k spans/s written. `bench/cold_bench.py`, end to end through the Store at 2M
+spans over 29 days (1.5M moved): 33k spans/s compaction, cold trace open 3.4 ms p50 (0.08 hot), cold body 2.0 ms (a
+per-day trace-id index picks the one file), 30-day Workbench queries 250-310 ms on DuckDB (SQLite: 190-940 ms), full
+restore 17 s, every sampled trace and every query answer identical before and after.
+
+Found while building: DuckDB's sqlite extension carries its own SQLite library, and two SQLite copies opening the same
+file in one process defeat each other's POSIX locks (the benchmark died with SIGBUS). Cold Workbench queries therefore
+run in a child process; a test asserts the server process never maps the extension.
+
 ## Key observation: only two tables are big
 
 A shard (`partition.py`) holds `spans`, `span_content`, `trace_summary`, `session_summary` (a view), `trace_tag`,

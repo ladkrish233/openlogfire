@@ -356,8 +356,12 @@ under `cold/<project>/`, read back with DuckDB. Lists, summaries, metrics and sc
 an old trace reads Parquet (about 2 ms, against 0.1 ms hot). Rows leave SQLite only after the Parquet copy is read back and counted,
 and retention deletes whole cold days as folders. `traceviewer cold-compact` runs it once by hand. SQL Workbench queries whose window reaches cold days run on DuckDB over
 both tiers after a one-time `traceviewer cold-setup` (downloads DuckDB's signed sqlite extension; offline afterwards): the
-query is still written for SQLite and is translated (LIKE case, json_extract, 'unixepoch' dates, integer division, grouped
-bare columns, NULL order), sandboxed to the project's own files. Without the setup the page says the older days are left out. Measured: 42,000 spans/s moved; at 50M spans a trace opens in
+query is still written for SQLite and is translated (LIKE case, json_extract, 'unixepoch' and 'now' dates, integer division,
+grouped bare columns, positional GROUP BY, scalar min/max, iif, total, typeof, json_type, NULL order), sandboxed to the
+project's own files. A query that still uses SQLite-only syntax (json_each, char(), date modifiers such as '-1 day') runs on
+SQLite for the days not yet moved, and the result says which days it left out. Without the setup the page says the same.
+`traceviewer cold-compact --dry-run` lists what would move; `traceviewer cold-restore [--project N] [--day YYYY-MM-DD]` moves days
+back into SQLite (the rollback; a span re-sent later wins). `bench/cold_bench.py` measures all of it end to end. Measured: 42,000 spans/s moved; at 50M spans a trace opens in
 18 ms p95 and a 7-day group-by takes 27 ms ([scale-parquet.md](scale-parquet.md)).
 
 Upgrading from an older single-file database is automatic (backup `traces.db.bak-<time>` kept; counts are compared

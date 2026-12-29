@@ -93,9 +93,35 @@ def cold_days(store, project_id: int) -> set[str]:
         return {r[0] for r in c.execute("SELECT day FROM cold_days WHERE project_id = ?", (project_id,))}
 
 
-def _files(store, project_id: int, day: str, family: str) -> list[str]:
+def _files(store, project_id: int, day: str, family: str, trace_id: bytes | None = None) -> list[str]:
+    """The day's files of one family; with ``trace_id``, only those whose trace-id range (index.json) can hold it.
+    Files are written in trace-id order, so one lookup opens one file instead of every part of a busy day. A file the
+    index does not know (an older layout, an interrupted run) is always included."""
     d = root(store) / str(project_id) / day
-    return sorted(str(p) for p in d.glob(f"{family}-*.parquet")) if d.is_dir() else []
+    if not d.is_dir():
+        return []
+    files = sorted(d.glob(f"{family}-*.parquet"))
+    if trace_id is not None:
+        idx = _index(d)
+        h = trace_id.hex()
+        files = [p for p in files if p.name not in idx or idx[p.name][0] <= h <= idx[p.name][1]]
+    return [str(p) for p in files]
+
+
+def _index(d: Path) -> dict:
+    import json
+    try:
+        return json.loads((d / "index.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_index(d: Path, add: dict) -> None:
+    import json
+    idx = {**_index(d), **add}
+    tmp = d / "index.json.tmp"
+    tmp.write_text(json.dumps(idx, sort_keys=True))
+    os.replace(tmp, d / "index.json")
 
 
 # -- reads ---------------------------------------------------------------------------------------------------
@@ -103,7 +129,7 @@ def _files(store, project_id: int, day: str, family: str) -> list[str]:
 def trace_rows(store, project_id: int, trace_id: bytes, days: list[str]) -> list[dict]:
     """Span rows of one trace from the cold files of these days (only days recorded as cold are read)."""
     known = cold_days(store, project_id)
-    files = [f for d in days if d in known for f in _files(store, project_id, d, "spans")]
+    files = [f for d in days if d in known for f in _files(store, project_id, d, "spans", trace_id)]
     if not files:
         return []
     cur = _duck().cursor()
@@ -117,7 +143,7 @@ def trace_rows(store, project_id: int, trace_id: bytes, days: list[str]) -> list
 
 def content_row(store, project_id: int, trace_id: bytes, span_id: bytes, days: list[str], col: str = "content"):
     known = cold_days(store, project_id)
-    files = [f for d in days if d in known for f in _files(store, project_id, d, "content")]
+    files = [f for d in days if d in known for f in _files(store, project_id, d, "content", trace_id)]
     if not files:
         return None
     cur = _duck().cursor()
@@ -152,7 +178,7 @@ def compact_day(store, project_id: int, day: str) -> int:
     out = root(store) / str(project_id) / day
     out.mkdir(parents=True, exist_ok=True)
     n0 = len(_files(store, project_id, day, "spans"))
-    moved, written = 0, []
+    moved, written, ranges = 0, [], {}
     with POOL.wlock(path):  # no writes to this shard while its rows are copied and removed
         conn = POOL.writer(path)
         cur = conn.execute(f"SELECT {', '.join(SPAN_COLS)} FROM spans WHERE start_ns >= ? AND start_ns < ? ORDER BY trace_id, span_id", (lo, hi))
@@ -166,6 +192,7 @@ def compact_day(store, project_id: int, day: str) -> int:
             f = out / f"spans-{part:05d}.parquet"
             _write(f, table, SPANS_ROW_GROUP)
             written.append(f)
+            ranges[f.name] = [cols[0][0].hex(), cols[0][-1].hex()]  # rows are in trace-id order
             moved += len(rows)
             part += 1
         if not moved:
@@ -185,7 +212,9 @@ def compact_day(store, project_id: int, day: str) -> int:
             f = out / f"content-{n0:05d}-{k:05d}.parquet"
             _write(f, table, CONTENT_ROW_GROUP)
             written.append(f)
+            ranges[f.name] = [cols[0][0].hex(), cols[0][-1].hex()]
             k += 1
+        _save_index(out, ranges)
         # read back before anything is deleted
         check = _duck().cursor()
         try:
@@ -251,3 +280,65 @@ def drop_before(store, project_id: int, cut_ns: int) -> int:
             c.execute("DELETE FROM cold_days WHERE project_id = ? AND day = ?", (project_id, day))
         gone += 1
     return gone
+
+
+def restore_day(store, project_id: int, day: str) -> int:
+    """Move one cold day back into its SQLite shard (the rollback of compact_day); returns spans restored. Rows already in
+    SQLite (re-sent later) win. The day's files go only after its rows are back and counted."""
+    from .partition import POOL, month_of_ns
+    if day not in cold_days(store, project_id):
+        return 0
+    path = store.path_of(project_id, month_of_ns(_day_lo(day)))
+    files = _files(store, project_id, day, "spans")
+    if not os.path.exists(path):  # the month was dropped by retention: its traces are gone, so are the summaries; drop the day too
+        shutil.rmtree(root(store) / str(project_id) / day, ignore_errors=True)
+        with store.catalog() as c:
+            c.execute("DELETE FROM cold_days WHERE project_id = ? AND day = ?", (project_id, day))
+        return 0
+    cur = _duck().cursor()
+    try:
+        spans = cur.execute(f"SELECT {', '.join(SPAN_COLS)} FROM read_parquet(?, filename = true) ORDER BY filename DESC", [files]).fetchall() if files else []
+        bfiles = _files(store, project_id, day, "content")
+        bodies = cur.execute("SELECT trace_id, span_id, content, content_bytes FROM read_parquet(?, filename = true) ORDER BY filename DESC", [bfiles]).fetchall() if bfiles else []
+    finally:
+        cur.close()
+    with POOL.wlock(path):
+        conn = POOL.writer(path)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.executemany(f"INSERT OR IGNORE INTO spans ({', '.join(SPAN_COLS)}) VALUES ({', '.join('?' * len(SPAN_COLS))})", spans)
+            conn.executemany("INSERT OR IGNORE INTO span_content (trace_id, span_id, content, content_bytes) VALUES (?, ?, ?, ?)", bodies)
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        lo = _day_lo(day)
+        have = conn.execute("SELECT count(*) FROM spans WHERE start_ns >= ? AND start_ns < ?", (lo, lo + DAY_NS)).fetchone()[0]
+    unique = len({(r[0], r[1]) for r in spans})
+    if have < unique:
+        raise RuntimeError(f"restore of {day}: {have} spans in SQLite, expected at least {unique}; the cold files are kept")
+    with store.catalog() as c:
+        c.execute("DELETE FROM cold_days WHERE project_id = ? AND day = ?", (project_id, day))
+    shutil.rmtree(root(store) / str(project_id) / day, ignore_errors=True)
+    logger.info("cold: restored %d spans of %s (project %s)", unique, day, project_id)
+    return unique
+
+
+def restore(store, project_id: int | None = None, day: str | None = None) -> int:
+    with store.catalog() as c:
+        rows = c.execute("SELECT project_id, day FROM cold_days" + (" WHERE project_id = ?" if project_id is not None else "") + " ORDER BY project_id, day",
+                         (project_id,) if project_id is not None else ()).fetchall()
+    return sum(restore_day(store, pid, d) for pid, d in rows if day is None or d == day)
+
+
+def plan(store, now: float | None = None) -> list[tuple[int, str, int]]:
+    """What compact() would move: (project, day, spans), without changing anything."""
+    from .partition import POOL, month_of_ns
+    out = []
+    for pid in sorted({p["project_id"] for p in store.partitions()}):
+        for day in due_days(store, pid, now):
+            lo = _day_lo(day)
+            conn = POOL.reader(store.path_of(pid, month_of_ns(lo)))
+            n = conn.execute("SELECT count(*) FROM spans WHERE start_ns >= ? AND start_ns < ?", (lo, lo + DAY_NS)).fetchone()[0] if conn else 0
+            out.append((pid, day, n))
+    return out

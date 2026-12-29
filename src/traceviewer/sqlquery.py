@@ -143,15 +143,6 @@ def _metric_rows(store: Store, project_id: int, lo_ns: int | None) -> list:
                          (project_id, lo_ns or 0, *ea, MAX_METRIC_ROWS)).fetchall()
 
 
-def _duck_table(con, name: str, cols: list[str], rows: list, select: str) -> None:
-    """Copy catalog rows (metrics, logs) into the DuckDB connection as table ``name``."""
-    import pyarrow as pa
-    data = list(zip(*rows)) if rows else [[] for _ in cols]
-    con.register(f"{name}_src", pa.table({c: pa.array(list(data[i])) if rows else pa.array([], pa.string() if c in ("t",) else pa.null()) for i, c in enumerate(cols)}))
-    con.execute(f"CREATE TABLE {name} AS SELECT {select} FROM {name}_src")
-    con.unregister(f"{name}_src")
-
-
 def _load_logs(conn, store: Store, project_id: int, lo_ns: int | None) -> None:
     """The ``logs`` table: log records (Kubernetes, Docker, hosts, OTLP logs) copied from the catalog, newest first, capped."""
     conn.execute("CREATE TEMP TABLE logs (ts_ns INTEGER, timestamp TEXT, level TEXT, source TEXT, service_name TEXT, body TEXT, attributes TEXT)")
@@ -167,8 +158,19 @@ def _load_metrics(conn, store: Store, project_id: int, lo_ns: int | None) -> Non
 
 
 def _cell(v):
+    import datetime as _dt
+    import decimal
     if isinstance(v, (bytes, bytearray)):
         return v.hex()
+    if isinstance(v, decimal.Decimal):  # DuckDB results (cold-storage queries) carry richer types than SQLite's
+        return float(v)
+    if isinstance(v, (_dt.datetime, _dt.date, _dt.time)):
+        return v.isoformat()
+    if isinstance(v, _dt.timedelta):
+        return v.total_seconds()
+    if isinstance(v, (list, tuple, dict)):
+        import json as _json
+        return _json.dumps(v, default=str)[:MAX_CELL]
     if isinstance(v, str) and len(v) > MAX_CELL:
         return v[:MAX_CELL] + "…"
     return v
@@ -199,13 +201,15 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
         if reach:  # the window reaches days that live in Parquet: run on DuckDB over both tiers
             from . import coldquery
             if coldquery.ready():
-                ts = "strftime(make_timestamp(ts // 1000), '%Y-%m-%dT%H:%M:%SZ')"
-                return coldquery.run(store, project_id, sql, lo_ns, limit, ENV.get(), TIMEOUT_S, _cell,
-                                     lambda con: _duck_table(con, "metrics", ["name", "unit", "service", "ts", "value", "count", "attrs"], _metric_rows(store, project_id, lo_ns),
-                                                             f"name AS metric_name, unit, service AS service_name, ts AS recorded_ns, {ts} AS recorded_timestamp, value AS scalar_value, count AS point_count, attrs AS attributes"),
-                                     lambda con: _duck_table(con, "logs", ["ts", "level", "source", "service", "body", "attrs"], _log_rows(store, project_id, lo_ns),
-                                                             f"ts AS ts_ns, {ts} AS timestamp, level, source, service AS service_name, body, attrs AS attributes"))
-            note = f"{len(reach)} older day(s) are in cold storage and are not included: run `traceviewer cold-setup` once to query them"
+                try:
+                    return coldquery.run(store, project_id, sql, lo_ns, limit, ENV.get(), TIMEOUT_S,
+                                         lambda: _metric_rows(store, project_id, lo_ns), lambda: _log_rows(store, project_id, lo_ns))
+                except coldquery.Untranslatable as e:
+                    hot = coldstore.day_of(coldstore._day_lo(max(reach)) + coldstore.DAY_NS)
+                    note = (f"this query uses SQLite syntax the cold-storage engine cannot run ({e}); the results cover the days still in SQLite "
+                            f"(from {hot}), not the {len(reach)} older day(s) in cold storage")
+            else:
+                note = f"{len(reach)} older day(s) are in cold storage and are not included: run `traceviewer cold-setup` once to query them"
     months = store.months(project_id)
     if lo_ns is not None:
         months = [m for m in months if m >= month_of_ns(max(lo_ns, 0))]

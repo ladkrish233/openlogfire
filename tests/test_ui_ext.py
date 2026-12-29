@@ -264,8 +264,14 @@ def test_share_is_private_until_a_member_shares_and_stops_when_revoked(srv):
     got = anon.get(f"/share/{token}")
     assert got.status_code == 200 and "span-1" in got.text and "span-2" in got.text and got.headers["x-robots-tag"].startswith("noindex")
     assert anon.get("/share/not-a-token").status_code == 404
+    # the full trace view, as Logfire shares it: each span's details (bodies included), read-only, nothing outside the trace
+    detail = anon.get(f"/share/{token}/spans/{sid(2)}")
+    assert detail.status_code == 200 and "span-2" in detail.text and "svc-card" not in detail.text and "Was this good" not in detail.text
+    assert 'class="sharebtn"' not in detail.text and "/traces/" not in detail.text  # no buttons, no links to other traces
+    srv.store.upsert_spans(srv.pid, [span(9, trace=2)])
+    assert anon.get(f"/share/{token}/spans/{sid(9)}").status_code == 404  # a span of another trace is not reachable through this link
     assert form(srv, srv.m, f"{base}/traces/{t}/unshare").status_code == 303
-    assert anon.get(f"/share/{token}").status_code == 404
+    assert anon.get(f"/share/{token}").status_code == 404 and anon.get(f"/share/{token}/spans/{sid(2)}").status_code == 404
 
 
 def test_metrics_table_in_sql_and_install_creates_a_dashboard(srv):

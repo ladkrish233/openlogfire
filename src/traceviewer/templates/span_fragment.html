@@ -6,7 +6,7 @@
   {% if panel_links %}<a class="sharebtn panelsjump" href="#custom-panels">Panels</a>{% endif %}
   {% if share_url is defined %}<details class="swt sharemenu"><summary class="sharebtn">{{ "Shared" if share_url else "Private" }}</summary><div class="menu right">
     <form method="post" action="{{ base }}/traces/{{ trace_id }}/{{ 'unshare' if share_url else 'share' }}{{ tq }}"><input type="hidden" name="csrf" value="{{ csrf }}">
-    <p class="muted small">{{ "Anyone with the link can view this trace." if share_url else "Only people in this project can see this trace." }}</p>
+    <p class="muted small">{{ "Anyone with the link can view this trace, including prompts, replies and attributes." if share_url else "Only people in this project can see this trace. A link shows the whole trace, message contents included." }}</p>
     {% if share_url %}<input class="sharelink" readonly value="{{ share_url }}" aria-label="Share link" size="30"><button type="submit" class="linkbtn mi">Stop sharing (make private)</button>{% else %}<button type="submit" class="linkbtn mi">Create a link anyone can view</button>{% endif %}</form></div></details>{% endif %}
   <button class="iconbtn" data-copy="{{ span_url }}" aria-label="Copy link to span" title="Copy link"><svg class="ic" viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1"/></svg></button>
   {% if can_write and ds_list %}<button class="iconbtn" data-act="dataset" aria-label="Add span to dataset" title="Add span to dataset"><svg class="ic" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v4c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8v4c0 1.1 2.2 2 5 2s5-.9 5-2V8"/></svg></button>{% endif %}

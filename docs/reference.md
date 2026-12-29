@@ -35,11 +35,17 @@ Logfire-style links such as `?last=30d` open the same time range.
 Switching an app from Logfire: [docs/switch-from-logfire.md](switch-from-logfire.md). Deploy with one container and
 a volume: [docs/deploy.md](deploy.md). See [What it does not do](#what-it-does-not-do) for the gaps.
 
-> **Status:** v0.4.0, on PyPI and GHCR. One package, no Docker needed: `pip install openlogfire` includes the
+> **Status:** v0.5.0, on PyPI and GHCR. One package, no Docker needed: `pip install openlogfire` includes the
 > viewer and the client. Docker is optional, for a shared viewer.
 
 ### What's new
 
+- **0.5.0**: optional ClickHouse backend for large data (`[clickhouse]` extra, `CLICKHOUSE_URL`, works with a
+  `CLICKHOUSE_CLUSTER`; spans, metrics and logs are copied there and the SQL Workbench and pages query it, falling back
+  to SQLite); app logs (OTLP) appear in Live with level badges; Logfire-style Metrics (landing cards, namespaces,
+  breakdown per attribute); Logfire-style trace detail and full-view Share; viewer time zone; readable error pages
+  instead of raw JSON; AI buttons say what to set up when no model is configured; Logs Summarize covers the rows on
+  screen; the Live SQL filter searches the picked range; security fixes (WebSocket origin check, ReDoS patterns).
 - **0.4.0**: optional cold storage in Parquet for large data (`[cold]` extra: old days move to Parquet, traces and SQL
   queries still see them, `cold-restore` to roll back); Fleet pushes policies to Collectors over OpAMP; the Logfire SDK reads
   managed variables (`logfire.var`); metrics explorer (aggregate, group by, filters); dashboard drag, widths and variables;
@@ -262,7 +268,7 @@ docker run --rm \
   ghcr.io/ladkrish233/openlogfire:latest
 ```
 
-The image `ghcr.io/ladkrish233/openlogfire:latest` (also tagged `0.4.0` and `0.4`) is built from this
+The image `ghcr.io/ladkrish233/openlogfire:latest` (also tagged `0.5.0` and `0.5`) is built from this
 single package. From a checkout you can also run
 `docker compose up`, or build it with `docker build -t openlogfire-viewer .`. Ports bind
 to `127.0.0.1` in the example and the UI has **no auth** unless you set `OPENLOGFIRE_AUTH=1` (add `-e OPENLOGFIRE_AUTH=1 -e OPENLOGFIRE_SECRET_KEY=...`, then create the first admin with `docker exec -it <container> openlogfire admin create --email ...`); do not expose it without that to an untrusted
@@ -571,11 +577,11 @@ and, for running it on a server, [docs/deploy.md](deploy.md).
 
 ## Publishing
 
-- **PyPI**: `openlogfire` is the single package (client + viewer); the latest is 0.4.0. A fix needs a new version,
+- **PyPI**: `openlogfire` is the single package (client + viewer); the latest is 0.5.0. A fix needs a new version,
   because PyPI does not allow re-uploading one. Release: bump the version in `pyproject.toml` and
   `src/traceviewer/__init__.py`, `uv build`, `twine upload`, then tag `vX.Y.Z`.
 - **Image**: built and pushed to GHCR on version tags (`.github/workflows/publish.yml`), `linux/amd64` only.
-  `v0.4.0` is published (`latest`, `0.4.0`, `0.4`).
+  `v0.5.0` is published (`latest`, `0.5.0`, `0.5`).
 
 ## License
 

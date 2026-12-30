@@ -40,7 +40,10 @@ def mem(monkeypatch):
 
 
 def test_endpoint_precedence(monkeypatch):
-    assert _core.resolve_endpoint() == "http://localhost:4318/v1/traces"
+    assert _core.resolve_endpoint() == "http://127.0.0.1:4318/v1/traces"
+    # localhost means IPv4 here: Windows tries ::1 first and takes ~2 s to fall back, past the export timeout
+    assert _core.resolve_endpoint("http://localhost:4318") == "http://127.0.0.1:4318/v1/traces"
+    assert _core.resolve_endpoint("https://logs.example.com") == "https://logs.example.com/v1/traces"
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel:1/")
     assert _core.resolve_endpoint() == "http://otel:1/v1/traces"
     monkeypatch.setenv("OPENLOGFIRE_ENDPOINT", "http://ol:2")

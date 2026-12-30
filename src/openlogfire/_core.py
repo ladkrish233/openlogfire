@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 log = logging.getLogger("openlogfire")
 
-DEFAULT_ENDPOINT = "http://localhost:4318"  # port overridable with OPENLOGFIRE_INGEST_PORT
+DEFAULT_ENDPOINT = "http://127.0.0.1:4318"  # port overridable with OPENLOGFIRE_INGEST_PORT
 _SESSION_KEY = "openlogfire.session_id"
 _USER_KEY = "openlogfire.user_id"
 _EXPORT_TIMEOUT_S = 3  # an unreachable viewer must not stall the app (or its exit flush)
@@ -23,10 +23,16 @@ _send_content = True
 
 
 def resolve_endpoint(endpoint: str | None = None) -> str:
-    """arg > OPENLOGFIRE_ENDPOINT > OTEL_EXPORTER_OTLP_ENDPOINT > localhost; always ends in /v1/traces."""
-    default = f"http://localhost:{os.environ.get('OPENLOGFIRE_INGEST_PORT') or 4318}"
+    """arg > OPENLOGFIRE_ENDPOINT > OTEL_EXPORTER_OTLP_ENDPOINT > 127.0.0.1; always ends in /v1/traces.
+
+    "localhost" becomes 127.0.0.1: the viewer listens on IPv4 only, and Windows tries ::1 first and needs ~2 s to give up on
+    it, longer than the export timeout, so every batch failed there."""
+    default = f"http://127.0.0.1:{os.environ.get('OPENLOGFIRE_INGEST_PORT') or 4318}"
     base = (endpoint or os.environ.get("OPENLOGFIRE_ENDPOINT") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
             or default).rstrip("/")
+    p = urlparse(base)
+    if p.hostname == "localhost":
+        base = p._replace(netloc=p.netloc.replace("localhost", "127.0.0.1", 1)).geturl()
     return base if base.endswith("/v1/traces") else base + "/v1/traces"
 
 

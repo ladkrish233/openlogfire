@@ -116,7 +116,7 @@ def test_ui_port_env_override(monkeypatch):
 
 def test_ingest_port_env_sets_default_endpoint(monkeypatch):
     monkeypatch.setenv("OPENLOGFIRE_INGEST_PORT", "14318")
-    assert _core.resolve_endpoint() == "http://localhost:14318/v1/traces"
+    assert _core.resolve_endpoint() == "http://127.0.0.1:14318/v1/traces"
 
 
 # --- spawn decision -------------------------------------------------------------------------------------------

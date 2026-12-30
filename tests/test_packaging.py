@@ -109,7 +109,7 @@ def test_runtime_requirements_are_pinned_and_exclude_test_tools():
 
 def test_single_dist_bundles_client_and_viewer():
     py = _read("pyproject.toml")
-    assert 'name = "openlogfire"' in py and 'version = "0.5.0"' in py
+    assert 'name = "openlogfire"' in py and 'version = "0.6.0"' in py
     deps = py.split("dependencies = [", 1)[1].split("]", 1)[0]
     for dep in ("opentelemetry-sdk", "opentelemetry-exporter-otlp-proto-http", "fastapi", "uvicorn", "jinja2",
                 "opentelemetry-proto"):

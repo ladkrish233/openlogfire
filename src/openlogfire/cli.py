@@ -39,6 +39,8 @@ def _tenancy(cmd: str, args) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="openlogfire")
+    from traceviewer import __version__
+    p.add_argument("--version", action="version", version=f"openlogfire {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
     au = sub.add_parser("auth", help="choose the viewer to send to (a server address, or none for the one on this machine)")
     au.add_argument("url", nargs="?", help="e.g. https://logs.example.com")

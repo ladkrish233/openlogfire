@@ -80,8 +80,11 @@ openlogfire wizard https://logs.example.com         # the same, then Claude Code
 Your data is kept across updates.
 
 ```sh
-pip install -U openlogfire && openlogfire stop    # or: uv add openlogfire@latest; the next configure() starts the new viewer
+pip install -U openlogfire && openlogfire stop    # the next configure() starts the new viewer
 ```
+
+With uv: `uvx openlogfire@latest serve` (plain `uvx openlogfire` keeps the cached old version), `uv tool upgrade openlogfire`
+for `uv tool install`, or `uv add openlogfire@latest` in a project; then `openlogfire stop`. Check with `openlogfire --version`.
 
 The shared Docker viewer: pull the new image and recreate the container with the same volume.
 

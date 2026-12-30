@@ -52,9 +52,13 @@ tested it against the shard layout. Test a restore before you rely on it.
 
 ## Upgrades
 
-`docker compose pull && docker compose up -d`. Storage migrations run on start and back up the old
-file first (`traces.db.bak-<time>`). Pin an exact tag (`OPENLOGFIRE_IMAGE=ghcr.io/ladkrish233/openlogfire:v0.3.0`)
-for production.
+`docker compose pull && docker compose up -d`. A plain `docker run` container: `docker pull` the image, `docker rm -f`
+the container and run it again with the same `-v` volume. Storage migrations run on start and back up the old file
+first (`traces.db.bak-<time>`). Pin an exact tag (`OPENLOGFIRE_IMAGE=ghcr.io/ladkrish233/openlogfire:0.6.0`) for
+production, and read [What's new](reference.md#whats-new) before you move it.
+
+Without Docker: `pip install -U openlogfire`, then restart `openlogfire serve` (or `openlogfire stop` for the background
+viewer that `configure()` starts; the next run starts the new version).
 
 ## Alongside an existing OpenTelemetry setup
 

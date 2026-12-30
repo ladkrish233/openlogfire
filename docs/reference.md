@@ -589,6 +589,10 @@ and, for running it on a server, [docs/deploy.md](deploy.md).
   `src/traceviewer/__init__.py`, `uv build`, `twine upload`, then tag `vX.Y.Z`.
 - **Image**: built and pushed to GHCR on version tags (`.github/workflows/publish.yml`), `linux/amd64` only.
   `v0.6.0` is published (`latest`, `0.6.0`, `0.6`).
+- **Docker Hub**: the same workflow also pushes `docker.io/<user>/openlogfire` once the repository has two secrets:
+  `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (an access token from Docker Hub > Account settings > Personal access
+  tokens, Read & Write). Without them that step is skipped. To publish an existing tag after adding them, re-run its
+  `publish` workflow.
 
 ## License
 

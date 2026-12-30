@@ -1,4 +1,9 @@
 FROM python:3.12.11-slim
+LABEL org.opencontainers.image.title="openlogfire" \
+      org.opencontainers.image.description="Logfire-style observability, free and self-hosted: traces, metrics and logs on SQLite" \
+      org.opencontainers.image.source="https://github.com/ladkrish233/openlogfire" \
+      org.opencontainers.image.documentation="https://github.com/ladkrish233/openlogfire#readme" \
+      org.opencontainers.image.licenses="MIT"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

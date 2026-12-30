@@ -60,3 +60,13 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           provenance: false
+
+      - name: Docker Hub overview (docs/dockerhub.md)
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: peter-evans/dockerhub-description@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ env.DOCKERHUB_USERNAME }}/openlogfire
+          short-description: "Logfire-style observability, free and self-hosted: traces, metrics and logs on SQLite"
+          readme-filepath: ./docs/dockerhub.md

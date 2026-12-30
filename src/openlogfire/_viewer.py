@@ -123,11 +123,12 @@ def _reuse(state: dict[str, Any] | None) -> str | None:
     return ui_url(state)
 
 
-def detach_kwargs() -> dict[str, Any]:
-    """Popen kwargs that let the child outlive this process (untested on a real Windows host)."""
+def detach_kwargs(breakaway: bool = True) -> dict[str, Any]:
+    """Popen kwargs that let the child outlive this process. On Windows it also leaves the parent's job object: `uv run`
+    and dev reloaders put the app in a kill-on-close job, which took the viewer down with every app restart."""
     if is_windows():
-        return {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-                | subprocess.CREATE_NO_WINDOW}
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        return {"creationflags": flags | (subprocess.CREATE_BREAKAWAY_FROM_JOB if breakaway else 0)}
     return {"start_new_session": True}
 
 
@@ -203,17 +204,31 @@ def _spawn_or_reuse(endpoint: str) -> str | None:
         ui_port = pick_ui_port()
         env = {**os.environ, "OTLP_LISTEN_ADDR": f"{host}:{port}", "UI_LISTEN_ADDR": f"127.0.0.1:{ui_port}",
                "DB_PATH": str(db)}
+        cmd = [sys.executable, "-m", "traceviewer", "serve"]
         with open(_dir() / "viewer.log", "ab") as log:
-            proc = subprocess.Popen([sys.executable, "-m", "traceviewer", "serve"], env=env, stdin=subprocess.DEVNULL,
-                                    stdout=log, stderr=subprocess.STDOUT, close_fds=True, **detach_kwargs())
+            try:
+                proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, close_fds=True,
+                                        **detach_kwargs())
+            except PermissionError:  # a job that forbids breakaway: start inside it (it then ends with the app)
+                proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, close_fds=True,
+                                        **detach_kwargs(breakaway=False))
         pid = wait_healthy(ui_port)  # the real pid: on Windows proc.pid is the venv launcher
         if pid is None:
             return None
         state = {"pid": pid, "ingest_port": port, "ui_port": ui_port, "db_path": str(db)}
         write_state(state)
         return ui_url(state)
-    except Exception:
+    except Exception as e:  # say why in the log the user is pointed to
+        _note(f"could not start the viewer: {type(e).__name__}: {e}")
         return None
+
+
+def _note(msg: str) -> None:
+    try:
+        with open(_dir() / "viewer.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} openlogfire (pid {os.getpid()}): {msg}\n")
+    except OSError:
+        pass
 
 
 def stop_viewer() -> str:

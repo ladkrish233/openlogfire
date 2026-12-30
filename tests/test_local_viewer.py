@@ -67,7 +67,32 @@ def test_popen_kwargs_windows(monkeypatch):
     monkeypatch.setattr(subprocess, "DETACHED_PROCESS", 8, raising=False)
     monkeypatch.setattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, raising=False)
     monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
-    assert _viewer.detach_kwargs() == {"creationflags": 8 | 0x200 | 0x08000000}
+    monkeypatch.setattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000, raising=False)
+    # out of the parent's job object, so `uv run` / a dev reloader closing its job does not kill the viewer
+    assert _viewer.detach_kwargs() == {"creationflags": 8 | 0x200 | 0x08000000 | 0x01000000}
+    assert _viewer.detach_kwargs(breakaway=False) == {"creationflags": 8 | 0x200 | 0x08000000}
+
+
+def test_spawn_retries_inside_the_job_when_breakaway_is_refused_and_logs_failures(monkeypatch, tmp_path):
+    monkeypatch.setattr(_viewer, "_dir", lambda: tmp_path)
+    monkeypatch.setattr(_viewer, "read_state", lambda: None)
+    monkeypatch.setattr(_viewer, "port_open", lambda *a: False)
+    monkeypatch.setattr(_viewer, "wait_healthy", lambda port: 4242)
+    monkeypatch.setattr(_viewer, "write_state", lambda st: None)
+    seen = []
+
+    def popen(cmd, **kw):
+        seen.append(kw)
+        if len(seen) == 1:
+            raise PermissionError("access denied")  # a job object that forbids breakaway
+        return object()
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(_viewer, "detach_kwargs", lambda breakaway=True: {"b": breakaway})
+    assert _viewer._spawn_or_reuse("http://127.0.0.1:4318/v1/traces").startswith("http://127.0.0.1:")
+    assert [k["b"] for k in seen] == [True, False]
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: (_ for _ in ()).throw(OSError("no python")))
+    assert _viewer._spawn_or_reuse("http://127.0.0.1:4318/v1/traces") is None
+    assert "could not start the viewer: OSError: no python" in (tmp_path / "viewer.log").read_text()
 
 
 # --- ports ----------------------------------------------------------------------------------------------------

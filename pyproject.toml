@@ -82,6 +82,7 @@ traceviewer = "traceviewer.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
+openlogfire = ["py.typed"]
 traceviewer = ["templates/*.html", "static/*", "static/fonts/*", "static/logos/*", "proto/*"]
 
 [tool.pytest.ini_options]

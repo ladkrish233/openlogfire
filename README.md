@@ -63,10 +63,10 @@ credentials in `.logfire/` the way `logfire-cli init` does, so plain `logfire.co
 ## Optional: a shared viewer for your team
 
 ```sh
-docker run -d --name openlogfire -p 127.0.0.1:8080:8080 -p 127.0.0.1:4318:4318 -v openlogfire-data:/data ghcr.io/ladkrish233/openlogfire
+docker run -d --name openlogfire -p 127.0.0.1:8080:8080 -p 127.0.0.1:4318:4318 -v openlogfire-data:/data krishna26l/openlogfire
 ```
 
-Open http://127.0.0.1:8080. Or `docker compose up` from a checkout. There is no login until you set `OPENLOGFIRE_AUTH=1`, which adds sign-in,
+Open http://127.0.0.1:8080. The same image is on GHCR as `ghcr.io/ladkrish233/openlogfire`. Or `docker compose up` from a checkout. There is no login until you set `OPENLOGFIRE_AUTH=1`, which adds sign-in,
 organizations and API keys; do that before opening it to a network ([deploy guide](docs/deploy.md)). Then, in each app's
 folder, as with Logfire:
 
@@ -86,9 +86,9 @@ pip install -U openlogfire && openlogfire stop    # or: uv add openlogfire@lates
 The shared Docker viewer: pull the new image and recreate the container with the same volume.
 
 ```sh
-docker pull ghcr.io/ladkrish233/openlogfire
+docker pull krishna26l/openlogfire
 docker rm -f openlogfire
-docker run -d --name openlogfire -p 127.0.0.1:8080:8080 -p 127.0.0.1:4318:4318 -v openlogfire-data:/data ghcr.io/ladkrish233/openlogfire
+docker run -d --name openlogfire -p 127.0.0.1:8080:8080 -p 127.0.0.1:4318:4318 -v openlogfire-data:/data krishna26l/openlogfire
 ```
 
 With `docker compose`: `docker compose pull && docker compose up -d`. Pin a version with a tag such as `:0.6.0`; see

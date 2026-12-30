@@ -65,7 +65,7 @@ def call_tool(store: Store, project_id: int, name: str, args: dict, ui_base: str
             return _text(_rows(store, project_id, "SELECT coalesce(json_extract(attributes, '$.\"exception.type\"'), 'Error') AS type, "
                                                   "substr(coalesce(json_extract(attributes, '$.\"exception.message\"'), span_name), 1, 300) AS message, service_name, "
                                                   f"count(*) AS n, max(start_timestamp) AS last_seen, max(trace_id) AS trace_id FROM records WHERE is_exception = 1{where} "
-                                                  "GROUP BY type, message, service_name ORDER BY last_seen DESC LIMIT 50", str(args.get("window") or "24h")))
+                                                  "GROUP BY 1, 2, 3 ORDER BY last_seen DESC LIMIT 50", str(args.get("window") or "24h")))
         if name == "get_trace":
             tid = str(args.get("trace_id") or "").lower()
             if len(tid) != 32 or any(ch not in "0123456789abcdef" for ch in tid):

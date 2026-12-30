@@ -62,7 +62,7 @@ def page_list(request: Request, theme: str = "", store: Store = Depends(get_stor
     except GatewayError:
         models = []
     return templates.TemplateResponse(request, "experiments.html", {
-        "theme": _theme(theme), "items": experiments.list_all(store, scope.project_id), "datasets": datasets.list_all(store, scope.project_id), "models": models,
+        "theme": _theme(theme), "items": experiments.list_all(store, scope.project_id), "code_runs": experiments.code_runs(store, scope.project_id), "datasets": datasets.list_all(store, scope.project_id), "models": models,
         "can_run": role_at_least(scope.role, "member"), "can_admin": role_at_least(scope.role, "admin"), "msg": (request.query_params.get("msg") or "")[:200]})
 
 
@@ -92,6 +92,14 @@ def page_compare(request: Request, a: int = 0, b: int = 0, theme: str = "", stor
         rows = [{"a": ra[i], "b": rb.get(i, {})} for i in ra]
     return templates.TemplateResponse(request, "experiment_compare.html", {
         "theme": _theme(theme), "runs": runs, "a": ea, "b": eb, "rows": rows, "sa": experiments.summary(store, a) if ea else None, "sb": experiments.summary(store, b) if eb else None})
+
+
+@router.get("/experiments/code/{trace_id}/{span_id}", response_class=HTMLResponse)
+def page_code_run(request: Request, trace_id: str, span_id: str, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    run, cases = experiments.code_run(store, scope.project_id, trace_id.lower(), span_id.lower())
+    if run is None:
+        raise HTTPException(404, "experiment not found (runs from code are listed for 90 days)")
+    return templates.TemplateResponse(request, "experiment_code.html", {"theme": _theme(theme), "r": run, "cases": cases})
 
 
 @router.get("/experiments/{eid}", response_class=HTMLResponse)

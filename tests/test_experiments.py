@@ -193,3 +193,29 @@ def test_detail_page_shows_the_real_creation_date(w):
     html = w.a.get(f"/o/acme/p/app/experiments/{eid}").text
     sub = html.split('<p class="sub">', 1)[1].split("</p>", 1)[0]  # the date line only: random ids elsewhere on the page may hold any digits
     assert "1970" not in sub and str(time.gmtime().tm_year) in sub, sub
+
+
+def test_pydantic_evals_runs_from_code_are_listed_with_their_cases(w):
+    """pydantic-evals' Dataset.evaluate() spans (as the Logfire SDK sends them) show on the Experiments page, project-scoped."""
+    from traceviewer.models import Span
+
+    now, tid = time.time_ns(), (7).to_bytes(16, "big")
+
+    def sp(n, parent, attrs, error=False):
+        return Span(trace_id=tid, span_id=n.to_bytes(8, "big"), parent_span_id=parent and parent.to_bytes(8, "big"), name="x", kind=1, start_ns=now + n,
+                    end_ns=now + n + 10**6, status=0, service_name="evals", attributes=json.dumps(attrs), resource="{}", received_at=1, semantic_kind="other", error=error)
+    case = {"task_name": "capital", "expected_output": "Berlin", "task_duration": 0.0001, "scores": json.dumps({"acc": {"value": 0.5, "reason": None}}), "labels": "{}"}
+    w.srv.store.upsert_spans(w.pid, [
+        sp(1, None, {"gen_ai.operation.name": "experiment", "task_name": "capital", "dataset_name": "capitals", "n_cases": 2, "assertion_pass_rate": 0.75}),
+        sp(2, 1, {**case, "case_name": "fr", "inputs": "France", "output": "Paris",
+                  "assertions": json.dumps({"EqualsExpected": {"value": True, "reason": None}})}),
+        sp(3, 1, {**case, "case_name": "de", "inputs": "Germany", "output": "Bonn",
+                  "assertions": json.dumps({"EqualsExpected": {"value": False, "reason": "not equal"}})}),
+        sp(4, 1, {"evaluator_name": "EqualsExpected"})])  # not a case
+    page = w.a.get("/o/acme/p/app/experiments").text
+    link = f"/o/acme/p/app/experiments/code/{tid.hex()}/{(1).to_bytes(8, 'big').hex()}"
+    assert link in page and "capitals" in page and "75%" in page
+    d = w.a.get(link)
+    assert d.status_code == 200 and d.text.count("✔ EqualsExpected") == 1 and d.text.count("✘ EqualsExpected") == 1 and "Bonn" in d.text and "not equal" in d.text and "acc 0.5" in d.text
+    assert w.b.get(link.replace("acme", "beta")).status_code == 404  # another org's project does not see it
+    assert w.a.get(link.replace(tid.hex(), "zz" * 16)).status_code == 404  # ids are checked before they reach SQL

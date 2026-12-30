@@ -49,6 +49,16 @@ def test_records_view_columns_and_values(store):
     assert t["rows"][0][1] == 2 and sum(x[2] for x in t["rows"]) == 1
 
 
+def test_logfire_column_names_read_from_attributes(store):
+    store.upsert_spans(1, [sp(5, trace=3, name="GET /x", error=True, scope_name="fastapi", resource='{"service.version": "1.2"}', attributes=json.dumps(
+        {"logfire.msg": "GET /x failed", "exception.type": "ValueError", "exception.message": "bad", "exception.stacktrace": "Traceback ...",
+         "http.request.method": "GET", "http.route": "/x", "http.response.status_code": 500}))])
+    r = q(store, "SELECT message, exception_type, exception_message, exception_stacktrace, http_method, http_route, http_response_status_code, "
+                 "otel_scope_name, service_version FROM records WHERE http_response_status_code >= 500")
+    assert r["rows"] == [["GET /x failed", "ValueError", "bad", "Traceback ...", "GET", "/x", 500, "fastapi", "1.2"]]
+    assert q(store, "SELECT message FROM records WHERE span_name = 'tool-x'")["rows"] == [["tool-x"]]  # no logfire.msg: the span name
+
+
 def test_aggregates_json_and_timestamps(store):
     r = q(store, "SELECT model, count(*), sum(cost) FROM records WHERE model IS NOT NULL GROUP BY model")
     assert r["rows"] == [["gpt-4o", 1, 0.01]]

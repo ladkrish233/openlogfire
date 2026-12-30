@@ -197,6 +197,7 @@ def alerts_page(request: Request, theme: str = "", store: Store = Depends(get_st
     """Alerts only, as in Logfire; notification channels and the delivery log are in Project settings > Delivery."""
     resp = templates.TemplateResponse(request, "alerts.html", {
         "rules": alerts.list_rules(store, scope.project_id), "metrics": alerts.METRICS, "kinds": alerts.KINDS,
+        "channels": [h for h in alerts.list_webhooks(store, scope.project_id) if h["enabled"]],
         "can_admin": role_at_least(scope.role, "admin"), "theme": _theme(theme)})
     resp.headers["Cache-Control"] = "no-store"
     return resp

@@ -20,6 +20,7 @@ import threading
 import time
 
 from . import coldstore
+from .sqlquery import RECORDS_COLUMNS, logfire_columns as _logfire_columns
 
 ALLOWED = {"records", "traces", "metrics", "logs"}
 _ONCE: dict[str, dict] = {}
@@ -308,7 +309,9 @@ SPAN_SELECT = ("lower(hex(trace_id)) AS trace_id, lower(hex(span_id)) AS span_id
                "strftime(make_timestamp(start_ns // 1000), '%Y-%m-%dT%H:%M:%S.%gZ') AS start_timestamp, "
                "strftime(make_timestamp(end_ns // 1000), '%Y-%m-%dT%H:%M:%S.%gZ') AS end_timestamp, start_ns, end_ns, (end_ns - start_ns) / 1e6 AS duration_ms, "
                "name AS span_name, service_name, scope_name, semantic_kind AS kind, operation_name, model, tokens_in, tokens_out, cost, "
-               "CAST(error AS INTEGER) AS is_exception, session_id, attributes, resource")
+               "CAST(error AS INTEGER) AS is_exception, session_id, attributes, resource, "
+               + _logfire_columns(lambda src, k, is_int: f"TRY_CAST(json_extract_string({src}, '$.\"{k}\"') AS BIGINT)" if is_int
+                                  else f"json_extract_string({src}, '$.\"{k}\"')"))
 ENV_DUCK = "coalesce(json_extract_string(resource, '$.\"deployment.environment.name\"'), json_extract_string(resource, '$.\"deployment.environment\"'))"
 
 
@@ -404,9 +407,7 @@ def _worker(job: dict) -> dict:
         parts = [f"SELECT {SPAN_SELECT} FROM sqlite_scan({_q(p)}, 'spans'){where}" for p in shards]
         if parquet:
             parts.append(f"SELECT {SPAN_SELECT} FROM read_parquet([{', '.join(_q(f) for f in parquet)}], union_by_name = true){where}")
-        empty_r = "SELECT " + ", ".join(f"NULL AS {c}" for c in ("trace_id", "span_id", "parent_span_id", "start_timestamp", "end_timestamp", "start_ns", "end_ns",
-                                                             "duration_ms", "span_name", "service_name", "scope_name", "kind", "operation_name", "model", "tokens_in",
-                                                             "tokens_out", "cost", "is_exception", "session_id", "attributes", "resource")) + " WHERE false"
+        empty_r = "SELECT " + ", ".join(f"NULL AS {c}" for c in RECORDS_COLUMNS) + " WHERE false"
         con.execute(f"CREATE VIEW records AS {' UNION ALL '.join(parts) or empty_r}")
         tconds = [f"start_ns >= {int(lo_ns)}"] if lo_ns is not None else []
         if env:

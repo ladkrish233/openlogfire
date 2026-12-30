@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}Error tracking - {{ scope.project_name }}{% endblock %}
 {% block body %}<section class="pane agentspage">
 <div class="ahead"><h1>Error tracking</h1><span class="grow"></span>
-<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire#readme" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
+<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire/blob/master/docs/reference.md#what-the-ui-shows" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
 {% if not enabled %}<div class="card issuegate"><div><h2 class="sech">Issues are off</h2><p class="muted small">Turn on Issues to group exceptions into issues you can resolve or ignore, and get told about new ones.</p>
 <ul class="gatelist"><li><b>Tracks exceptions automatically</b><span class="muted small">Never miss critical errors in your applications.</span></li><li><b>Groups related problems together</b><span class="muted small">Fingerprinting ignores ids, numbers and quoted values, so one bug is one issue.</span></li>
 <li><b>Alerts where you need them</b><span class="muted small">New issues and regressions go to your Slack, Teams, email or webhook channels on the <a href="{{ base }}/alerts{{ tq }}">Alerts</a> page.</span></li></ul></div>

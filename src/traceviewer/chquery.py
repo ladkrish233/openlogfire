@@ -13,6 +13,7 @@ import re
 import time
 
 from . import chstore
+from .sqlquery import logfire_columns
 
 ALLOWED = {"records", "traces", "metrics", "logs"}
 DENIED_PREFIXES = ("dict", "joinget", "file", "url", "s3", "remote", "hdfs", "azure", "gcs", "executable", "input", "getsetting", "getmacro",
@@ -48,6 +49,10 @@ _JD_MS = 210866760000000
 _SQLITE_MS = "(toInt64(toFloat64({x}) * 1000.0 + " + f"{_JD_MS}.0 + 0.5) - {_JD_MS})"
 
 
+_LOGFIRE_COLS = logfire_columns(lambda src, k, is_int: f"toInt64OrNull(JSONExtractRaw({src}, '{k}'))" if is_int
+                                else f"nullIf(JSONExtractString({src}, '{k}'), '')")
+
+
 def _records(project_id: int, lo_ns: int | None, env: str, db: str) -> str:
     conds = [f"project_id = {int(project_id)}"] + ([f"start_ns >= {int(lo_ns)}"] if lo_ns is not None else [])
     if env:
@@ -57,8 +62,8 @@ def _records(project_id: int, lo_ns: int | None, env: str, db: str) -> str:
             f"formatDateTime(fromUnixTimestamp64Milli({_SQLITE_MS.format(x='start_ns / 1e9')}, 'UTC'), '%Y-%m-%dT%H:%i:%S.%fZ') AS start_timestamp, "
             f"formatDateTime(fromUnixTimestamp64Milli({_SQLITE_MS.format(x='end_ns / 1e9')}, 'UTC'), '%Y-%m-%dT%H:%i:%S.%fZ') AS end_timestamp, "
             "start_ns, end_ns, (end_ns - start_ns) / 1e6 AS duration_ms, name AS span_name, service_name, scope_name, semantic_kind AS kind, "
-            "operation_name, model, tokens_in, tokens_out, cost, error AS is_exception, session_id, attributes, resource "
-            f"FROM {db}.spans FINAL WHERE {' AND '.join(conds)}")
+            "operation_name, model, tokens_in, tokens_out, cost, error AS is_exception, session_id, attributes, resource, "
+            f"{_LOGFIRE_COLS} FROM {db}.spans FINAL WHERE {' AND '.join(conds)}")
 
 
 def _env_attrs(env: str) -> str:

@@ -2,7 +2,7 @@
 {% block body %}<section class="pane agentspage promptspage">
 <div class="ahead"><h1>Prompts</h1><span class="grow"></span>
 {% if can_write %}<button type="button" class="primarybtn" data-toggle="#new-prompt"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New prompt</button>{% endif %}
-<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire#readme" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
+<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire/blob/master/docs/prompts.md" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
 {% if can_write %}<form method="post" action="{{ base }}/prompts{{ tq }}" class="card panelform" id="new-prompt" hidden><input type="hidden" name="csrf" value="{{ csrf }}">
 <h2 class="formh">New prompt</h2>
 <div class="fgrid"><label>Name<input name="name" maxlength="100" required placeholder="support-agent"></label>

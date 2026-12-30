@@ -193,3 +193,50 @@ def delete(store: Store, project_id: int, eid: int) -> bool:
         c.execute("DELETE FROM experiment_results WHERE experiment_id = ?", (eid,))
         c.execute("DELETE FROM experiments WHERE id = ? AND project_id = ?", (eid, project_id))
     return True
+
+
+# -- runs from code: pydantic-evals' Dataset.evaluate() sends each run as a span with gen_ai.operation.name = "experiment" and one
+# "case: ..." child span per case (inputs, output, expected_output, assertions/scores/labels as JSON), as Logfire lists them.
+_A = "json_extract(attributes, '$.\"{}\"')"
+CODE_RUNS_SQL = f"""SELECT trace_id, span_id, start_ns, duration_ms, message, {_A.format('task_name')} AS task, {_A.format('dataset_name')} AS dataset,
+  {_A.format('n_cases')} AS n_cases, {_A.format('assertion_pass_rate')} AS pass_rate, is_exception
+FROM records WHERE {_A.format('gen_ai.operation.name')} = 'experiment' ORDER BY start_ns DESC"""
+CODE_CASES_SQL = f"""SELECT span_id, trace_id, {_A.format('case_name')} AS name, {_A.format('inputs')} AS inputs, {_A.format('output')} AS output,
+  {_A.format('expected_output')} AS expected, {_A.format('assertions')} AS assertions, {_A.format('scores')} AS scores, {_A.format('labels')} AS labels,
+  {_A.format('task_duration')} AS task_s, is_exception, exception_message
+FROM records WHERE trace_id = '{{tid}}' AND parent_span_id = '{{sid}}' AND {_A.format('case_name')} IS NOT NULL ORDER BY start_ns"""
+CODE_WINDOW = "90d"
+
+
+def _q(store: Store, project_id: int, sql: str, limit: int) -> list[dict]:
+    from . import sqlquery
+
+    r = sqlquery.run(store, project_id, sql, CODE_WINDOW, limit, internal=True)
+    return [dict(zip(r["columns"], row)) for row in r["rows"]]
+
+
+def code_runs(store: Store, project_id: int) -> list[dict]:
+    return _q(store, project_id, CODE_RUNS_SQL, 200)
+
+
+def _results(v) -> list[dict]:
+    """pydantic-evals' {"name": {"value": ..., "reason": ...}} JSON as [{name, value, reason}]."""
+    try:
+        d = json.loads(v) if isinstance(v, str) else (v or {})
+    except ValueError:
+        return []
+    return [{"name": k, "value": x.get("value") if isinstance(x, dict) else x, "reason": x.get("reason") if isinstance(x, dict) else None}
+            for k, x in d.items()] if isinstance(d, dict) else []
+
+
+def code_run(store: Store, project_id: int, trace_id: str, span_id: str) -> tuple[dict | None, list[dict]]:
+    """(the run, its cases) or (None, []). Ids must be lowercase hex (they go into the SQL text)."""
+    if not (len(trace_id) == 32 and len(span_id) == 16 and all(c in "0123456789abcdef" for c in trace_id + span_id)):
+        return None, []
+    run = next((r for r in _q(store, project_id, CODE_RUNS_SQL.replace("ORDER BY", f"AND trace_id = '{trace_id}' AND span_id = '{span_id}' ORDER BY"), 1)), None)
+    if run is None:
+        return None, []
+    cases = _q(store, project_id, CODE_CASES_SQL.format(tid=trace_id, sid=span_id), 1000)
+    for c in cases:
+        c["assertions"], c["scores"], c["labels"] = _results(c["assertions"]), _results(c["scores"]), _results(c["labels"])
+    return run, cases

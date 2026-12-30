@@ -285,7 +285,7 @@ ERRORS_SQL = """SELECT coalesce(json_extract(attributes, '$."exception.type"'), 
   substr(coalesce(json_extract(attributes, '$."exception.message"'), json_extract(attributes, '$."error.message"'), span_name), 1, 200) AS message,
   service_name AS service, count(*) AS n, count(DISTINCT trace_id) AS traces, min(start_ns) AS first_ns, max(start_ns) AS last_ns,
   substr(max(start_ns || trace_id), 20) AS trace_id  -- the group's latest trace: start_ns has 19 digits from 2001 to 2286, so text order is time order
-FROM records WHERE is_exception = 1 GROUP BY etype, message, service_name ORDER BY last_ns DESC"""
+FROM records WHERE is_exception = 1 GROUP BY 1, 2, 3 ORDER BY last_ns DESC"""  # by position: records has its own message column
 
 
 ROOTS = "FROM records WHERE (parent_span_id IS NULL OR parent_span_id = '')"

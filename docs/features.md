@@ -118,7 +118,12 @@ a bad row cancels it and the error names the row. Imported items can be used by 
 
 ## Experiments
 
-**Experiments** (AI Evaluations) run every item of a dataset through one model of your gateway and keep each output: choose a dataset, a model, an optional
+**From code:** runs of [pydantic-evals](https://ai.pydantic.dev/evals/)' `Dataset.evaluate()` are listed with their dataset, case count and
+assertion pass rate; a run's page shows each case's inputs, expected output, output, assertions, scores and labels. pydantic-evals sends
+them through the Logfire SDK, so install `logfire pydantic-evals`, run `openlogfire init` and call `logfire.configure()` first. Runs are
+read from the spans (the last 90 days).
+
+**Through the gateway:** **Experiments** (AI Evaluations) run every item of a dataset through one model of your gateway and keep each output: choose a dataset, a model, an optional
 system prompt and a user-message template (`{{input}}` is the item's input; items that are already chat-message lists are sent as is). Each item is a gateway
 call, so it is a trace with tokens and cost and obeys the project's limits. The detail page shows progress, the exact-match rate against each item's expected output
 (case and spacing ignored), average latency and cost, and per-item results that link to their traces. **Compare** puts two runs of one dataset side by side.

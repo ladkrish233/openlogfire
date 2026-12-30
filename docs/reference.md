@@ -40,6 +40,13 @@ a volume: [docs/deploy.md](deploy.md). See [What it does not do](#what-it-does-n
 
 ### What's new
 
+- **Unreleased**: set up the Logfire way (`openlogfire init` / `auth` / `wizard`: sign in in the browser, pick or
+  create the project; the Logfire SDK's own `logfire.configure()` then sends here); `span()`, `info()`/`warn()`/
+  `error()`/`exception()`, a `LoggingHandler` and `metric_*()` in the client, and metrics sent by `configure()`;
+  tracebacks shown for every exception (they were dropped); runs of pydantic-evals' `Dataset.evaluate()` on the
+  Experiments page with per-case assertions and scores; Logfire's `records` column names in SQL (`message`,
+  `exception_type`, `exception_message`, `http_response_status_code`, ...); the Alerts page says where alerts go.
+  After upgrading, run `openlogfire rebuild-rollups` once so older model calls show their provider instead of Unknown.
 - **0.5.0**: optional ClickHouse backend for large data (`[clickhouse]` extra, `CLICKHOUSE_URL`, works with a
   `CLICKHOUSE_CLUSTER`; spans, metrics and logs are copied there and the SQL Workbench and pages query it, falling back
   to SQLite); app logs (OTLP) appear in Live with level badges; Logfire-style Metrics (landing cards, namespaces,

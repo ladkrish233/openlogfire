@@ -3,11 +3,17 @@
 {{ evalhead('experiments', base, tq) }}
 <div class="atool"><span class="grow"></span>{% if items|length > 1 %}<a class="btnlink" href="{{ base }}/experiments/compare{{ tq }}">Compare runs</a>{% endif %}</div>
 {% if msg %}<div class="note ok" role="status">{{ msg }}</div>{% endif %}
+<h2 class="subh">From code</h2>
+<div class="card tbl"><table class="grid"><thead><tr><th>Task</th><th>Dataset</th><th class="r">Cases</th><th class="r">Assertions passed</th><th class="r">Duration</th><th>Ran</th></tr></thead><tbody>
+{% for x in code_runs %}<tr><td><a href="{{ base }}/experiments/code/{{ x.trace_id }}/{{ x.span_id }}{{ tq }}">{{ x.task or x.message }}</a>{% if x.is_exception %} <span class="pill exc">failed</span>{% endif %}</td><td>{{ x.dataset or '-' }}</td>
+<td class="r">{{ x.n_cases if x.n_cases is not none else '-' }}</td><td class="r">{% if x.pass_rate is not none %}{{ '%.0f'|format(x.pass_rate * 100) }}%{% else %}-{% endif %}</td><td class="r">{{ '%.0f'|format(x.duration_ms) }} ms</td><td>{{ x.start_ns|when }}</td></tr>
+{% else %}<tr><td colspan="6" class="empty-row">Runs of <code>Dataset.evaluate()</code> from <a href="https://ai.pydantic.dev/evals/" target="_blank" rel="noopener noreferrer">pydantic-evals</a> show here. pydantic-evals sends them through the Logfire SDK: <code>pip install logfire pydantic-evals</code>, run <code>openlogfire init</code>, then <code>logfire.configure()</code> before <code>evaluate()</code>.</td></tr>{% endfor %}</tbody></table></div>
+<h2 class="subh">Through the gateway</h2>
 <div class="card tbl"><table class="grid"><thead><tr><th>Name</th><th>Dataset</th><th>Model</th><th>Status</th><th class="r">Items</th><th class="r">Match</th><th class="r">Avg latency</th><th class="r">Cost</th></tr></thead><tbody>
 {% for x in items %}<tr><td><a href="{{ base }}/experiments/{{ x.id }}{{ tq }}">{{ x.name }}</a></td><td>{{ x.dataset or '-' }}</td><td class="mono">{{ x.model }}</td>
 <td>{% if x.status == 'done' %}<span class="pill llm"><i></i>done</span>{% elif x.status == 'running' %}<span class="pill tok">running {{ x.done }}/{{ x.total }}</span>{% else %}<span class="pill exc">failed</span>{% endif %}</td>
 <td class="r">{{ x.done }}/{{ x.total }}</td><td class="r">{% if x.match_rate is not none %}{{ x.match_rate }}%{% else %}-{% endif %}</td><td class="r">{{ x.avg_ms ~ ' ms' if x.avg_ms is not none else '-' }}</td><td class="r">{{ x.cost|usd }}</td></tr>
-{% else %}<tr><td colspan="8" class="empty-row">No experiments yet. Pick a dataset and a model below to run the first one.</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<tr><td colspan="8" class="empty-row">No gateway experiments yet. Pick a dataset and a model below to run one.</td></tr>{% endfor %}</tbody></table></div>
 {% if can_run %}{% if datasets and models %}<form method="post" action="{{ base }}/experiments{{ tq }}" class="card pad fgrid"><input type="hidden" name="csrf" value="{{ csrf }}"><h2>New experiment</h2>
 <label>Name<input name="name" required maxlength="100" placeholder="gpt-4o-mini v1"></label>
 <label>Dataset<select name="dataset_id" required>{% for d in datasets %}<option value="{{ d.id }}">{{ d.name }} ({{ d.item_count }})</option>{% endfor %}</select></label>

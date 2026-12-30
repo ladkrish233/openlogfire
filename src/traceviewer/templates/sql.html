@@ -2,7 +2,7 @@
 {% block body %}<section class="pane sqlwb nbpage" data-base="{{ base }}" data-tq="{{ tq }}" data-q="{{ q }}" data-max="{{ max_rows }}" data-examples='{{ examples|tojson }}' data-windows='{{ windows|tojson }}'>
 {% if cold_until %}<p class="toastnote" role="status">Spans up to {{ cold_until }} are in cold storage (Parquet). Run <code>traceviewer cold-setup</code> once and queries here include them; until then they cover the newer days only.</p>{% endif %}
 <div class="nbhead"><h1>SQL Workbench</h1><div class="nbtabs" id="tabs" role="tablist" aria-label="Notebook tabs"></div><span class="grow"></span>
-<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire#readme" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
+<a class="docsbtn" href="https://github.com/ladkrish233/openlogfire/blob/master/docs/reference.md#what-the-ui-shows" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5C3.6 3 5.4 3 8 4.2c2.6-1.2 4.4-1.2 6-.7v8.5c-1.6-.5-3.4-.5-6 .7-2.6-1.2-4.4-1.2-6-.7zM8 4.2v8.5"/></svg>Docs</a></div>
 <div class="wb">
 <div class="wb-main">
 <div id="nb" class="nb"></div>

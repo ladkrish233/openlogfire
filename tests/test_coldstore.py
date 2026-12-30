@@ -19,7 +19,7 @@ NOW = (int(time.time()) // 86400) * 86400 * 10**9 + 12 * 3600 * 10**9  # noon to
 
 def span(t: int, n: int, start: int, **kw) -> Span:
     d = dict(trace_id=t.to_bytes(16, "big"), span_id=n.to_bytes(8, "big"), parent_span_id=None if n == 1 else (1).to_bytes(8, "big"),
-             name=f"op{n}", kind=1, start_ns=start, end_ns=start + 10**8, status=0, service_name=f"svc{t % 3}", attributes='{"k": 1}',
+             name=f"op{n}", kind=1, start_ns=start, end_ns=start + 10**8, status=0, service_name=f"svc{t % 3}", attributes='{"k": 1, "exception.type": "E%d", "http.response.status_code": %d}' % (t % 2, 200 + t % 3),
              resource="{}", error=t % 5 == 0, received_at=start // 10**6, operation_name="chat" if n == 2 else None,
              semantic_kind="llm" if n == 2 else None, content=f"messages of trace {t} span {n} " * 20)
     d.update(kw)
@@ -115,6 +115,7 @@ def test_off_without_the_switch(monkeypatch):
 
 
 QUERIES = [
+    "SELECT message, otel_scope_name, exception_type, http_response_status_code, count(*) FROM records GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4",  # Logfire's names
     "SELECT count(*) FROM records",
     "SELECT service_name, count(*) AS n FROM records GROUP BY service_name ORDER BY service_name",
     "SELECT count(*) FROM records WHERE span_name LIKE 'OP1%'",  # SQLite LIKE ignores case

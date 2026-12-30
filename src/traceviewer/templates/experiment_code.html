@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block title %}{{ r.task or r.message }} - Experiments{% endblock %}
+{% block body %}<section class="pane">
+<p><a href="{{ base }}/experiments{{ tq }}">&larr; Experiments</a></p>
+<div class="phead"><div><h1>{{ r.task or r.message }}</h1><p class="sub">{{ r.dataset or 'no dataset name' }} &middot; from code &middot; {{ r.start_ns|when }}</p></div>
+<div class="pacts"><a class="btnlink" href="{{ base }}/traces/{{ r.trace_id }}{{ tq }}">Open trace</a></div></div>
+<div class="tiles"><div class="tile"><span>Cases</span><b>{{ cases|length }}</b>{% if r.n_cases is not none and r.n_cases != cases|length %}<small class="muted">of {{ r.n_cases }}</small>{% endif %}</div>
+<div class="tile"><span>Assertions passed</span><b>{{ '%.0f'|format(r.pass_rate * 100) ~ '%' if r.pass_rate is not none else '-' }}</b></div>
+<div class="tile"><span>Duration</span><b>{{ '%.0f'|format(r.duration_ms) }} ms</b></div></div>
+<div class="card tbl"><table class="grid res"><thead><tr><th>Case</th><th>Inputs</th><th>Expected</th><th>Output</th><th>Assertions</th><th>Scores</th><th>Labels</th><th class="r">Task time</th></tr></thead><tbody>
+{% for c in cases %}<tr><td><a href="{{ base }}/traces/{{ c.trace_id }}/spans/{{ c.span_id }}{{ tq }}">{{ c.name }}</a></td>
+<td class="clip" title="{{ c.inputs }}">{{ c.inputs }}</td><td class="clip" title="{{ c.expected if c.expected is not none else '' }}">{{ c.expected if c.expected is not none else '-' }}</td>
+<td class="clip{{ ' err' if c.is_exception }}" title="{{ c.exception_message or c.output or '' }}">{{ c.exception_message if c.is_exception else c.output }}</td>
+<td>{% for a in c.assertions %}<span class="pill {{ 'llm' if a.value is true else 'exc' }}" title="{{ a.name }}{{ ': ' ~ a.reason if a.reason }}">{{ '✔' if a.value is true else '✘' }} {{ a.name }}</span> {% endfor %}</td>
+<td>{% for a in c.scores %}<span class="pill" title="{{ a.reason or '' }}">{{ a.name }} {{ a.value }}</span> {% endfor %}</td>
+<td>{% for a in c.labels %}<span class="pill" title="{{ a.reason or '' }}">{{ a.name }}: {{ a.value }}</span> {% endfor %}</td>
+<td class="r">{{ '%.1f'|format(c.task_s * 1000) ~ ' ms' if c.task_s is not none else '' }}</td></tr>
+{% else %}<tr><td colspan="8" class="empty-row">No case spans were recorded for this run.</td></tr>{% endfor %}</tbody></table></div></section>{% endblock %}

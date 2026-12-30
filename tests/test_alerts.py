@@ -208,7 +208,7 @@ def test_ui_pages_secret_once_test_button_and_csrf(srv, hook_url):
     a = srv.login("a@x.io")
     base = "/o/acme/p/app"
     page = a.get(base + "/alerts")
-    assert page.status_code == 200
+    assert page.status_code == 200 and "No notification channel yet" in page.text and "/settings/delivery" in page.text
     tok = csrf_of(page.text)
     r = a.post(base + "/webhooks", data={"csrf": tok, "name": "slack", "url": hook_url})
     assert r.status_code == 303
@@ -216,7 +216,8 @@ def test_ui_pages_secret_once_test_button_and_csrf(srv, hook_url):
     page = a.get(base + "/settings/delivery")
     assert "whsec_" in page.text and "Send test" in page.text and hook_url in page.text
     assert "whsec_" not in a.get(base + "/settings/delivery").text  # shown once
-    assert "Notification channels" not in a.get(base + "/alerts").text
+    page = a.get(base + "/alerts").text
+    assert "Notification channels" not in page and "Alerts are sent to slack." in page  # the page says where alerts go
     pid = srv.acc.project(srv.acc.org_by_slug("acme")["id"], "app")["id"]
     hid = alerts.list_webhooks(srv.store, pid)[0]["id"]
     assert a.post(base + f"/webhooks/{hid}/test", data={"csrf": "bad"}).status_code == 403

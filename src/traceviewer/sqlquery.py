@@ -8,7 +8,8 @@ rate limit. The data shows up as two views:
 
   records  one row per span: trace_id, span_id, parent_span_id, start_timestamp, end_timestamp, start_ns, end_ns, duration_ms,
            span_name, service_name, scope_name, kind, operation_name, model, tokens_in, tokens_out, cost, is_exception,
-           session_id, attributes (JSON text), resource (JSON text)
+           session_id, attributes (JSON text), resource (JSON text), and Logfire's column names read from them (message,
+           exception_type, exception_message, exception_stacktrace, http_method, http_route, http_response_status_code, ...)
   metrics  one row per exported metric data point: metric_name, unit, service_name, recorded_ns, recorded_timestamp, scalar_value,
            point_count (histograms: the mean is scalar_value), attributes (JSON text); kept 7 days
   traces   one row per trace: trace_id, root_name, service_name, session_id, user_id, start_ns, end_ns, duration_ms, span_count,
@@ -35,6 +36,34 @@ WINDOWS = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 
 RECORDS_COLUMNS = ["trace_id", "span_id", "parent_span_id", "start_timestamp", "end_timestamp", "start_ns", "end_ns", "duration_ms", "span_name",
                    "service_name", "scope_name", "kind", "operation_name", "model", "tokens_in", "tokens_out", "cost", "is_exception", "session_id",
                    "attributes", "resource"]
+# Logfire's records column names, read from the span's attributes/resource, so queries written for Logfire run here unchanged:
+# (column, JSON column, keys tried in order, is integer, fallback column)
+LOGFIRE_COLUMNS = [
+    ("message", "attributes", ("logfire.msg",), False, "name"),
+    ("exception_type", "attributes", ("exception.type",), False, None),
+    ("exception_message", "attributes", ("exception.message",), False, None),
+    ("exception_stacktrace", "attributes", ("exception.stacktrace",), False, None),
+    ("http_method", "attributes", ("http.request.method", "http.method"), False, None),
+    ("http_route", "attributes", ("http.route",), False, None),
+    ("http_response_status_code", "attributes", ("http.response.status_code", "http.status_code"), True, None),
+    ("url_full", "attributes", ("url.full", "http.url"), False, None),
+    ("otel_scope_name", None, (), False, "scope_name"),
+    ("service_version", "resource", ("service.version",), False, None),
+    ("deployment_environment", "resource", ("deployment.environment.name", "deployment.environment"), False, None),
+]
+RECORDS_COLUMNS += [c[0] for c in LOGFIRE_COLUMNS]
+
+
+def logfire_columns(extract) -> str:
+    """The LOGFIRE_COLUMNS select list for one SQL dialect; extract(json_col, key, is_int) reads one key."""
+    out = []
+    for col, src, keys, is_int, fallback in LOGFIRE_COLUMNS:
+        parts = [extract(src, k, is_int) for k in keys] + ([fallback] if fallback else [])
+        out.append((parts[0] if len(parts) == 1 else f"coalesce({', '.join(parts)})") + f" AS {col}")
+    return ", ".join(out)
+
+
+_SQLITE_COLS = logfire_columns(lambda src, k, is_int: f"json_extract({src}, '$.\"{k}\"')")
 TRACES_COLUMNS = ["trace_id", "root_name", "service_name", "session_id", "user_id", "start_ns", "end_ns", "duration_ms", "span_count", "error_count",
                   "tokens_in", "tokens_out", "cost", "is_agent"]
 EXAMPLES = [
@@ -98,7 +127,7 @@ def _views(alias: list[str], lo_ns: int | None) -> tuple[str, str]:
         f"SELECT lower(hex(trace_id)) AS trace_id, lower(hex(span_id)) AS span_id, lower(hex(parent_span_id)) AS parent_span_id, "
         f"{_TS.format(c='start_ns')} AS start_timestamp, {_TS.format(c='end_ns')} AS end_timestamp, start_ns, end_ns, (end_ns - start_ns) / 1e6 AS duration_ms, "
         f"name AS span_name, service_name, scope_name, semantic_kind AS kind, operation_name, model, tokens_in, tokens_out, cost, error AS is_exception, "
-        f"session_id, attributes, resource FROM {a}.spans{where}" for a in alias)
+        f"session_id, attributes, resource, {_SQLITE_COLS} FROM {a}.spans{where}" for a in alias)
     trs = " UNION ALL ".join(
         f"SELECT lower(hex(trace_id)) AS trace_id, root_name, service_name, session_id, user_id, start_ns, end_ns, (end_ns - start_ns) / 1e6 AS duration_ms, "
         f"span_count, error_count, tokens_in, tokens_out, cost, is_agent FROM {a}.trace_summary{_trace_where(a, lo_ns, env)}" for a in alias)

@@ -16,7 +16,7 @@ from traceviewer import chquery, chstore, sqlquery  # noqa: E402
 from traceviewer.models import Span  # noqa: E402
 from traceviewer.store import Store  # noqa: E402
 
-NOW = time.time_ns()
+NOW = time.time_ns() // 10**6 * 10**6  # whole ms: SQLite versions round half-ms edges differently
 DAY = 86_400 * 10**9
 
 
@@ -104,23 +104,30 @@ def test_workbench_on_clickhouse_gives_the_sqlite_answers(store, monkeypatch):
 
 
 def test_milliseconds_round_the_way_sqlite_rounds_them(ch, tmp_path, monkeypatch):
-    # SQLite's julian-day double rounds times near a half millisecond either way; ClickHouse must print the same text
+    # SQLite turns unixepoch seconds into ms through a julian-day double, so times near a half millisecond round either way.
+    # SQLite versions disagree at those edges (3.53 and the CI runner's older one differ by 1 ms), so ClickHouse is held to
+    # the formula itself (chquery._SQLITE_MS), not to whichever SQLite runs the test.
+    jd = chquery._JD_MS
+
+    def ts(ns, fmt):
+        ms = int(ns / 1e9 * 1000.0 + float(jd) + 0.5) - jd
+        return time.strftime(fmt, time.gmtime(ms // 1000)) + ".%03dZ" % (ms % 1000)
     base = NOW // 10**6 * 10**6
     starts = [base + i * 10**6 + o for i, o in enumerate(range(480_000, 520_001, 500))]
     exact = {time.strftime("%H:%M:%S", time.gmtime(ms // 1000)) + ".%03dZ" % (ms % 1000) for ms in ((x + 500_000) // 10**6 for x in starts)}
     s = Store(tmp_path / "ms.db")
     s.upsert_spans(1, [span(1, n + 1, x) for n, x in enumerate(starts)])
     assert chstore.wait()
-    url = os.environ["CLICKHOUSE_URL"]
-    for q in ("SELECT start_ns, start_timestamp, end_timestamp FROM records",
-              "SELECT start_ns, strftime('%H:%M:%fZ', start_ns / 1e9, 'unixepoch') AS t FROM records"):
-        monkeypatch.setenv("CLICKHOUSE_URL", url)
+    monkeypatch.setenv("CLICKHOUSE_URL", os.environ["CLICKHOUSE_URL"])
+    want = {
+        "SELECT start_ns, start_timestamp, end_timestamp FROM records":
+            [(x, ts(x, "%Y-%m-%dT%H:%M:%S"), ts(x + 10**8, "%Y-%m-%dT%H:%M:%S")) for x in starts],
+        "SELECT start_ns, strftime('%H:%M:%fZ', start_ns / 1e9, 'unixepoch') AS t FROM records": [(x, ts(x, "%H:%M:%S")) for x in starts]}
+    for q, rows in want.items():
         on = sqlquery.run(s, 1, q, "30d", 1000, internal=True)
-        monkeypatch.delenv("CLICKHOUSE_URL")
-        off = sqlquery.run(s, 1, q, "30d", 1000, internal=True)
         assert on.get("engine") == "clickhouse" and "note" not in on, on.get("note")
-        assert len(off["rows"]) == len(starts) and _norm(on["rows"]) == _norm(off["rows"]), q
-    assert {r[1][-13:] for r in off["rows"]} != exact  # the case is real: plain rounding would print other times
+        assert _norm(on["rows"]) == _norm(rows), q
+    assert {r[1][-13:] for r in want[q]} != exact  # the case is real: plain rounding would print other times
     s.close()
 
 

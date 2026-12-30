@@ -6,10 +6,12 @@
 {% else %}<h1>Authorize {{ app.name }}</h1>
 <p class="muted">{{ app.name }} wants access to one of your projects as <b>{{ user.email }}</b>:</p>
 <ul>{% for s, d in scopes %}<li>{{ d }} <code class="small">{{ s }}</code></li>{% endfor %}</ul>
-{% if not choices %}<p class="alert">You have no projects this app can use.</p>{% else %}
+{% if not choices and not creatable %}<p class="alert">You have no projects this app can use.</p>{% else %}
 <form method="post" action="/oauth/authorize"><input type="hidden" name="csrf" value="{{ csrf }}">
 {% for k in ('client_id', 'redirect_uri', 'response_type', 'scope', 'state', 'code_challenge', 'code_challenge_method') %}{% if q.get(k) %}<input type="hidden" name="{{ k }}" value="{{ q[k] }}">{% endif %}{% endfor %}
-<label>Project<select name="project">{% for p in choices %}<option value="{{ p.id }}">{{ p.label }}</option>{% endfor %}</select></label>
-<p class="muted small">You'll be sent back to <code>{{ q.redirect_uri }}</code>. The access lasts 30 days; revoke it any time under API keys.</p>
+<p><label>Project<br><select name="project">{% for p in choices %}<option value="{{ p.id }}">{{ p.label }}</option>{% endfor %}
+{% for o in creatable %}<option value="new:{{ o.id }}"{% if not choices and loop.first %} selected{% endif %}>New project in {{ o.name }}…</option>{% endfor %}</select></label></p>
+{% if creatable %}<p><label>Name, if you picked a new project<br><input name="new_name" maxlength="100" placeholder="my-app" autocomplete="off"></label></p>{% endif %}
+<p class="muted small">You'll be sent back to <code>{{ q.redirect_uri }}</code>. {% if 'project:write_otlp' in q.get('scope', '') and 'project:read' not in q.get('scope', '') %}This creates a write token for the project; revoke it any time under API keys.{% else %}The access lasts 30 days; revoke it any time under API keys.{% endif %}</p>
 <div class="row-form"><button class="primary" type="submit" name="decision" value="approve">Approve</button><button type="submit" name="decision" value="deny">Deny</button></div></form>{% endif %}{% endif %}
 </section>{% endblock %}

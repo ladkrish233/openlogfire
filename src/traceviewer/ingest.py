@@ -103,6 +103,18 @@ def _attrs(kvs) -> dict[str, Any]:
     return {kv.key: _any(kv.value) for kv in kvs}
 
 
+def _with_exception(raw) -> dict[str, Any]:
+    """Span attributes plus the last "exception" event's exception.* fields: OTel SDKs (the Logfire SDK too) record a raised
+    exception as a span event, and the trace view reads the type, message and traceback from the span."""
+    attrs = _attrs(raw.attributes)
+    for ev in reversed(raw.events):
+        if ev.name == "exception":
+            for k, v in _attrs(ev.attributes).items():
+                attrs.setdefault(k, v)
+            break
+    return attrs
+
+
 def to_spans(
     req: ExportTraceServiceRequest,
     received_at: int,
@@ -132,7 +144,7 @@ def to_spans(
                     service_name=service if isinstance(service, str) else None,
                     scope_name=ss.scope.name or None,
                     error=raw.status.code == 2,
-                    attributes=json.dumps(_attrs(raw.attributes)),
+                    attributes=json.dumps(_with_exception(raw)),
                     resource=resource_json,
                     received_at=received_at,
                 )

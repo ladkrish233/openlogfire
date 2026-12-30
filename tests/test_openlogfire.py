@@ -17,13 +17,15 @@ from openlogfire import _core
 
 
 @pytest.fixture(autouse=True)
-def clean(monkeypatch):
+def clean(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENLOGFIRE_LOCAL_VIEWER", "0")
     monkeypatch.delenv("OPENLOGFIRE_INGEST_PORT", raising=False)
     for k in ("OPENLOGFIRE_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SERVICE_NAME"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(_core, "_provider", None)
     monkeypatch.setattr(_core, "_send_content", True)
+    monkeypatch.setattr(_core, "_setup_metrics", lambda *a: None)  # the meter provider is process-global (tested in a subprocess)
+    monkeypatch.chdir(tmp_path)  # no .logfire/ credentials from the working directory
 
 
 @pytest.fixture

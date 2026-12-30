@@ -216,7 +216,7 @@ def test_llms_page_models_and_providers(srv):
     assert "<th>Provider</th>" in prov and "<th>Model</th>" not in prov and "openai" in prov
     assert "1 model" in prov and "See models" in prov and "Exceptions" in prov and "tok/s" in prov and "max " in prov
     models = a.get("/o/acme/p/app/llms", params={"tab": "models"}).text
-    assert "gpt-4o" in models and "openai" in models and "<th>Model</th>" in models
+    assert "gpt-4o" in models and "<td>OpenAI</td>" in models and "<th>Model</th>" in models
     assert "gpt-4o" not in a.get("/o/acme/p/app/llms", params={"tab": "models", "q": "nomatch"}).text  # search filters rows
     assert "gpt-4o" in a.get("/o/acme/p/app/llms", params={"tab": "models", "q": "OPENAI"}).text  # provider name matches too, any case
     assert 'class="cards"' in a.get("/o/acme/p/app/llms", params={"view": "grid"}).text

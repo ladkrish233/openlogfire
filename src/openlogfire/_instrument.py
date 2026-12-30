@@ -61,6 +61,18 @@ def _trace_config() -> Any:
     return TraceConfig(hide_inputs=hide, hide_outputs=hide)
 
 
+def _quiet_asgi(fn: Any, kw: dict) -> dict:
+    """No span per ASGI send/receive message (2-3 'http send' rows under every request), as Logfire's instrument_fastapi()
+    leaves them out; pass exclude_spans=[] to get them back. Only where this instrumentor version takes the option."""
+    import inspect
+
+    try:
+        takes = "exclude_spans" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        takes = False
+    return {"exclude_spans": ["send", "receive"], **kw} if takes else kw
+
+
 def _apply(cls: Any, kind: str, label: str, app: Any, kw: dict, oi: bool | None = None) -> Any:
     """Run one instrumentor class against our provider. Raises ImportError on a dependency conflict."""
     provider = _core._ensure_provider()
@@ -71,7 +83,7 @@ def _apply(cls: Any, kind: str, label: str, app: Any, kw: dict, oi: bool | None 
     if kind == "oi" or oi:
         kw = {"config": _trace_config(), **kw}
     if app is not None and kind == _APP:
-        return cls.instrument_app(app, tracer_provider=provider, **kw)
+        return cls.instrument_app(app, tracer_provider=provider, **_quiet_asgi(cls.instrument_app, kw))
     if label in _done:
         return None
     inst.instrument(tracer_provider=provider, **kw)
@@ -94,7 +106,7 @@ def instrument(name: str, app: Any = None, **kw: Any) -> Any:
     if kind == _MW:
         if app is None:
             raise TypeError(f"instrument_{key}(app) needs the {key.upper()} app to wrap; it returns the wrapped app")
-        return cls(app, tracer_provider=_core._ensure_provider(), **kw)
+        return cls(app, tracer_provider=_core._ensure_provider(), **_quiet_asgi(cls.__init__, kw))
     return _apply(cls, kind, key, app, kw)
 
 

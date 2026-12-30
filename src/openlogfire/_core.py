@@ -99,6 +99,30 @@ def _link_processor(ui_url: str, stream: Any = None) -> Any:
     return LinkProcessor()
 
 
+METRIC_EXPORT_MS = 15_000  # how often metrics are sent (OTEL_METRIC_EXPORT_INTERVAL overrides); also flushed at exit
+
+
+def _setup_metrics(endpoint: str, headers: dict[str, str], tracer_provider: Any) -> None:
+    """Metrics go to the same viewer, as with the Logfire SDK: instrumentors (FastAPI, httpx, ...) then record request
+    durations and openlogfire.metric_*() work. An app that already set its own MeterProvider keeps it."""
+    try:
+        from opentelemetry import metrics
+        from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+    except ImportError:
+        return
+    if type(metrics.get_meter_provider()).__name__ not in ("_ProxyMeterProvider", "NoOpMeterProvider"):
+        return
+    for name in ("opentelemetry.exporter.otlp.proto.http.metric_exporter", "opentelemetry.exporter.otlp.common.http"):  # newer SDKs log here
+        logging.getLogger(name).addFilter(_LogOnce())  # viewer down: one line, not one per export
+    interval = int(os.environ.get("OTEL_METRIC_EXPORT_INTERVAL") or METRIC_EXPORT_MS)
+    reader = PeriodicExportingMetricReader(OTLPMetricExporter(endpoint=endpoint, headers=headers or None, timeout=_EXPORT_TIMEOUT_S),
+                                           export_interval_millis=interval)
+    resource = getattr(tracer_provider, "resource", None)
+    metrics.set_meter_provider(MeterProvider(metric_readers=[reader], **({"resource": resource} if resource is not None else {})))
+
+
 def configure(endpoint: str | None = None, service_name: str | None = None, send_content: bool = True,
               local_viewer: bool = True, ui_url: str | None = None, quiet: bool = False,
               trace_links: bool = False, tracer_provider: Any = None, token: str | None = None,
@@ -125,8 +149,15 @@ def configure(endpoint: str | None = None, service_name: str | None = None, send
         from openlogfire import _viewer
 
         quiet = quiet or _flag("OPENLOGFIRE_QUIET")
-        target = resolve_endpoint(endpoint)
+        creds = None
+        if not (endpoint or os.environ.get("OPENLOGFIRE_ENDPOINT") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")):
+            from openlogfire._setup import load_creds
+            creds = load_creds()  # saved by `openlogfire init` (Logfire's file, so logfire.configure() reads it too)
+        target = resolve_endpoint(creds["logfire_api_url"] if creds else endpoint)
         token = token or os.environ.get("OPENLOGFIRE_TOKEN") or None
+        if creds and str(creds.get("token", "")).startswith("olf_w_"):  # a server project: its token, and its page as the link
+            token = token or creds["token"]
+            ui_url = ui_url or creds.get("project_url")
         project = project or os.environ.get("OPENLOGFIRE_PROJECT") or None
         headers = {**({"Authorization": f"Bearer {token}"} if token else {}),
                    **({"X-OpenLogfire-Project": project} if project else {})}
@@ -159,6 +190,7 @@ def configure(endpoint: str | None = None, service_name: str | None = None, send
         provider.add_span_processor(BatchSpanProcessor(_exporter(target, headers) if headers else _exporter(target), export_timeout_millis=_EXPORT_TIMEOUT_S * 1000))
         if set_global:
             trace.set_tracer_provider(provider)
+        _setup_metrics(target[: -len("/v1/traces")] + "/v1/metrics", headers, provider)
         _provider, _send_content = provider, send_content
         if ui and not quiet:
             _say(f"openlogfire viewer URL: {ui}")

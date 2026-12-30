@@ -187,17 +187,19 @@ def _attrs_of(s) -> dict:
     return attrs if isinstance(attrs, dict) else {}
 
 
+PROVIDER_KEYS = ("gen_ai.provider.name", "gen_ai.system", "llm.provider", "llm.system")  # OTel GenAI (new, old), OpenInference
+
+
 def model_contribution(s) -> tuple[tuple, tuple] | None:
     """((hour, model, provider), (calls, errors, dur_ms, max_ms, tokens_in, tokens_out, cost)) of an LLM span
-    that carries a model — the exact twin of the LLMs page's MODELS_SQL (provider is the span's own
-    gen_ai.system, else 'unknown'). dur_ms/max_ms stay 0 when the span has no usable timestamps (the page's
+    that carries a model — the exact twin of the LLMs page's MODELS_SQL (provider is the first of PROVIDER_KEYS
+    the span has, else 'unknown'). dur_ms/max_ms stay 0 when the span has no usable timestamps (the page's
     avg/max ignore those); max_ms is a monotonic high-water, so a re-sent span that got faster keeps the old
     peak until ``rebuild`` runs."""
     if s.semantic_kind != "llm" or s.model is None:
         return None
-    provider = _attrs_of(s).get("gen_ai.system")
-    if not (isinstance(provider, str) and provider):
-        provider = "unknown"
+    attrs = _attrs_of(s)
+    provider = next((v for k in PROVIDER_KEYS if isinstance(v := attrs.get(k), str) and v), "unknown")
     d = (s.end_ns - s.start_ns) / 1e6 if (s.start_ns is not None and s.end_ns is not None and s.end_ns >= s.start_ns) else None
     return (hour_of(s.start_ns, s.received_at), s.model, provider), (1, 1 if s.error else 0, d or 0.0, d or 0.0,
                                                   s.tokens_in or 0, s.tokens_out or 0, s.cost or 0.0)

@@ -97,7 +97,8 @@ def info(store: Store, project_id: int, name: str, window: str, latest: dict | N
     tools = _rows(store, project_id, f"""SELECT coalesce(json_extract(attributes, '$."gen_ai.tool.name"'), replace(span_name, 'execute_tool ', '')) AS tool,
   count(*) AS calls, sum(is_exception) AS errors, round(avg(duration_ms), 1) AS avg_ms FROM records WHERE kind = 'tool' AND trace_id IN ({traces})
   GROUP BY tool ORDER BY calls DESC""", window)
-    models = _rows(store, project_id, f"""SELECT model, coalesce(json_extract(attributes, '$."gen_ai.system"'), 'unknown') AS provider, count(*) AS calls,
+    models = _rows(store, project_id, f"""SELECT model, coalesce(json_extract(attributes, '$."gen_ai.provider.name"'), json_extract(attributes, '$."gen_ai.system"'),
+  json_extract(attributes, '$."llm.provider"'), json_extract(attributes, '$."llm.system"'), 'unknown') AS provider, count(*) AS calls,
   sum(tokens_in) AS tokens_in, sum(tokens_out) AS tokens_out, sum(cost) AS cost FROM records WHERE kind = 'llm' AND trace_id IN ({traces})
   GROUP BY model, provider ORDER BY calls DESC""", window)
     meta = _rows(store, project_id, f"SELECT scope_name, service_name FROM records WHERE kind = 'agent' AND {name_match(name)} LIMIT 1", window)

@@ -19,11 +19,21 @@ router = APIRouter()
 
 ENV = "OTEL_EXPORTER_OTLP_ENDPOINT={endpoint}{headers}"
 PY_LOGFIRE = 'pip install logfire\n\nimport logfire\nlogfire.configure(send_to_logfire=False, service_name="my-app")  # sends to OTEL_EXPORTER_OTLP_ENDPOINT\n'
+# Logfire's "Send your first trace", step for step: install, connect the project ({init}), configure, a span with a log in it
+PY_OLF = ('pip install "openlogfire[fastapi,openai]"   # extras: the libraries you instrument\n{init}\n\n'
+          "import logging\nimport openlogfire\n\nopenlogfire.configure()\n"
+          "openlogfire.instrument_fastapi(app)   # every request (or instrument_flask, instrument_django, ...)\n"
+          "openlogfire.instrument_openai()       # every model call: messages, tokens, cost\n"
+          "logging.basicConfig(level=logging.INFO, handlers=[openlogfire.LoggingHandler()])   # your logs\n\n"
+          "with openlogfire.span('greeting'):\n    openlogfire.info('Hello, {{name}}!', name='world')")
+PY_SDK = ("pip install logfire openlogfire\nopenlogfire init{init_url}   # saves .logfire/logfire_credentials.json, which logfire.configure() reads\n\n"
+          "import logfire\n\nlogfire.configure()\nlogfire.instrument_fastapi(app)\n\n"
+          "with logfire.span('greeting'):\n    logfire.info('Hello, {{name}}!', name='world')")
 # (key, title, blurb, code). {endpoint} and {headers} are filled in per project.
 GUIDES = {
     "Languages": [
-        ("python", "Python", "The Logfire SDK, pointed here with the standard OpenTelemetry variables.", PY_LOGFIRE + "\n# environment\n" + ENV),
-        ("python-olf", "Python (openlogfire client)", "No account, no token locally: starts the viewer for you.", "pip install openlogfire\n\nimport openlogfire\nopenlogfire.configure()"),
+        ("python-olf", "Python", "The openlogfire client: Logfire's API (span, info, instrument_*), and it starts the viewer on your machine.", PY_OLF),
+        ("python", "Python (Logfire SDK)", "Keep the Logfire SDK: `openlogfire init` connects the folder and logfire.configure() sends here.", PY_SDK),
         ("typescript", "TypeScript / Node.js", "OpenTelemetry Node SDK with the OTLP/HTTP exporter.",
          "npm i @opentelemetry/sdk-node @opentelemetry/auto-instrumentations-node @opentelemetry/exporter-trace-otlp-proto\n\n"
          "import { NodeSDK } from '@opentelemetry/sdk-node';\nimport { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';\n"
@@ -72,6 +82,9 @@ LINKS = {"kubernetes": "/fleet?tab=policies", "docker": "/infrastructure", "serv
 def _fill(code: str, endpoint: str, ui: str, local: bool) -> str:
     headers = "" if local else '\nOTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<write token>"'
     ch = "" if local else '\n    headers:\n      authorization: "Bearer ${env:OPENLOGFIRE_TOKEN}"'
+    init = ("# on this machine there is nothing to connect: configure() starts the viewer" if local else
+            f"openlogfire init --url {ui}   # sign in, pick the project; saves its token in .logfire/ (like logfire-cli init)")
+    code = code.replace("{init_url}", "" if local else f" --url {ui}").replace("{init}", init)
     return code.replace("{endpoint}", endpoint).replace("{headers}", headers).replace("{ui}", ui).replace("{collector_headers}", ch).replace("{{", "{").replace("}}", "}")
 
 

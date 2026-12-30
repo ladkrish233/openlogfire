@@ -28,36 +28,52 @@ It takes data from anything OpenTelemetry-instrumented, including the Logfire SD
 
 ## Quickstart
 
+The same steps as Logfire's "send your first trace", with nothing to sign up for:
+
 ```sh
-pip install openlogfire
+pip install "openlogfire[fastapi,openai]"    # the extras are the libraries you instrument, as with logfire[...]
 ```
 
 ```python
+import logging
 import openlogfire
-openlogfire.configure()                 # like logfire.configure()
-openlogfire.instrument_pydantic_ai()    # or instrument_fastapi(app), instrument_openai(), instrument_all() ...
+
+openlogfire.configure()                      # like logfire.configure(); starts the viewer on your machine
+openlogfire.instrument_fastapi(app)          # every request (also flask, django, httpx, sqlalchemy, ...)
+openlogfire.instrument_openai()              # every model call, with messages, tokens and cost
+logging.basicConfig(level=logging.INFO, handlers=[openlogfire.LoggingHandler()])   # your logs
+
+with openlogfire.span("greeting"):
+    openlogfire.info("Hello, {name}!", name="world")
 ```
 
-Run your app. It prints a link; open it to see your traces:
+Run your app. It prints a link; open it to see your traces, logs and metrics:
 
 ```
 openlogfire viewer URL: http://127.0.0.1:8765
 ```
 
-The viewer starts in the background on first use and keeps your history. Already using OpenTelemetry? Point your exporter at it:
+`span`, `info`/`warn`/`error`/`exception`, `metric_counter`/`metric_histogram` and `instrument_*` work as in the Logfire SDK.
 
-```sh
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-```
+**Already using the Logfire SDK?** Keep it. Run `openlogfire init` in your app's folder; it saves the project's
+credentials in `.logfire/` the way `logfire-cli init` does, so plain `logfire.configure()` sends here.
+
+**Already using OpenTelemetry?** Point your exporter at it: `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`.
 
 ## Optional: a shared viewer for your team
 
 ```sh
-docker run -p 127.0.0.1:8080:8080 -p 127.0.0.1:4318:4318 -v openlogfire-data:/data ghcr.io/ladkrish233/openlogfire:latest
+docker run -p 127.0.0.1:8080:8080 -p 127.0.0.1:4318:4318 -v openlogfire-data:/data ghcr.io/ladkrish233/openlogfire
 ```
 
 Or `docker compose up` from a checkout. There is no login until you set `OPENLOGFIRE_AUTH=1`, which adds sign-in,
-organizations and API keys; do that before opening it to a network ([deploy guide](docs/deploy.md)).
+organizations and API keys; do that before opening it to a network ([deploy guide](docs/deploy.md)). Then, in each app's
+folder, as with Logfire:
+
+```sh
+openlogfire init --url https://logs.example.com     # sign in in the browser, pick or create the project
+openlogfire wizard https://logs.example.com         # the same, then Claude Code or Codex adds the tracing for you
+```
 
 | Services | Agent metrics |
 |---|---|
@@ -65,9 +81,8 @@ organizations and API keys; do that before opening it to a network ([deploy guid
 
 ## What it does not do
 
-- Runs on one machine (about 7,000 spans per second); no clustering or failover.
 - No hosted AI: AI features use a model you add yourself.
-- Windows is not tested yet.
+- One process by default (about 7,000 spans per second); for more, add the optional ClickHouse tier ([docs](docs/clickhouse.md)).
 
 ## Learn more
 

@@ -248,6 +248,8 @@ def redeem(acc: Accounts, form: dict) -> dict:
         raise SecurityError("invalid_grant")
     scopes = row["scope"].split()
     kind = "read" if "project:read" in scopes else "write"
-    _, token = acc.create_token(row["project_id"], kind, f"oauth: {app['name']}", int(time.time()) + OAUTH_TOKEN_DAYS * 86400)
+    # a write token is what an app sends telemetry with (`openlogfire init` saves it for the SDK), so like Logfire's it does not
+    # expire unless the organization's key policy says so; read access (MCP clients) lasts OAUTH_TOKEN_DAYS
+    _, token = acc.create_token(row["project_id"], kind, f"oauth: {app['name']}", None if kind == "write" else int(time.time()) + OAUTH_TOKEN_DAYS * 86400)
     tok = acc._one("SELECT expires_at FROM tokens WHERE token_hash = ?", (sha256(token),))
-    return {"access_token": token, "token_type": "Bearer", "expires_in": max(0, int(tok[0] - time.time())), "scope": " ".join(scopes)}
+    return {"access_token": token, "token_type": "Bearer", **({"expires_in": max(0, int(tok[0] - time.time()))} if tok[0] else {}), "scope": " ".join(scopes)}

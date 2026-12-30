@@ -13,7 +13,7 @@ from . import security_ext as sx
 from .project_settings import panel_hosts
 from .admin import FLASH_COOKIE, _go, _page, _server_only, pop_flash
 from .auth import OrgCtx, current_user, need, read_form, resolve_org
-from .tenancy import role_at_least
+from .tenancy import Conflict, role_at_least
 
 router = APIRouter()
 TABS = ("keys", "mcp", "hosts", "trust", "oauth")
@@ -159,9 +159,17 @@ async def oauth_register(request: Request):
                          "grant_types": ["authorization_code"], "response_types": ["code"], "token_endpoint_auth_method": "none"}, status_code=201)
 
 
+def _orgs_for(a, user, app: dict) -> list:
+    return [o for o in a.accounts.orgs_for_user(user["id"]) if not app["org_id"] or o["id"] == app["org_id"]]
+
+
 def _projects_for(a, user, app: dict) -> list[dict]:
-    orgs = [o for o in a.accounts.orgs_for_user(user["id"]) if not app["org_id"] or o["id"] == app["org_id"]]
-    return [{"id": p["id"], "label": f"{o['name']} / {p['name']}", "org_id": o["id"]} for o in orgs for p in a.accounts.projects(o["id"])]
+    return [{"id": p["id"], "label": f"{o['name']} / {p['name']}", "org_id": o["id"]} for o in _orgs_for(a, user, app) for p in a.accounts.projects(o["id"])]
+
+
+def _creatable(a, user, app: dict) -> list[dict]:
+    """Organizations where this user may add a project (admins), offered as "New project in ..." like `logfire init`."""
+    return [{"id": o["id"], "name": o["name"]} for o in _orgs_for(a, user, app) if role_at_least(a.accounts.role_of(user["id"], o["id"]), "admin")]
 
 
 @router.get("/oauth/authorize", response_class=HTMLResponse)
@@ -175,8 +183,9 @@ def oauth_authorize(request: Request):
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login?next=" + quote(str(request.url.path) + "?" + str(request.url.query), safe=""), 303)
+    request.state.form_targets = [q["redirect_uri"]]  # checked against the app's registered URIs above
     return _page(request, "oauth_consent.html", {"title": "Authorize", "app": app, "scopes": [(s, sx.SCOPES[s]) for s in scopes], "q": q,
-                                                 "choices": _projects_for(a, user, app), "user": user, "error": None})
+                                                 "choices": _projects_for(a, user, app), "creatable": _creatable(a, user, app), "user": user, "error": None})
 
 
 @router.post("/oauth/authorize")
@@ -194,7 +203,17 @@ async def oauth_approve(request: Request):
     state = {"state": d["state"]} if d.get("state") else {}
     if d.get("decision") != "approve":
         return RedirectResponse(d["redirect_uri"] + sep + urlencode({"error": "access_denied", **state}), 303)
-    proj = next((p for p in _projects_for(a, user, app) if str(p["id"]) == d.get("project")), None)
+    pick = str(d.get("project") or "")
+    if pick.startswith("new:"):
+        org = next((o for o in _creatable(a, user, app) if str(o["id"]) == pick[4:]), None)
+        if org is None:
+            raise HTTPException(403, "only an organization admin can add a project there")
+        try:
+            p = a.accounts.create_project(org["id"], str(d.get("new_name") or ""))
+        except Conflict as e:
+            raise HTTPException(409, str(e)) from None
+        pick = str(p["id"])
+    proj = next((p for p in _projects_for(a, user, app) if str(p["id"]) == pick), None)
     if proj is None:
         raise HTTPException(400, "pick one of your projects")
     if "project:write_otlp" in scopes and not role_at_least(a.accounts.role_of(user["id"], proj["org_id"]), "member"):

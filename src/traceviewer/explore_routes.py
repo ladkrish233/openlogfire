@@ -89,12 +89,16 @@ AGENTS_SQL = """SELECT a.agent AS agent, count(*) AS runs, sum(t.error_count > 0
   sum(t.tokens_out) AS tokens_out, round(avg(t.duration_ms), 1) AS avg_ms, max(t.start_ns) AS last_ns, l.provider AS provider, max(l.model) AS model
 FROM (SELECT trace_id, coalesce(json_extract(attributes, '$."gen_ai.agent.name"'), replace(span_name, 'invoke_agent ', '')) AS agent
       FROM records WHERE kind = 'agent' GROUP BY trace_id) a JOIN traces t ON t.trace_id = a.trace_id
-LEFT JOIN (SELECT trace_id, max(json_extract(attributes, '$."gen_ai.system"')) AS provider, max(model) AS model FROM records WHERE kind = 'llm' GROUP BY trace_id) l
+LEFT JOIN (SELECT trace_id, coalesce(max(json_extract(attributes, '$."gen_ai.provider.name"')), max(json_extract(attributes, '$."gen_ai.system"')),
+             max(json_extract(attributes, '$."llm.provider"')), max(json_extract(attributes, '$."llm.system"'))) AS provider, max(model) AS model
+           FROM records WHERE kind = 'llm' GROUP BY trace_id) l
   ON l.trace_id = a.trace_id
 GROUP BY a.agent, l.provider"""
 AGENT_USAGE_SQL = """SELECT coalesce(json_extract(attributes, '$."gen_ai.agent.name"'), replace(span_name, 'invoke_agent ', '')) AS agent,
   cast(start_ns / {bsec}000000000 AS INTEGER) AS b, count(*) AS n FROM records WHERE kind = 'agent' GROUP BY agent, b ORDER BY b"""
-MODELS_SQL = """SELECT model, coalesce(json_extract(attributes, '$."gen_ai.system"'), 'unknown') AS provider, count(*) AS calls, sum(is_exception) AS errors,
+# the provider as each convention names it: OTel GenAI (new, then old name), then OpenInference (instrument_openai() and friends)
+MODELS_SQL = """SELECT model, coalesce(json_extract(attributes, '$."gen_ai.provider.name"'), json_extract(attributes, '$."gen_ai.system"'),
+  json_extract(attributes, '$."llm.provider"'), json_extract(attributes, '$."llm.system"'), 'unknown') AS provider, count(*) AS calls, sum(is_exception) AS errors,
   round(avg(duration_ms), 1) AS avg_ms, round(max(duration_ms), 1) AS max_ms, sum(duration_ms) AS dur_ms, sum(tokens_in) AS tokens_in, sum(tokens_out) AS tokens_out, sum(cost) AS cost
 FROM records WHERE model IS NOT NULL AND kind = 'llm' GROUP BY model, provider"""
 _SORTS = {"runs": "runs", "cost": "cost", "recent": "last_ns", "name": "agent"}
@@ -521,6 +525,7 @@ def llms_page(request: Request, theme: str = "", window: str = "24h", tab: str =
         r["avg_s"], r["max_s"] = _secs(r["avg_ms"]), _secs(r["max_ms"])
         r["speed"] = _speed(r["tokens_out"], r["dur_ms"])
         r["in_k"], r["out_k"] = _short(r["tokens_in"]), _short(r["tokens_out"])
+        r["label"] = PROVIDER_NAMES.get(str(r["provider"]).lower(), str(r["provider"]).capitalize())  # OpenAI, not Openai
     return templates.TemplateResponse(request, "llms.html", {
         "theme": _theme(theme), "models": models, "providers": sorted(providers.values(), key=lambda p: -p["calls"]), "tab": "models" if tab == "models" else "providers",
         "window": window, "window_labels": WINDOW_LABELS, "q": q, "view": "grid" if view == "grid" else "table"})

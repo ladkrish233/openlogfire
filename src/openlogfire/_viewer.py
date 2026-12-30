@@ -74,6 +74,8 @@ def port_open(host: str, port: int) -> bool:
 
 def _bindable(port: int) -> bool:
     with socket.socket() as s:
+        if not is_windows():  # as uvicorn binds: old connections in TIME_WAIT must not make a free port look taken
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("127.0.0.1", port))
             return True
@@ -222,7 +224,8 @@ def stop_viewer() -> str:
         return "not-running"
     os.kill(pid, signal.SIGTERM)  # on Windows os.kill terminates the process
     deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and healthz_pid(state["ui_port"]) is not None:
+    # until the ports are free too, so a viewer started right after gets the same address (bookmarks keep working)
+    while time.monotonic() < deadline and (healthz_pid(state["ui_port"]) is not None or not _bindable(state["ui_port"])):
         time.sleep(0.1)
     clear_state()
     return "stopped"

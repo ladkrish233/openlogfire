@@ -129,7 +129,7 @@ def test_docker_context_still_installs_the_dist():
 
 def test_names_use_openlogfire():
     assert "ghcr.io/ladkrish233/openlogfire" in _read("docker-compose.yml")
-    assert "pip install openlogfire" in _read("README.md")
+    assert "pip install \"openlogfire[" in _read("README.md")
     assert "Not affiliated with Pydantic or Logfire." in _read("README.md")
 
 

@@ -338,6 +338,20 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
     router.add_api_route("/v1/variable-updates", _sdk_variable_updates, methods=["GET"])
     router.add_api_route("/v1/variables/", _sdk_variables, methods=["GET"])
     router.add_api_route("/v1/variables", _sdk_variables, methods=["GET"])
+    def _project_info(project_id: int, base: str) -> dict:
+        p = auth.accounts.project_by_id(project_id)
+        o = auth.accounts.org_by_id(p["org_id"])
+        return {"project_name": p["name"], "project_url": f"{base}/o/{o['slug']}/p/{p['slug']}/"}
+
+    async def _sdk_info(request: Request) -> Response:
+        """The Logfire SDK checks its token here at startup and prints the project link (Logfire's GET /v1/info)."""
+        project_id, err = await _sdk_reader(request)
+        if err is not None:
+            return err
+        base = auth.config.public_url or str(request.base_url).rstrip("/")
+        return JSONResponse(await run_in_threadpool(_project_info, project_id, base))
+
+    router.add_api_route("/v1/info", _sdk_info, methods=["GET"])
     async def _logs(request: Request) -> Response:
         return await _accept_and_drop(request, "logs")
 

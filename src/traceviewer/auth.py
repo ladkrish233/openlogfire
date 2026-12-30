@@ -169,8 +169,11 @@ class Auth:
 
 
 def bearer(headers) -> str | None:
-    h = headers.get("authorization", "")
-    return h[7:].strip() if h[:7].lower() == "bearer " else None
+    """`Bearer <token>`, or a bare openlogfire token: the Logfire SDK sends its token without the scheme."""
+    h = headers.get("authorization", "").strip()
+    if h[:7].lower() == "bearer ":
+        return h[7:].strip()
+    return h if token_kind(h) else None
 
 
 def get_auth(request: Request) -> Auth:

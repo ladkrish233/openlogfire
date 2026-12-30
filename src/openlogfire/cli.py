@@ -1,4 +1,4 @@
-"""`openlogfire serve | status | stop | open`."""
+"""`openlogfire auth | init | wizard | serve | status | stop | open` and the server-side admin commands."""
 
 from __future__ import annotations
 
@@ -40,6 +40,14 @@ def _tenancy(cmd: str, args) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="openlogfire")
     sub = p.add_subparsers(dest="command", required=True)
+    au = sub.add_parser("auth", help="choose the viewer to send to (a server address, or none for the one on this machine)")
+    au.add_argument("url", nargs="?", help="e.g. https://logs.example.com")
+    it = sub.add_parser("init", help="connect this directory to a project: sign in, pick or create it, save its write token in .logfire/")
+    wz = sub.add_parser("wizard", help="auth + init, then hand the code changes to Claude Code or Codex")
+    wz.add_argument("url", nargs="?", help="viewer address (default: the one `auth` saved, else this machine)")
+    for x in (it, wz):
+        x.add_argument("--data-dir", default=".logfire", help="where to save the credentials (default: .logfire, as Logfire)")
+    it.add_argument("--url", help="viewer address (default: the one `auth` saved, else this machine)")
     sv = sub.add_parser("serve", help="run the viewer in the foreground (like `traceviewer serve`)")
     sv.add_argument("--auth", action="store_true", help="server mode: login, organizations, projects, tokens (= OPENLOGFIRE_AUTH=1)")
     ad = sub.add_parser("admin", help="server mode accounts").add_subparsers(dest="sub", required=True)
@@ -68,6 +76,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("open", help="open the background viewer in a browser")
     args = p.parse_args(argv)
     cmd = args.command
+    if cmd in ("auth", "init", "wizard"):
+        from pathlib import Path
+
+        from openlogfire import _setup
+        try:
+            if cmd == "auth":
+                _setup.auth(args.url)
+                return 0
+            if cmd == "init":
+                _setup.init(args.url, Path(args.data_dir))
+                return 0
+            return _setup.wizard(args.url, Path(args.data_dir))
+        except _setup.SetupError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            return 130
     if cmd in ("admin", "project", "token"):
         return _tenancy(cmd, args)
 

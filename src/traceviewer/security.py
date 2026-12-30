@@ -20,6 +20,13 @@ def _frame_src(request) -> str:
     return ("; frame-src 'self' " + " ".join(hosts)) if hosts else ""
 
 
+def _form_action(request, csp: str) -> str:
+    """The OAuth consent form redirects to the app's registered redirect URI after the post, and browsers hold that redirect
+    to form-action too; the page names that one checked URI (request.state.form_targets) and nothing else."""
+    extra = [u for u in getattr(request.state, "form_targets", None) or [] if u.startswith(("https://", "http://")) and not any(c in u for c in " ;,'\"")]
+    return csp.replace("form-action 'self'", "form-action 'self' " + " ".join(extra)) if extra else csp
+
+
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "base-uri 'none'; object-src 'none'; form-action 'self'")
 
@@ -71,6 +78,6 @@ def install(app: FastAPI, config: Config, browser: bool = True) -> None:
             elif existing.startswith("frame-ancestors"):  # the embed route decides who may frame it
                 h["Content-Security-Policy"] = existing.rstrip("; ") + "; " + CSP
             elif not existing:
-                h["Content-Security-Policy"] = "frame-ancestors 'none'; " + CSP + _frame_src(request)
+                h["Content-Security-Policy"] = "frame-ancestors 'none'; " + _form_action(request, CSP) + _frame_src(request)
                 h["X-Frame-Options"] = "DENY"
         return resp

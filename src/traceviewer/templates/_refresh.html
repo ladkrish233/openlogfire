@@ -1,1 +1,1 @@
-<a class="iconbtn refreshbtn" href="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" title="Refresh" aria-label="Refresh"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4M13.5 2.5v3h-3"/></svg></a>
+<a class="iconbtn refreshbtn" href="{{ request.url.path|urlencode }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" title="Refresh" aria-label="Refresh"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4M13.5 2.5v3h-3"/></svg></a>

@@ -132,6 +132,12 @@ def to_spans(
                 if len(raw.trace_id) != 16 or len(raw.span_id) != 8:
                     rejected += 1
                     continue
+                attrs = _with_exception(raw)
+                if attrs.get("logfire.span_type") == "pending_span":
+                    # the Logfire SDK's "still running" copy of a span; the real span follows and would show twice.
+                    # shortcut: dropped, so a span appears when it ends (its finished children show before); keep them to
+                    # show running spans, replacing them when the real one arrives
+                    continue
                 span = Span(
                     trace_id=raw.trace_id,
                     span_id=raw.span_id,
@@ -144,7 +150,7 @@ def to_spans(
                     service_name=service if isinstance(service, str) else None,
                     scope_name=ss.scope.name or None,
                     error=raw.status.code == 2,
-                    attributes=json.dumps(_with_exception(raw)),
+                    attributes=json.dumps(attrs),
                     resource=resource_json,
                     received_at=received_at,
                 )

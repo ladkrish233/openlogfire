@@ -61,8 +61,11 @@ def log(level: str, msg_template: str, attributes: dict[str, Any] | None = None,
         s = _tracer().start_span(msg, attributes=attrs)
         if exc_info:
             exc = exc_info if isinstance(exc_info, BaseException) else sys.exc_info()[1]
-            if exc is not None:
+            if exc is not None:  # a failed span, so Error tracking and is_exception count it, as with the Logfire SDK
+                from opentelemetry.trace import Status, StatusCode
+
                 s.record_exception(exc)
+                s.set_status(Status(StatusCode.ERROR, f"{type(exc).__name__}: {exc}"))
         s.end(end_time=getattr(s, "start_time", None))
     except Exception:  # telemetry must never take the app down
         _core.log.debug("openlogfire.log failed", exc_info=True)

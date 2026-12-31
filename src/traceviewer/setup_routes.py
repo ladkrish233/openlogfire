@@ -70,7 +70,10 @@ GUIDES = {
          "exporters:\n  otlphttp/openlogfire:\n    endpoint: {endpoint}{collector_headers}\n\nservice:\n  pipelines:\n    traces:  {{ receivers: [otlp], exporters: [otlphttp/openlogfire] }}\n"
          "    metrics: {{ receivers: [otlp], exporters: [otlphttp/openlogfire] }}\n    logs:    {{ receivers: [otlp], exporters: [otlphttp/openlogfire] }}"),
         ("kubernetes", "Kubernetes and hosts", "Fleet management builds and serves a Collector config for hosts or clusters.", "Fleet management > Policies > Add host / Add Kubernetes cluster > Publish\n\notelcol-contrib --config <the policy's private link>"),
-        ("docker", "Docker", "Containers, health and logs from the Docker socket (read-only).", "docker run ... -v /var/run/docker.sock:/var/run/docker.sock:ro ...  # then open Docker in the sidebar"),
+        ("docker", "Docker", "Containers, health and logs from the Docker socket (read-only).", "# run the viewer in Docker with the socket (Linux); then open Docker in the sidebar\n"
+         "docker run -d --name openlogfire -p 127.0.0.1:8765:8080 -p 127.0.0.1:4318:4318 -v openlogfire-data:/data "
+         "-v /var/run/docker.sock:/var/run/docker.sock:ro --group-add $(stat -c %g /var/run/docker.sock) krishna26l/openlogfire\n"
+         "# Docker Desktop (Windows, Mac): the same command with --group-add 0"),
         ("services", "Databases, queues, proxies", "25 integrations with prebuilt dashboards and alerts.", "Integrations > pick one > Set up"),
         ("browser", "Browser (Frontend)", "Web Vitals, errors and session replays.", "Frontend > Add app > copy the script tag"),
     ],

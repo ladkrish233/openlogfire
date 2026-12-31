@@ -137,6 +137,8 @@ def test_span_logs_and_exceptions_look_like_the_logfire_sdks(mem):
     assert all(s.attributes["logfire.span_type"] == "log" and s.parent.span_id == parent.context.span_id and s.end_time == s.start_time
                for s in (hello, missing, failed))
     assert failed.events[0].name == "exception" and failed.events[0].attributes["exception.type"] == "ZeroDivisionError"
+    from opentelemetry.trace import StatusCode
+    assert failed.status.status_code == StatusCode.ERROR and hello.status.status_code != StatusCode.ERROR  # counted in Error tracking
 
 
 def test_logging_handler_sends_records_with_their_level(mem):
@@ -155,6 +157,7 @@ def test_logging_handler_sends_records_with_their_level(mem):
     warn = spans["user 9 not found in {braces}"]
     assert warn.attributes["logfire.level_num"] == 13 and warn.attributes["logger.name"] == "shop.test"
     assert spans["lookup failed"].attributes["logfire.level_num"] == 17 and spans["lookup failed"].events[0].attributes["exception.type"] == "KeyError"
+    assert spans["lookup failed"].status.status_code.name == "ERROR" and warn.status.status_code.name != "ERROR"
 
 
 def test_exception_events_reach_the_trace_view():
@@ -168,6 +171,19 @@ def test_exception_events_reach_the_trace_view():
     spans, _ = ingest.to_spans(req, 0)
     attrs = json.loads(spans[0].attributes)
     assert attrs["exception.type"] == "ZeroDivisionError" and attrs["exception.stacktrace"] == "Traceback ..."
+
+
+def test_logfire_sdk_pending_spans_are_not_stored_twice():
+    """The Logfire SDK sends a "pending_span" copy when a span starts; only the real span is kept."""
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+    req = ExportTraceServiceRequest()
+    ss = req.resource_spans.add().scope_spans.add()
+    real = ss.spans.add(trace_id=b"\1" * 16, span_id=b"\2" * 8, name="handle {q}")
+    real.attributes.add(key="logfire.span_type").value.string_value = "span"
+    pending = ss.spans.add(trace_id=b"\1" * 16, span_id=b"\3" * 8, parent_span_id=b"\2" * 8, name="handle {q}")
+    pending.attributes.add(key="logfire.span_type").value.string_value = "pending_span"
+    spans, rejected = ingest.to_spans(req, 0)
+    assert [s.span_id for s in spans] == [b"\2" * 8] and rejected == 0
 
 
 def test_openinference_model_calls_name_their_provider(tmp_path):

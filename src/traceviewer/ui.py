@@ -507,6 +507,10 @@ def _label(s) -> str:
     n = s.name or "(unnamed)"
     if s.operation_name == "execute_tool" or s.semantic_kind == "tool":
         return n.removeprefix("execute_tool ")
+    if s.attributes and "logfire.msg" in s.attributes:  # the Logfire SDK names spans by template; Logfire shows the message
+        a = _loads(s.attributes)
+        if isinstance(a, dict) and a.get("logfire.msg"):
+            n = str(a["logfire.msg"])
     if _HTTP_NAME.match(n) and s.attributes and "status_code" in s.attributes:
         a = _loads(s.attributes)
         h = _http(a) if isinstance(a, dict) else None

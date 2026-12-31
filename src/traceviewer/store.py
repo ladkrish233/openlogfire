@@ -715,7 +715,9 @@ _REFRESH_SUMMARY = (
     "COALESCE(SUM(CASE WHEN error THEN 1 ELSE 0 END), 0) AS error_count, SUM(tokens_in) AS tokens_in, "
     f"SUM(tokens_out) AS tokens_out, SUM(cost) AS cost, MAX(CASE WHEN {_agent_sql('spans')} THEN 1 ELSE 0 END) AS is_agent "
     "FROM spans WHERE trace_id = ?) a LEFT JOIN ("
-    "SELECT s.name, s.service_name, s.session_id, s.semantic_kind FROM spans s WHERE s.trace_id = ? AND NOT EXISTS ("
+    # the title is the Logfire message when there is one: the Logfire SDK names spans by their template ("handle {q}")
+    "SELECT coalesce(json_extract(s.attributes, '$.\"logfire.msg\"'), s.name) AS name, s.service_name, s.session_id, s.semantic_kind "
+    "FROM spans s WHERE s.trace_id = ? AND NOT EXISTS ("
     "SELECT 1 FROM spans p WHERE p.trace_id = s.trace_id AND p.span_id = s.parent_span_id) "
     "ORDER BY s.start_ns, s.span_id LIMIT 1) r"
 )

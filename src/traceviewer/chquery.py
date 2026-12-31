@@ -94,7 +94,7 @@ def _traces(records_sql: str) -> str:
     return ("SELECT trace_id, t_root AS root_name, t_service AS service_name, t_session AS session_id, t_user AS user_id, t_start AS start_ns, "
             "t_end AS end_ns, (t_end - t_start) / 1e6 AS duration_ms, t_spans AS span_count, t_errors AS error_count, t_in AS tokens_in, "
             "t_out AS tokens_out, t_cost AS cost, t_agent AS is_agent FROM ("
-            f"SELECT trace_id, argMin(span_name, {first}) AS t_root, argMin(service_name, {first}) AS t_service, any(session_id) AS t_session, "
+            f"SELECT trace_id, argMin(message, {first}) AS t_root, argMin(service_name, {first}) AS t_service, any(session_id) AS t_session, "
             "nullIf(any(coalesce(nullIf(JSONExtractString(attributes, 'user.id'), ''), nullIf(JSONExtractString(attributes, 'enduser.id'), ''))), '') AS t_user, "
             "min(start_ns) AS t_start, max(coalesce(end_ns, start_ns)) AS t_end, count() AS t_spans, sum(is_exception) AS t_errors, "
             "sum(tokens_in) AS t_in, sum(tokens_out) AS t_out, sum(cost) AS t_cost, max(kind = 'agent' OR operation_name = 'invoke_agent') AS t_agent "

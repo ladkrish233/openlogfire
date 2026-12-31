@@ -60,6 +60,19 @@ production, and read [What's new](reference.md#whats-new) before you move it.
 Without Docker: `pip install -U openlogfire`, then restart `openlogfire serve` (or `openlogfire stop` for the background
 viewer that `configure()` starts; the next run starts the new version).
 
+## Docker monitoring
+
+The Docker page reads containers, health and logs from the Docker socket, so the viewer has to run in Docker with the
+socket mounted. The image does not run as root, so also add the socket's group:
+
+```sh
+docker run -d --name openlogfire -p 127.0.0.1:8765:8080 -p 127.0.0.1:4318:4318 -v openlogfire-data:/data \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro --group-add $(stat -c %g /var/run/docker.sock) krishna26l/openlogfire
+```
+
+On Docker Desktop (Windows, Mac) use `--group-add 0`. Mounting the socket lets the container control Docker (`:ro` does
+not limit the API), so keep the ports on `127.0.0.1`, or point `OPENLOGFIRE_DOCKER_SOCKET` at a read-only socket proxy.
+
 ## Alongside an existing OpenTelemetry setup
 
 Send to openlogfire and keep your current backend with a Collector fan-out:

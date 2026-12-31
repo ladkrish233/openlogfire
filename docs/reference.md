@@ -35,11 +35,18 @@ Logfire-style links such as `?last=30d` open the same time range.
 Switching an app from Logfire: [docs/switch-from-logfire.md](switch-from-logfire.md). Deploy with one container and
 a volume: [docs/deploy.md](deploy.md). See [What it does not do](#what-it-does-not-do) for the gaps.
 
-> **Status:** v0.6.0, on PyPI and GHCR. One package, no Docker needed: `pip install openlogfire` includes the
+> **Status:** v0.6.1, on PyPI and GHCR. One package, no Docker needed: `pip install openlogfire` includes the
 > viewer and the client. Docker is optional, for a shared viewer.
 
 ### What's new
 
+- **0.6.1**: Windows fixes (the auto-started viewer survives `uv run` / `fastapi dev` reloads; the client sends to
+  `127.0.0.1`, not the slow `localhost`); Logfire SDK data is not shown twice (its "still running" copies are skipped)
+  and Live and trace trees show the filled-in message (`handle where is my order`, not `handle {q}`);
+  `openlogfire.exception()` marks its span failed, so Error tracking counts it; the Docker page works with the image
+  (the guide gives the full `docker run` with `--group-add`); a SQL query can no longer make the server allocate
+  gigabytes (one value is capped at 50 MB); long traces save about twice as fast; `openlogfire --version`; type hints
+  for editors (`py.typed`); images also on Docker Hub (`krishna26l/openlogfire`).
 - **0.6.0**: set up the Logfire way (`openlogfire init` / `auth` / `wizard`: sign in in the browser, pick or
   create the project; the Logfire SDK's own `logfire.configure()` then sends here); `span()`, `info()`/`warn()`/
   `error()`/`exception()`, a `LoggingHandler` and `metric_*()` in the client, and metrics sent by `configure()`;
@@ -275,7 +282,7 @@ docker run --rm \
   ghcr.io/ladkrish233/openlogfire:latest
 ```
 
-The image `ghcr.io/ladkrish233/openlogfire:latest` (also tagged `0.6.0` and `0.6`) is built from this
+The image `ghcr.io/ladkrish233/openlogfire:latest` (also tagged `0.6.1` and `0.6`) is built from this
 single package. From a checkout you can also run
 `docker compose up`, or build it with `docker build -t openlogfire-viewer .`. Ports bind
 to `127.0.0.1` in the example and the UI has **no auth** unless you set `OPENLOGFIRE_AUTH=1` (add `-e OPENLOGFIRE_AUTH=1 -e OPENLOGFIRE_SECRET_KEY=...`, then create the first admin with `docker exec -it <container> openlogfire admin create --email ...`); do not expose it without that to an untrusted
@@ -584,12 +591,12 @@ and, for running it on a server, [docs/deploy.md](deploy.md).
 
 ## Publishing
 
-- **PyPI**: `openlogfire` is the single package (client + viewer); the latest is 0.6.0. A fix needs a new version,
+- **PyPI**: `openlogfire` is the single package (client + viewer); the latest is 0.6.1. A fix needs a new version,
   because PyPI does not allow re-uploading one. Release: bump the version in `pyproject.toml` and
   `src/traceviewer/__init__.py`, `uv build`, `twine upload`, then tag `vX.Y.Z`.
 - **Image**: built and pushed to GHCR on version tags (`.github/workflows/publish.yml`), `linux/amd64` only.
-  `v0.6.0` is published (`latest`, `0.6.0`, `0.6`).
-- **Docker Hub**: `krishna26l/openlogfire` (`latest`, `0.6.0`, `0.6`). The same workflow pushes it once the repository has two secrets:
+  `v0.6.1` is published (`latest`, `0.6.1`, `0.6`).
+- **Docker Hub**: `krishna26l/openlogfire` (`latest`, `0.6.1`, `0.6`). The same workflow pushes it once the repository has two secrets:
   `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (an access token from Docker Hub > Account settings > Personal access
   tokens, Read & Write). Without them that step is skipped. To publish an existing tag after adding them, re-run its
   `publish` workflow.

@@ -155,8 +155,9 @@ def resolve_sessions(spans: list[Span]) -> list[Span]:
                 d += 1
             return d
 
-        order = sorted(group, key=lambda s: (depth(s), s.start_ns or 0))
-        attrs = {s.span_id: json.loads(s.attributes or "{}") for s in order}
+        # only spans whose text names a session key can supply one: skips parsing every span of a long trace
+        order = sorted((s for s in group if s.attributes and any(k in s.attributes for k in _SESSION_KEYS)), key=lambda s: (depth(s), s.start_ns or 0))
+        attrs = {s.span_id: json.loads(s.attributes) for s in order}
         sid = None
         for key in _SESSION_KEYS:
             sid = next((attrs[s.span_id][key] for s in order if attrs[s.span_id].get(key)), None)

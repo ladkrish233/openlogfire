@@ -94,7 +94,7 @@ docker rm -f openlogfire
 docker run -d --name openlogfire -p 127.0.0.1:8080:8080 -p 127.0.0.1:4318:4318 -v openlogfire-data:/data krishna26l/openlogfire
 ```
 
-With `docker compose`: `docker compose pull && docker compose up -d`. Pin a version with a tag such as `:0.6.0`; see
+With `docker compose`: `docker compose pull && docker compose up -d`. Pin a version with a tag such as `:0.6.1`; see
 [What's new](docs/reference.md#whats-new) before a big jump.
 
 | Services | Agent metrics |

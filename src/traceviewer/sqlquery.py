@@ -31,6 +31,9 @@ from .partition import month_of_ns
 from .store import Store
 
 MAX_SQL, MAX_ROWS, MAX_CELL, MAX_SHARDS, TIMEOUT_S, PER_MINUTE = 20_000, 1000, 20_000, 9, 5.0, 30
+MAX_VALUE = 50_000_000  # bytes in any one string or blob: zeroblob(900000000) alone takes 1.7 GB in well under TIMEOUT_S
+# Python 3.10 has no Connection.setlimit: refuse the functions that build a huge value in one call instead
+_BIG_VALUE_FUNCS = () if hasattr(sqlite3.Connection, "setlimit") else ("zeroblob", "randomblob", "printf", "format")
 WINDOWS = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400, "all": None}
 
 RECORDS_COLUMNS = ["trace_id", "span_id", "parent_span_id", "start_timestamp", "end_timestamp", "start_ns", "end_ns", "duration_ms", "span_name",
@@ -148,7 +151,8 @@ def _authorizer(action, a1, a2, db, source):
         # a table with no database name is a CTE or subquery of the user's own statement; named ones must be the exposed tables
         return sqlite3.SQLITE_OK if db is None or a1 in ("records", "traces", "spans", "trace_summary", "metrics", "logs") else sqlite3.SQLITE_DENY
     if action == sqlite3.SQLITE_FUNCTION:
-        return sqlite3.SQLITE_DENY if str(a2).lower().startswith(("load_", "writefile", "readfile", "edit", "fts3_tokenizer")) else sqlite3.SQLITE_OK
+        name = str(a2).lower()
+        return sqlite3.SQLITE_DENY if name.startswith(("load_", "writefile", "readfile", "edit", "fts3_tokenizer")) or name in _BIG_VALUE_FUNCS else sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY
 
 
@@ -255,6 +259,8 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
     t0 = time.monotonic()
     try:
         conn.execute("PRAGMA cache_size=-8192")
+        if not _BIG_VALUE_FUNCS:
+            conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_VALUE)
         alias = []
         for i, m in enumerate(months):
             conn.execute(f"ATTACH DATABASE ? AS s{i}", (f"file:{quote(store.path_of(project_id, m), safe='/:')}?mode=ro",))
@@ -281,6 +287,8 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
             msg = "run one statement at a time"
         elif "interrupted" in msg:
             msg = f"the query took longer than {TIMEOUT_S:g} s and was stopped; narrow the time window or add a WHERE"
+        elif "too big" in msg:
+            msg = f"a value in this query grew past {MAX_VALUE // 1_000_000} MB and the query was stopped"
         elif "not authorized" in msg:
             msg = "that statement is not allowed: only SELECT over the records, traces, metrics and logs tables"
         raise QueryError(msg[:300]) from None

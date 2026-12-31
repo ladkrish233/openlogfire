@@ -67,6 +67,15 @@ OPAMP_PUSH_S = 2.0  # how often a quiet OpAMP WebSocket is checked for a changed
 def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
     router = APIRouter()
 
+    async def _body(request: Request, limit: int) -> bytes | None:
+        """The request body, or None once it passes ``limit`` bytes (stops reading there)."""
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > limit:
+                return None
+        return bytes(body)
+
     def _decode_submit(body: bytes, enc: str, is_json: bool, project_id: int) -> int:
         if enc == "gzip":
             body = inflate(body, config.max_request_bytes)
@@ -83,15 +92,13 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > config.max_request_bytes:
             return Response("request too large", status_code=413)
-        body = bytearray()
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > config.max_request_bytes:
-                return Response("request too large", status_code=413)
+        body = await _body(request, config.max_request_bytes)
+        if body is None:
+            return Response("request too large", status_code=413)
         if keep and body:
             is_json = request.headers.get("content-type", "").startswith("application/json")
             try:
-                data = inflate(bytes(body), config.max_request_bytes) if request.headers.get("content-encoding", "").strip().lower() == "gzip" else bytes(body)
+                data = inflate(body, config.max_request_bytes) if request.headers.get("content-encoding", "").strip().lower() == "gzip" else body
                 if keep == "metrics":
                     await run_in_threadpool(metrics.store_points, ingest.db_path, project_id, metrics.points(metrics.decode(data, is_json)))
                 else:
@@ -123,27 +130,17 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
             return Response("unknown browser token", status_code=401, headers=_cors(origin))
         if not rum.origin_allowed(app_row, origin):
             return Response("origin not allowed for this application", status_code=403, headers=_cors(origin))
-        body = bytearray()
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > 64_000:
-                return Response("request too large", status_code=413, headers=_cors(origin))
+        body = await _body(request, 64_000)
+        if body is None:
+            return Response("request too large", status_code=413, headers=_cors(origin))
         try:
-            rows = rum.clean(json.loads(bytes(body) or b"[]"))
+            rows = rum.clean(json.loads(body or b"[]"))
         except (ValueError, rum.RumError):
             return Response("body must be a JSON list of events", status_code=400, headers=_cors(origin))
         await run_in_threadpool(rum.store_events, ingest.db_path, app_row, rows)
         return Response(status_code=204, headers=_cors(origin))
 
     router.add_api_route("/v1/browser", _browser, methods=["POST", "OPTIONS"])
-
-    async def _body(request: Request, limit: int) -> bytes | None:
-        body = bytearray()
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > limit:
-                return None
-        return bytes(body)
 
     async def _csp(request: Request) -> Response:
         """CSP violation reports (report-uri / report-to) for a Frontend application, keyed by its public token."""
@@ -374,18 +371,16 @@ def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > limit:
             return Response("request too large", status_code=413)
-        body = bytearray()
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > limit:
-                return Response("request too large", status_code=413)
+        body = await _body(request, limit)
+        if body is None:
+            return Response("request too large", status_code=413)
         try:
             enc = request.headers.get("content-encoding", "identity").strip().lower()
             if enc not in ("gzip", "identity"):
                 raise DecodeError(f"unsupported content-encoding {enc}")
             is_json = ctype == "application/json"
             # inflate/decode/normalize are CPU-bound: keep them off the event loop
-            rejected = await run_in_threadpool(_decode_submit, bytes(body), enc, is_json, project_id)
+            rejected = await run_in_threadpool(_decode_submit, body, enc, is_json, project_id)
         except TooLarge:
             return Response("request too large", status_code=413)
         except DecodeError as e:

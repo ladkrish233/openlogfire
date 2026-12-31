@@ -55,7 +55,7 @@ docker rm -f openlogfire
 docker run -d --name openlogfire -p 127.0.0.1:8080:8080 -p 127.0.0.1:4318:4318 -v openlogfire-data:/data krishna26l/openlogfire
 ```
 
-Tags: `latest`, and each version such as `0.6.0` and `0.6`. Pin a version in production.
+Tags: `latest`, and each version such as `0.6.1` and `0.6`. Pin a version in production.
 [What's new](https://github.com/ladkrish233/openlogfire/blob/master/docs/reference.md#whats-new).
 
 ## Links

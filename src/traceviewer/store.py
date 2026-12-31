@@ -1071,12 +1071,14 @@ class Store:
             conn = POOL.writer(path)
             conn.execute("BEGIN IMMEDIATE")
             try:
-                old: dict[tuple[bytes, bytes], sqlite3.Row] = {}
+                # shortcut: re-reads every stored span of each touched trace, so one trace of ~100k spans costs ~0.5 s a batch;
+                # keep running per-trace totals in trace_summary if traces that long become common
+                old: dict[tuple[bytes, bytes], Span] = {}
                 for t in traces:
                     for r in conn.execute(f"SELECT {_SPAN_COLUMNS} FROM spans WHERE trace_id = ?", (t,)):
-                        old[(t, r["span_id"])] = r
-                if resolve:
-                    stored = [_span_from_row(r) for k, r in old.items() if k not in by_key]
+                        old[(t, r["span_id"])] = _span_from_row(r)
+                if resolve:  # shares the old Span objects: it only changes session_id, which no rollup below reads
+                    stored = [o for k, o in old.items() if k not in by_key]
                     for s in resolve_sessions(spans + stored):
                         if (s.trace_id, s.span_id) not in by_key:
                             conn.execute("UPDATE spans SET session_id = ? WHERE trace_id = ? AND span_id = ?",
@@ -1086,13 +1088,13 @@ class Store:
                 if content:
                     conn.executemany(_UPSERT_CONTENT, content)
                 conn.executemany(_REFRESH_SUMMARY, [(t, t, t, t) for t in traces])
-                olds = [_span_from_row(old[k]) for k in by_key if k in old]
+                olds = [old[k] for k in by_key if k in old]
                 # trace-level rollups: each touched trace's old spans vs its new state (this batch plus the
                 # old spans it did not overwrite), so re-sends never double count. A trace lives in one shard
                 # (the router keeps it there), so these deltas are whole-trace.
                 old_by_trace: dict[bytes, list[Span]] = {}
-                for k, r in old.items():
-                    old_by_trace.setdefault(k[0], []).append(_span_from_row(r))
+                for k, o in old.items():
+                    old_by_trace.setdefault(k[0], []).append(o)
                 new_by_trace: dict[bytes, list[Span]] = {}
                 for s in spans:
                     new_by_trace.setdefault(s.trace_id, []).append(s)
@@ -1113,7 +1115,7 @@ class Store:
                                          (c for s in olds if (c := rollup.error_contribution(s))))
                 if identity.mentions(spans):  # user / tags of the whole trace: stored spans plus this batch
                     for t in traces:
-                        mine = [s for s in spans if s.trace_id == t] + [_span_from_row(r) for k, r in old.items() if k[0] == t and k not in by_key]
+                        mine = [s for s in spans if s.trace_id == t] + [o for k, o in old.items() if k[0] == t and k not in by_key]
                         user, tags = identity.of_spans(mine)
                         if user or tags:
                             conn.execute("UPDATE trace_summary SET user_id = COALESCE(?, user_id) WHERE trace_id = ?", (user, t))

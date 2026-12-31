@@ -123,6 +123,12 @@ def test_runaway_query_is_stopped(store, monkeypatch):
     assert time.monotonic() - t0 < 5
 
 
+def test_a_huge_value_is_refused_not_allocated(store):
+    with pytest.raises(sqlquery.QueryError):
+        q(store, "SELECT length(zeroblob(900000000))")
+    assert q(store, "SELECT count(*) FROM records")["rows"] == [[3]]
+
+
 def test_rate_limit_per_project(store, monkeypatch):
     monkeypatch.setattr(sqlquery, "PER_MINUTE", 3)
     for _ in range(3):
